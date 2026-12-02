@@ -1,0 +1,64 @@
+/* Design tokens derived from thunder (weplayfront) first screens + ink-blot "colourful chaos".
+   See docs/design.md for observations and mapping. */
+
+:root {
+  /* Typography — thunder uses Montserrat; display stays heavy & tight */
+  --font-body: "Montserrat", "Segoe UI", sans-serif;
+  --font-display: "Montserrat", "Segoe UI", sans-serif;
+
+  /* Radii — thunder hero uses ~22–38px soft glass */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 30px;
+  --radius-pill: 999px;
+
+  /* Colour — from thunder hero gradient accents + blot imagery */
+  --ink: #111827;
+  --ink-soft: #384152;
+  --paper: #f7f8fc;
+  --glass: rgba(255, 255, 255, 0.78);
+  --glass-strong: rgba(255, 255, 255, 0.92);
+  --yellow: #ffb703;
+  --yellow-soft: #ffde59;
+  --pink: #ff3cac;
+  --magenta: #ec3896;
+  --blue: #5176f9;
+  --blue-bright: #1eb1ef;
+  --lavender: #c4b5fd;
+  --orange: #f97316;
+  --danger: #dc2626;
+  --success: #16a34a;
+
+  /* Functional bucket colours (calm working screens) */
+  --bucket-needs-you: #ff3cac;
+  --bucket-needs-manager: #5176f9;
+  --bucket-quick-reply: #ffb703;
+  --bucket-no-action: #94a3b8;
+  --overdue: #f97316;
+  --conflict: #dc2626;
+
+  --bg-canvas: var(--paper);
+  --bg-elevated: var(--glass-strong);
+  --bg-panel: #ffffff;
+  --text-primary: var(--ink);
+  --text-secondary: var(--ink-soft);
+  --text-muted: #6b7280;
+  --border-subtle: rgba(17, 24, 39, 0.08);
+  --border-glass: rgba(255, 255, 255, 0.72);
+
+  --shadow-soft: 0 12px 30px rgba(35, 43, 74, 0.08);
+  --shadow-panel: 0 28px 80px rgba(35, 43, 74, 0.14);
+  --shadow-tab: 0 10px 28px rgba(35, 43, 74, 0.12);
+
+  --motion-fast: 160ms ease;
+  --motion-med: 240ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  --tab-bar-height: 72px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  color-scheme: light;
+}
+
+/* Dark theme deferred — hackathon ships light-only.
+   Keep data-theme="light" on <html>; re-enable dark tokens later. */

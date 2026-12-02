@@ -1,0 +1,29 @@
+{
+  "parameters": {
+    "cloudModel": {
+      "defaultValue": { "value": "gemini-2.5-flash" },
+      "description": "Cloud model for briefs, drafts, teacher agent, and hard triage cases. Check Firebase AI Logic docs for current names.",
+      "valueType": "STRING"
+    },
+    "onDevicePreference": {
+      "defaultValue": { "value": "PREFER_ON_DEVICE" },
+      "description": "Hybrid routing preference for quick private sorting (PREFER_ON_DEVICE | ONLY_ON_DEVICE | ONLY_IN_CLOUD).",
+      "valueType": "STRING"
+    },
+    "meetingBriefHoursBefore": {
+      "defaultValue": { "value": "2" },
+      "description": "Hours before a meeting to auto-generate a brief.",
+      "valueType": "NUMBER"
+    },
+    "teacherCorrectionThreshold": {
+      "defaultValue": { "value": "5" },
+      "description": "Run teacher agent after this many new corrections.",
+      "valueType": "NUMBER"
+    },
+    "calendarPollMinutes": {
+      "defaultValue": { "value": "3" },
+      "description": "Baseline poll interval for calendar/mail sync when push is unavailable.",
+      "valueType": "NUMBER"
+    }
+  }
+}

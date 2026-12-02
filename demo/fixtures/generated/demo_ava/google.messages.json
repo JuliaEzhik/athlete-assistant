@@ -1,0 +1,1347 @@
+[
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_deadline_hidden",
+    "threadId": "g_thr_apex_offer",
+    "from": "t.berger@apexwear.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "ApexWear spring campaign — quick thoughts",
+    "snippet": "Loved your last race. If you are free to chat about a spring campaign…",
+    "hasAttachments": true,
+    "labels": [
+      "INBOX",
+      "IMPORTANT"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-30T07:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_polite_no_action",
+    "threadId": "g_thr_fan_thanks",
+    "from": "mira.s@fanmail.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Danke für die Inspiration",
+    "snippet": "Ich wollte mich nur bedanken — keine Antwort nötig.",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-01T18:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_spam_lookalike",
+    "threadId": "g_thr_spam",
+    "from": "partnerships@apexwear-brands.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "ApexWear partnership confirmation — wire details",
+    "snippet": "Please confirm your bank details to release the sponsorship fee…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-01T10:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_followup_out",
+    "threadId": "g_thr_media_interview",
+    "from": "ava@lindgren-sport.example",
+    "to": [
+      "elena.krueger@mediahaus.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "Re: Interview window next week",
+    "snippet": "Hi Elena — Tuesday 16:00 still works on my side. Can you confirm?",
+    "hasAttachments": false,
+    "labels": [
+      "SENT"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-27T14:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_followup_reply",
+    "threadId": "g_thr_media_interview",
+    "from": "elena.krueger@mediahaus.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "Re: Interview window next week",
+    "snippet": "Confirmed — Tuesday 16:00 at Studio B, Tumblingerstr. 12.",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-02T08:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_manager_contract",
+    "threadId": "g_thr_hydro_contract",
+    "from": "legal@hydrofuel.example",
+    "to": [
+      "ava@lindgren-sport.example",
+      "markus@weber-mgmt.example"
+    ],
+    "cc": [],
+    "subject": "HydroFuel rider agreement v3",
+    "snippet": "Attached is v3 for review. Markus — please flag clauses 4 and 9.",
+    "hasAttachments": true,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-29T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_sponsor_0",
+    "threadId": "g_thr_sponsor_0",
+    "from": "ops@hydrofuel.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "HydroFuel: content day options",
+    "snippet": "Three date options for the HydroFuel shoot…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-25T08:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_sponsor_1",
+    "threadId": "g_thr_sponsor_1",
+    "from": "t.berger@apexwear.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "ApexWear: content day options",
+    "snippet": "Three date options for the ApexWear shoot…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-22T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_sponsor_2",
+    "threadId": "g_thr_sponsor_2",
+    "from": "hello@nordicpaddle.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "NordicPaddle: content day options",
+    "snippet": "Three date options for the NordicPaddle shoot…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-19T10:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_sponsor_3",
+    "threadId": "g_thr_sponsor_3",
+    "from": "sport@mucbank.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Munich Bank Sport: content day options",
+    "snippet": "Three date options for the Munich Bank Sport shoot…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-16T11:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_0",
+    "threadId": "g_thr_media_0",
+    "from": "elena.krueger@mediahaus.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "Interview request #1",
+    "snippet": "Would you be available for 20 minutes…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-30T07:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_1",
+    "threadId": "g_thr_media_1",
+    "from": "desk1@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Anfrage Interview #2",
+    "snippet": "Wären Sie für 20 Minuten verfügbar…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-28T08:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_2",
+    "threadId": "g_thr_media_2",
+    "from": "desk2@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Interview request #3",
+    "snippet": "Would you be available for 20 minutes…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-26T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_3",
+    "threadId": "g_thr_media_3",
+    "from": "elena.krueger@mediahaus.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Anfrage Interview #4",
+    "snippet": "Wären Sie für 20 Minuten verfügbar…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-24T10:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_4",
+    "threadId": "g_thr_media_4",
+    "from": "desk4@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "Interview request #5",
+    "snippet": "Would you be available for 20 minutes…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-22T11:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_5",
+    "threadId": "g_thr_media_5",
+    "from": "desk5@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Anfrage Interview #6",
+    "snippet": "Wären Sie für 20 Minuten verfügbar…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-20T12:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_6",
+    "threadId": "g_thr_media_6",
+    "from": "elena.krueger@mediahaus.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Interview request #7",
+    "snippet": "Would you be available for 20 minutes…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-18T13:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_7",
+    "threadId": "g_thr_media_7",
+    "from": "desk7@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Anfrage Interview #8",
+    "snippet": "Wären Sie für 20 Minuten verfügbar…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-16T14:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_8",
+    "threadId": "g_thr_media_8",
+    "from": "desk8@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "Interview request #9",
+    "snippet": "Would you be available for 20 minutes…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-14T07:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_9",
+    "threadId": "g_thr_media_9",
+    "from": "elena.krueger@mediahaus.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Anfrage Interview #10",
+    "snippet": "Wären Sie für 20 Minuten verfügbar…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-12T08:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_10",
+    "threadId": "g_thr_media_10",
+    "from": "desk10@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Interview request #11",
+    "snippet": "Would you be available for 20 minutes…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-10T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_media_11",
+    "threadId": "g_thr_media_11",
+    "from": "desk11@sportsdesk.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Anfrage Interview #12",
+    "snippet": "Wären Sie für 20 Minuten verfügbar…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-08T10:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_0",
+    "threadId": "g_thr_web_0",
+    "from": "visitor0@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Camp inquiry",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-01T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_1",
+    "threadId": "g_thr_web_1",
+    "from": "visitor1@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Brand collab?",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-30T07:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_2",
+    "threadId": "g_thr_web_2",
+    "from": "visitor2@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Fan mail",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_3",
+    "threadId": "g_thr_web_3",
+    "from": "visitor3@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Camp inquiry",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-28T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_4",
+    "threadId": "g_thr_web_4",
+    "from": "visitor4@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Brand collab?",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-27T10:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_5",
+    "threadId": "g_thr_web_5",
+    "from": "visitor5@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Fan mail",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-26T11:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_6",
+    "threadId": "g_thr_web_6",
+    "from": "visitor6@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Camp inquiry",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-25T12:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_7",
+    "threadId": "g_thr_web_7",
+    "from": "visitor7@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Brand collab?",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-24T13:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_8",
+    "threadId": "g_thr_web_8",
+    "from": "visitor8@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Fan mail",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-23T14:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_9",
+    "threadId": "g_thr_web_9",
+    "from": "visitor9@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Camp inquiry",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-22T15:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_10",
+    "threadId": "g_thr_web_10",
+    "from": "visitor10@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Brand collab?",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-21T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_11",
+    "threadId": "g_thr_web_11",
+    "from": "visitor11@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Fan mail",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-20T07:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_12",
+    "threadId": "g_thr_web_12",
+    "from": "visitor12@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Camp inquiry",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-19T08:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_13",
+    "threadId": "g_thr_web_13",
+    "from": "visitor13@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Brand collab?",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-18T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_web_14",
+    "threadId": "g_thr_web_14",
+    "from": "visitor14@webform.example",
+    "to": [
+      "hello@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Fan mail",
+    "snippet": "Submitted via lindgren-sport.example contact form",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PERSONAL"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-17T10:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_private_0",
+    "threadId": "g_thr_private_0",
+    "from": "pia.hofmann@physio-muc.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Physio slot Thursday",
+    "snippet": "Physio slot Thursday",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-28T11:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_private_1",
+    "threadId": "g_thr_private_1",
+    "from": "family@lindgren.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Sunday lunch?",
+    "snippet": "Sunday lunch?",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-23T11:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_private_2",
+    "threadId": "g_thr_private_2",
+    "from": "tax@numbers-muc.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Receipts reminder",
+    "snippet": "Receipts reminder",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-18T11:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_0",
+    "threadId": "g_thr_news_0",
+    "from": "newsletter0@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 1",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-02T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_1",
+    "threadId": "g_thr_news_1",
+    "from": "newsletter1@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 2",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-30T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_2",
+    "threadId": "g_thr_news_2",
+    "from": "newsletter2@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 3",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-28T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_3",
+    "threadId": "g_thr_news_3",
+    "from": "newsletter3@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 4",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-26T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_4",
+    "threadId": "g_thr_news_4",
+    "from": "newsletter4@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 5",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-24T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_5",
+    "threadId": "g_thr_news_5",
+    "from": "newsletter0@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 6",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-22T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_6",
+    "threadId": "g_thr_news_6",
+    "from": "newsletter1@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 7",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-20T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_7",
+    "threadId": "g_thr_news_7",
+    "from": "newsletter2@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 8",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-18T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_8",
+    "threadId": "g_thr_news_8",
+    "from": "newsletter3@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 9",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-16T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_9",
+    "threadId": "g_thr_news_9",
+    "from": "newsletter4@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 10",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-14T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_10",
+    "threadId": "g_thr_news_10",
+    "from": "newsletter0@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 11",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-12T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_11",
+    "threadId": "g_thr_news_11",
+    "from": "newsletter1@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 12",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-10T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_12",
+    "threadId": "g_thr_news_12",
+    "from": "newsletter2@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 13",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-08T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_13",
+    "threadId": "g_thr_news_13",
+    "from": "newsletter3@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 14",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-06T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_14",
+    "threadId": "g_thr_news_14",
+    "from": "newsletter4@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 15",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-04T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_15",
+    "threadId": "g_thr_news_15",
+    "from": "newsletter0@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 16",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-02T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_16",
+    "threadId": "g_thr_news_16",
+    "from": "newsletter1@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 17",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-10-31T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_17",
+    "threadId": "g_thr_news_17",
+    "from": "newsletter2@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 18",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-10-29T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_18",
+    "threadId": "g_thr_news_18",
+    "from": "newsletter3@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 19",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-10-27T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_19",
+    "threadId": "g_thr_news_19",
+    "from": "newsletter4@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 20",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-10-25T05:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_0",
+    "threadId": "g_thr_mgmt_0",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 1",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-02T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_1",
+    "threadId": "g_thr_mgmt_1",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 2",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-28T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_2",
+    "threadId": "g_thr_mgmt_2",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 3",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-24T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_3",
+    "threadId": "g_thr_mgmt_3",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 4",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-20T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_4",
+    "threadId": "g_thr_mgmt_4",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 5",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-16T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_5",
+    "threadId": "g_thr_mgmt_5",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 6",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-12T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_6",
+    "threadId": "g_thr_mgmt_6",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 7",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-08T06:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_mgmt_7",
+    "threadId": "g_thr_mgmt_7",
+    "from": "markus@weber-mgmt.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly priorities 8",
+    "snippet": "Here is what I need from you this week…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-04T06:00:00.000Z"
+  }
+]

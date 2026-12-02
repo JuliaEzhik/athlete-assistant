@@ -1,0 +1,12 @@
+{
+  "users": [
+    {
+      "uid": "demo_ava",
+      "athleteId": "ava-lindgren"
+    },
+    {
+      "uid": "demo_markus",
+      "athleteId": "markus-weber-sandbox"
+    }
+  ]
+}

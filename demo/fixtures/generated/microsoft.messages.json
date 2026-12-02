@@ -1,0 +1,648 @@
+[
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_camp_invite",
+    "threadId": "ms_thr_camp",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Training camp — Lake Como (invitation)",
+    "snippet": "Please find the calendar invitation for the February camp.",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-28T08:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_reschedule",
+    "threadId": "ms_thr_squad",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "UPDATED: Squad meeting moved",
+    "snippet": "Squad meeting moved from 14:00 to 15:30.",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-01T07:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_cancel",
+    "threadId": "ms_thr_video",
+    "from": "ado@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "CANCELLED: Anti-doping education session",
+    "snippet": "Tomorrow's education session is cancelled.",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-01T15:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_selection_de",
+    "threadId": "ms_thr_selection",
+    "from": "selection@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Nominierungsfragebogen — bitte bis Montag",
+    "snippet": "Bitte den Fragebogen bis Montag 12:00 ausfüllen.",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-30T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_0",
+    "threadId": "ms_thr_fed_0",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 1",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-01T07:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_1",
+    "threadId": "ms_thr_fed_1",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 2",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-30T08:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_2",
+    "threadId": "ms_thr_fed_2",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 3",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-29T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_3",
+    "threadId": "ms_thr_fed_3",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 4",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-28T10:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_4",
+    "threadId": "ms_thr_fed_4",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 5",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-27T11:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_5",
+    "threadId": "ms_thr_fed_5",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 6",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-26T12:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_6",
+    "threadId": "ms_thr_fed_6",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 7",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-25T07:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_7",
+    "threadId": "ms_thr_fed_7",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 8",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-24T08:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_8",
+    "threadId": "ms_thr_fed_8",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 9",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-23T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_9",
+    "threadId": "ms_thr_fed_9",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 10",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-22T10:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_10",
+    "threadId": "ms_thr_fed_10",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 11",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-21T11:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_11",
+    "threadId": "ms_thr_fed_11",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 12",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-20T12:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_12",
+    "threadId": "ms_thr_fed_12",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 13",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-19T07:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_13",
+    "threadId": "ms_thr_fed_13",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 14",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-18T08:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_14",
+    "threadId": "ms_thr_fed_14",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 15",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-17T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_15",
+    "threadId": "ms_thr_fed_15",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 16",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-16T10:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_16",
+    "threadId": "ms_thr_fed_16",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 17",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-15T11:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_17",
+    "threadId": "ms_thr_fed_17",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 18",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-14T12:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_18",
+    "threadId": "ms_thr_fed_18",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 19",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-13T07:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_19",
+    "threadId": "ms_thr_fed_19",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 20",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-12T08:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_20",
+    "threadId": "ms_thr_fed_20",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 21",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-11T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_21",
+    "threadId": "ms_thr_fed_21",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 22",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-10T10:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_22",
+    "threadId": "ms_thr_fed_22",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 23",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-09T11:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_23",
+    "threadId": "ms_thr_fed_23",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 24",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-08T12:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_24",
+    "threadId": "ms_thr_fed_24",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 25",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-07T07:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_25",
+    "threadId": "ms_thr_fed_25",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 26",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-06T08:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_26",
+    "threadId": "ms_thr_fed_26",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 27",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-05T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_27",
+    "threadId": "ms_thr_fed_27",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 28",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-04T10:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_28",
+    "threadId": "ms_thr_fed_28",
+    "from": "j.seidel@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Federation note 29",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": true,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-03T11:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceMessageId": "ms_msg_fed_29",
+    "threadId": "ms_thr_fed_29",
+    "from": "office@federation-sport.example",
+    "to": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "cc": [],
+    "subject": "Verbandsinfo 30",
+    "snippet": "Logistics and schedule update",
+    "hasAttachments": false,
+    "labels": [
+      "Inbox"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-02T12:00:00.000Z"
+  }
+]

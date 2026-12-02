@@ -1,0 +1,726 @@
+[
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_manual_camp",
+    "iCalUID": "camp-como-2026@federation-sport.example",
+    "title": "Training camp — Lake Como",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Lake Como",
+    "organizer": "j.seidel@federation-sport.example",
+    "attendees": [
+      "ava@lindgren-sport.example",
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-22T08:00:00.000Z",
+    "end": "2026-12-22T16:00:00.000Z",
+    "lastModified": "2026-12-21T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_physio",
+    "iCalUID": "physio-thu@lindgren.example",
+    "title": "Physio — Pia Hofmann",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Physio München",
+    "attendees": [
+      "ava@lindgren-sport.example",
+      "pia.hofmann@physio-muc.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-04T14:00:00.000Z",
+    "end": "2026-12-04T15:00:00.000Z",
+    "lastModified": "2026-12-03T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_sponsor_call",
+    "iCalUID": "apex-call@apexwear.example",
+    "title": "ApexWear call",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://meet.example/apex-ava",
+    "attendees": [
+      "ava@lindgren-sport.example",
+      "t.berger@apexwear.example",
+      "markus@weber-mgmt.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-04T14:30:00.000Z",
+    "end": "2026-12-04T15:15:00.000Z",
+    "lastModified": "2026-12-03T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_rest",
+    "iCalUID": "rest-block@lindgren.example",
+    "title": "Protected rest",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-06T12:00:00.000Z",
+    "end": "2026-12-06T14:00:00.000Z",
+    "lastModified": "2026-12-05T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_0",
+    "iCalUID": "train-0@lindgren.example",
+    "title": "Race sim 0",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-02T06:00:00.000Z",
+    "end": "2026-11-02T09:00:00.000Z",
+    "lastModified": "2026-11-01T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_1",
+    "iCalUID": "train-1@lindgren.example",
+    "title": "Training block 1",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-04T07:00:00.000Z",
+    "end": "2026-11-04T09:00:00.000Z",
+    "lastModified": "2026-11-03T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_2",
+    "iCalUID": "train-2@lindgren.example",
+    "title": "Training block 2",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-06T08:00:00.000Z",
+    "end": "2026-11-06T10:00:00.000Z",
+    "lastModified": "2026-11-05T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_3",
+    "iCalUID": "train-3@lindgren.example",
+    "title": "Training block 3",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-08T06:00:00.000Z",
+    "end": "2026-11-08T08:00:00.000Z",
+    "lastModified": "2026-11-07T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_4",
+    "iCalUID": "train-4@lindgren.example",
+    "title": "Training block 4",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-10T07:00:00.000Z",
+    "end": "2026-11-10T09:00:00.000Z",
+    "lastModified": "2026-11-09T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_5",
+    "iCalUID": "train-5@lindgren.example",
+    "title": "Training block 5",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-12T08:00:00.000Z",
+    "end": "2026-11-12T10:00:00.000Z",
+    "lastModified": "2026-11-11T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_6",
+    "iCalUID": "train-6@lindgren.example",
+    "title": "Training block 6",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-14T06:00:00.000Z",
+    "end": "2026-11-14T08:00:00.000Z",
+    "lastModified": "2026-11-13T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_7",
+    "iCalUID": "train-7@lindgren.example",
+    "title": "Training block 7",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-16T07:00:00.000Z",
+    "end": "2026-11-16T09:00:00.000Z",
+    "lastModified": "2026-11-15T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_8",
+    "iCalUID": "train-8@lindgren.example",
+    "title": "Training block 8",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-18T08:00:00.000Z",
+    "end": "2026-11-18T10:00:00.000Z",
+    "lastModified": "2026-11-17T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_9",
+    "iCalUID": "train-9@lindgren.example",
+    "title": "Training block 9",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-20T06:00:00.000Z",
+    "end": "2026-11-20T08:00:00.000Z",
+    "lastModified": "2026-11-19T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_10",
+    "iCalUID": "train-10@lindgren.example",
+    "title": "Training block 10",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-22T07:00:00.000Z",
+    "end": "2026-11-22T09:00:00.000Z",
+    "lastModified": "2026-11-21T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_11",
+    "iCalUID": "train-11@lindgren.example",
+    "title": "Race sim 11",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-24T08:00:00.000Z",
+    "end": "2026-11-24T11:00:00.000Z",
+    "lastModified": "2026-11-23T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_12",
+    "iCalUID": "train-12@lindgren.example",
+    "title": "Training block 12",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-26T06:00:00.000Z",
+    "end": "2026-11-26T08:00:00.000Z",
+    "lastModified": "2026-11-25T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_13",
+    "iCalUID": "train-13@lindgren.example",
+    "title": "Training block 13",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-28T07:00:00.000Z",
+    "end": "2026-11-28T09:00:00.000Z",
+    "lastModified": "2026-11-27T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_14",
+    "iCalUID": "train-14@lindgren.example",
+    "title": "Training block 14",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-30T08:00:00.000Z",
+    "end": "2026-11-30T10:00:00.000Z",
+    "lastModified": "2026-11-29T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_15",
+    "iCalUID": "train-15@lindgren.example",
+    "title": "Training block 15",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-02T06:00:00.000Z",
+    "end": "2026-12-02T08:00:00.000Z",
+    "lastModified": "2026-12-01T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_16",
+    "iCalUID": "train-16@lindgren.example",
+    "title": "Training block 16",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-04T07:00:00.000Z",
+    "end": "2026-12-04T09:00:00.000Z",
+    "lastModified": "2026-12-03T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_17",
+    "iCalUID": "train-17@lindgren.example",
+    "title": "Training block 17",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-06T08:00:00.000Z",
+    "end": "2026-12-06T10:00:00.000Z",
+    "lastModified": "2026-12-05T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_18",
+    "iCalUID": "train-18@lindgren.example",
+    "title": "Training block 18",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-08T06:00:00.000Z",
+    "end": "2026-12-08T08:00:00.000Z",
+    "lastModified": "2026-12-07T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_19",
+    "iCalUID": "train-19@lindgren.example",
+    "title": "Training block 19",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-10T07:00:00.000Z",
+    "end": "2026-12-10T09:00:00.000Z",
+    "lastModified": "2026-12-09T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_20",
+    "iCalUID": "train-20@lindgren.example",
+    "title": "Training block 20",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-12T08:00:00.000Z",
+    "end": "2026-12-12T10:00:00.000Z",
+    "lastModified": "2026-12-11T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_21",
+    "iCalUID": "train-21@lindgren.example",
+    "title": "Training block 21",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-14T06:00:00.000Z",
+    "end": "2026-12-14T08:00:00.000Z",
+    "lastModified": "2026-12-13T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_22",
+    "iCalUID": "train-22@lindgren.example",
+    "title": "Race sim 22",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-16T07:00:00.000Z",
+    "end": "2026-12-16T10:00:00.000Z",
+    "lastModified": "2026-12-15T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_23",
+    "iCalUID": "train-23@lindgren.example",
+    "title": "Training block 23",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-18T08:00:00.000Z",
+    "end": "2026-12-18T10:00:00.000Z",
+    "lastModified": "2026-12-17T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_24",
+    "iCalUID": "train-24@lindgren.example",
+    "title": "Training block 24",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-20T06:00:00.000Z",
+    "end": "2026-12-20T08:00:00.000Z",
+    "lastModified": "2026-12-19T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_25",
+    "iCalUID": "train-25@lindgren.example",
+    "title": "Training block 25",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-22T07:00:00.000Z",
+    "end": "2026-12-22T09:00:00.000Z",
+    "lastModified": "2026-12-21T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_26",
+    "iCalUID": "train-26@lindgren.example",
+    "title": "Training block 26",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-24T08:00:00.000Z",
+    "end": "2026-12-24T10:00:00.000Z",
+    "lastModified": "2026-12-23T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_27",
+    "iCalUID": "train-27@lindgren.example",
+    "title": "Training block 27",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-26T06:00:00.000Z",
+    "end": "2026-12-26T08:00:00.000Z",
+    "lastModified": "2026-12-25T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_28",
+    "iCalUID": "train-28@lindgren.example",
+    "title": "Training block 28",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-28T07:00:00.000Z",
+    "end": "2026-12-28T09:00:00.000Z",
+    "lastModified": "2026-12-27T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_29",
+    "iCalUID": "train-29@lindgren.example",
+    "title": "Training block 29",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-30T08:00:00.000Z",
+    "end": "2026-12-30T10:00:00.000Z",
+    "lastModified": "2026-12-29T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_30",
+    "iCalUID": "train-30@lindgren.example",
+    "title": "Training block 30",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-01T06:00:00.000Z",
+    "end": "2027-01-01T08:00:00.000Z",
+    "lastModified": "2026-12-31T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_31",
+    "iCalUID": "train-31@lindgren.example",
+    "title": "Training block 31",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-03T07:00:00.000Z",
+    "end": "2027-01-03T09:00:00.000Z",
+    "lastModified": "2027-01-02T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_32",
+    "iCalUID": "train-32@lindgren.example",
+    "title": "Training block 32",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-05T08:00:00.000Z",
+    "end": "2027-01-05T10:00:00.000Z",
+    "lastModified": "2027-01-04T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_33",
+    "iCalUID": "train-33@lindgren.example",
+    "title": "Race sim 33",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-07T06:00:00.000Z",
+    "end": "2027-01-07T09:00:00.000Z",
+    "lastModified": "2027-01-06T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_34",
+    "iCalUID": "train-34@lindgren.example",
+    "title": "Training block 34",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-09T07:00:00.000Z",
+    "end": "2027-01-09T09:00:00.000Z",
+    "lastModified": "2027-01-08T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_35",
+    "iCalUID": "train-35@lindgren.example",
+    "title": "Training block 35",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Gym",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-11T08:00:00.000Z",
+    "end": "2027-01-11T10:00:00.000Z",
+    "lastModified": "2027-01-10T09:00:00.000Z"
+  }
+]

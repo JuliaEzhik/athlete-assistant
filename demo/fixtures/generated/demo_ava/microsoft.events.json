@@ -1,0 +1,762 @@
+[
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_camp",
+    "iCalUID": "camp-como-2026@federation-sport.example",
+    "title": "Training camp — Lake Como",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Lake Como",
+    "organizer": "j.seidel@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-22T08:00:00.000Z",
+    "end": "2026-12-22T16:00:00.000Z",
+    "lastModified": "2026-12-21T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_squad",
+    "iCalUID": "squad-meeting-weekly@federation-sport.example",
+    "title": "Squad meeting",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/squad",
+    "organizer": "j.seidel@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 1,
+    "start": "2026-12-05T14:30:00.000Z",
+    "end": "2026-12-05T15:30:00.000Z",
+    "lastModified": "2026-12-01T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_ado",
+    "iCalUID": "ado-edu-2026@federation-sport.example",
+    "title": "Anti-doping education",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/ado",
+    "organizer": "ado@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "cancelled",
+    "sequence": 2,
+    "start": "2026-12-03T09:00:00.000Z",
+    "end": "2026-12-03T10:30:00.000Z",
+    "lastModified": "2026-12-02T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_medical",
+    "iCalUID": "fed-medical@federation-sport.example",
+    "title": "Federation medical check",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-04T13:30:00.000Z",
+    "end": "2026-12-04T15:00:00.000Z",
+    "lastModified": "2026-12-03T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_0",
+    "iCalUID": "fed-evt-0@federation-sport.example",
+    "title": "Selection committee 0",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": true,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-03T23:00:00.000Z",
+    "end": "2026-11-04T23:00:00.000Z",
+    "lastModified": "2026-11-03T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_1",
+    "iCalUID": "fed-evt-1@federation-sport.example",
+    "title": "Squad logistics 1",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e1",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-06T09:00:00.000Z",
+    "end": "2026-11-06T10:00:00.000Z",
+    "lastModified": "2026-11-05T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_2",
+    "iCalUID": "fed-evt-2@federation-sport.example",
+    "title": "Squad logistics 2",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-08T10:00:00.000Z",
+    "end": "2026-11-08T11:00:00.000Z",
+    "lastModified": "2026-11-07T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_3",
+    "iCalUID": "fed-evt-3@federation-sport.example",
+    "title": "Squad logistics 3",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e3",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-10T11:00:00.000Z",
+    "end": "2026-11-10T12:00:00.000Z",
+    "lastModified": "2026-11-09T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_4",
+    "iCalUID": "fed-evt-4@federation-sport.example",
+    "title": "Squad logistics 4",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-12T12:00:00.000Z",
+    "end": "2026-11-12T13:00:00.000Z",
+    "lastModified": "2026-11-11T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_5",
+    "iCalUID": "fed-evt-5@federation-sport.example",
+    "title": "Selection committee 5",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e5",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-14T08:00:00.000Z",
+    "end": "2026-11-14T09:00:00.000Z",
+    "lastModified": "2026-11-13T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_6",
+    "iCalUID": "fed-evt-6@federation-sport.example",
+    "title": "Squad logistics 6",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-16T09:00:00.000Z",
+    "end": "2026-11-16T10:00:00.000Z",
+    "lastModified": "2026-11-15T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_7",
+    "iCalUID": "fed-evt-7@federation-sport.example",
+    "title": "Squad logistics 7",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": true,
+    "onlineMeetingUrl": "https://teams.example/e7",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-17T23:00:00.000Z",
+    "end": "2026-11-18T23:00:00.000Z",
+    "lastModified": "2026-11-17T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_8",
+    "iCalUID": "fed-evt-8@federation-sport.example",
+    "title": "Squad logistics 8",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-20T11:00:00.000Z",
+    "end": "2026-11-20T12:00:00.000Z",
+    "lastModified": "2026-11-19T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_9",
+    "iCalUID": "fed-evt-9@federation-sport.example",
+    "title": "Squad logistics 9",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e9",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-22T12:00:00.000Z",
+    "end": "2026-11-22T13:00:00.000Z",
+    "lastModified": "2026-11-21T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_10",
+    "iCalUID": "fed-evt-10@federation-sport.example",
+    "title": "Selection committee 10",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-24T08:00:00.000Z",
+    "end": "2026-11-24T09:00:00.000Z",
+    "lastModified": "2026-11-23T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_11",
+    "iCalUID": "fed-evt-11@federation-sport.example",
+    "title": "Squad logistics 11",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e11",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-26T09:00:00.000Z",
+    "end": "2026-11-26T10:00:00.000Z",
+    "lastModified": "2026-11-25T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_12",
+    "iCalUID": "fed-evt-12@federation-sport.example",
+    "title": "Squad logistics 12",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-28T10:00:00.000Z",
+    "end": "2026-11-28T11:00:00.000Z",
+    "lastModified": "2026-11-27T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_13",
+    "iCalUID": "fed-evt-13@federation-sport.example",
+    "title": "Squad logistics 13",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e13",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-30T11:00:00.000Z",
+    "end": "2026-11-30T12:00:00.000Z",
+    "lastModified": "2026-11-29T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_14",
+    "iCalUID": "fed-evt-14@federation-sport.example",
+    "title": "Squad logistics 14",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": true,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-01T23:00:00.000Z",
+    "end": "2026-12-02T23:00:00.000Z",
+    "lastModified": "2026-12-01T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_15",
+    "iCalUID": "fed-evt-15@federation-sport.example",
+    "title": "Selection committee 15",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e15",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-04T08:00:00.000Z",
+    "end": "2026-12-04T09:00:00.000Z",
+    "lastModified": "2026-12-03T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_16",
+    "iCalUID": "fed-evt-16@federation-sport.example",
+    "title": "Squad logistics 16",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-06T09:00:00.000Z",
+    "end": "2026-12-06T10:00:00.000Z",
+    "lastModified": "2026-12-05T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_17",
+    "iCalUID": "fed-evt-17@federation-sport.example",
+    "title": "Squad logistics 17",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e17",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-08T10:00:00.000Z",
+    "end": "2026-12-08T11:00:00.000Z",
+    "lastModified": "2026-12-07T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_18",
+    "iCalUID": "fed-evt-18@federation-sport.example",
+    "title": "Squad logistics 18",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-10T11:00:00.000Z",
+    "end": "2026-12-10T12:00:00.000Z",
+    "lastModified": "2026-12-09T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_19",
+    "iCalUID": "fed-evt-19@federation-sport.example",
+    "title": "Squad logistics 19",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e19",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-12T12:00:00.000Z",
+    "end": "2026-12-12T13:00:00.000Z",
+    "lastModified": "2026-12-11T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_20",
+    "iCalUID": "fed-evt-20@federation-sport.example",
+    "title": "Selection committee 20",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-14T08:00:00.000Z",
+    "end": "2026-12-14T09:00:00.000Z",
+    "lastModified": "2026-12-13T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_21",
+    "iCalUID": "fed-evt-21@federation-sport.example",
+    "title": "Squad logistics 21",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": true,
+    "onlineMeetingUrl": "https://teams.example/e21",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-15T23:00:00.000Z",
+    "end": "2026-12-16T23:00:00.000Z",
+    "lastModified": "2026-12-15T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_22",
+    "iCalUID": "fed-evt-22@federation-sport.example",
+    "title": "Squad logistics 22",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-18T10:00:00.000Z",
+    "end": "2026-12-18T11:00:00.000Z",
+    "lastModified": "2026-12-17T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_23",
+    "iCalUID": "fed-evt-23@federation-sport.example",
+    "title": "Squad logistics 23",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e23",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-20T11:00:00.000Z",
+    "end": "2026-12-20T12:00:00.000Z",
+    "lastModified": "2026-12-19T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_24",
+    "iCalUID": "fed-evt-24@federation-sport.example",
+    "title": "Squad logistics 24",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-22T12:00:00.000Z",
+    "end": "2026-12-22T13:00:00.000Z",
+    "lastModified": "2026-12-21T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_25",
+    "iCalUID": "fed-evt-25@federation-sport.example",
+    "title": "Selection committee 25",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e25",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-24T08:00:00.000Z",
+    "end": "2026-12-24T09:00:00.000Z",
+    "lastModified": "2026-12-23T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_26",
+    "iCalUID": "fed-evt-26@federation-sport.example",
+    "title": "Squad logistics 26",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-26T09:00:00.000Z",
+    "end": "2026-12-26T10:00:00.000Z",
+    "lastModified": "2026-12-25T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_27",
+    "iCalUID": "fed-evt-27@federation-sport.example",
+    "title": "Squad logistics 27",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e27",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-28T10:00:00.000Z",
+    "end": "2026-12-28T11:00:00.000Z",
+    "lastModified": "2026-12-27T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_28",
+    "iCalUID": "fed-evt-28@federation-sport.example",
+    "title": "Squad logistics 28",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": true,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-29T23:00:00.000Z",
+    "end": "2026-12-30T23:00:00.000Z",
+    "lastModified": "2026-12-29T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_29",
+    "iCalUID": "fed-evt-29@federation-sport.example",
+    "title": "Squad logistics 29",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e29",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-01T12:00:00.000Z",
+    "end": "2027-01-01T13:00:00.000Z",
+    "lastModified": "2026-12-31T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_30",
+    "iCalUID": "fed-evt-30@federation-sport.example",
+    "title": "Selection committee 30",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-03T08:00:00.000Z",
+    "end": "2027-01-03T09:00:00.000Z",
+    "lastModified": "2027-01-02T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_31",
+    "iCalUID": "fed-evt-31@federation-sport.example",
+    "title": "Squad logistics 31",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e31",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-05T09:00:00.000Z",
+    "end": "2027-01-05T10:00:00.000Z",
+    "lastModified": "2027-01-04T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_32",
+    "iCalUID": "fed-evt-32@federation-sport.example",
+    "title": "Squad logistics 32",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-07T10:00:00.000Z",
+    "end": "2027-01-07T11:00:00.000Z",
+    "lastModified": "2027-01-06T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_33",
+    "iCalUID": "fed-evt-33@federation-sport.example",
+    "title": "Squad logistics 33",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://teams.example/e33",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-09T11:00:00.000Z",
+    "end": "2027-01-09T12:00:00.000Z",
+    "lastModified": "2027-01-08T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_34",
+    "iCalUID": "fed-evt-34@federation-sport.example",
+    "title": "Squad logistics 34",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Federation HQ",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-11T12:00:00.000Z",
+    "end": "2027-01-11T13:00:00.000Z",
+    "lastModified": "2027-01-10T09:00:00.000Z"
+  },
+  {
+    "source": "microsoft",
+    "accountId": "acc_microsoft",
+    "sourceEventId": "ms_evt_35",
+    "iCalUID": "fed-evt-35@federation-sport.example",
+    "title": "Selection committee 35",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": true,
+    "onlineMeetingUrl": "https://teams.example/e35",
+    "organizer": "office@federation-sport.example",
+    "attendees": [
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2027-01-12T23:00:00.000Z",
+    "end": "2027-01-13T23:00:00.000Z",
+    "lastModified": "2027-01-12T09:00:00.000Z"
+  }
+]

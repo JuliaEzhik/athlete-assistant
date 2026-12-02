@@ -1,0 +1,25 @@
+{
+  "athleteId": "ava-lindgren",
+  "uid": "demo_ava",
+  "generatedAt": "2026-12-02T16:41:23.976Z",
+  "anchorDate": "2026-12-02T11:00:00.000Z",
+  "fresh": true,
+  "counts": {
+    "googleMessages": 68,
+    "microsoftMessages": 34,
+    "googleEvents": 40,
+    "microsoftEvents": 40
+  },
+  "edgeCases": [
+    "deadline-hidden",
+    "no-action-polite",
+    "spam-lookalike",
+    "followup-thread",
+    "dedupe-manual-copy",
+    "reschedule",
+    "cancel",
+    "conflict",
+    "de",
+    "en"
+  ]
+}

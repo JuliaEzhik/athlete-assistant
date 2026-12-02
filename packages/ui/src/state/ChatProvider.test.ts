@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+
+/** Mirrors ChatProvider localStorage payload (unit-level, no DOM). */
+function roundTrip(payload: {
+  activeId: string;
+  sessions: Array<{
+    id: string;
+    title: string;
+    createdAt: string;
+    updatedAt: string;
+    draft: string;
+    turns: Array<{ id: string; content: { role: string; text: string }; actions: Record<string, never> }>;
+  }>;
+}) {
+  const raw = JSON.stringify(payload);
+  return JSON.parse(raw) as typeof payload;
+}
+
+describe("chat session persistence shape", () => {
+  it("round-trips sessions with draft and turns", () => {
+    const payload = {
+      activeId: "chat_1",
+      sessions: [
+        {
+          id: "chat_1",
+          title: "What's urgent today?",
+          createdAt: "2026-12-02T12:00:00.000Z",
+          updatedAt: "2026-12-02T12:01:00.000Z",
+          draft: "half typed message",
+          turns: [
+            {
+              id: "u_1",
+              content: { role: "user", text: "What's urgent today?" },
+              actions: {},
+            },
+          ],
+        },
+      ],
+    };
+    const parsed = roundTrip(payload);
+    expect(parsed.activeId).toBe("chat_1");
+    expect(parsed.sessions[0]!.draft).toBe("half typed message");
+    expect(parsed.sessions[0]!.turns).toHaveLength(1);
+  });
+});

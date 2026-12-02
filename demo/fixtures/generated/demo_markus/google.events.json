@@ -1,0 +1,96 @@
+[
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_manual_camp",
+    "iCalUID": "camp-como-2026@federation-sport.example",
+    "title": "Training camp — Lake Como",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Lake Como",
+    "organizer": "j.seidel@federation-sport.example",
+    "attendees": [
+      "ava@lindgren-sport.example",
+      "ava.lindgren@federation-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-22T08:00:00.000Z",
+    "end": "2026-12-22T16:00:00.000Z",
+    "lastModified": "2026-12-21T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_physio",
+    "iCalUID": "physio-thu@lindgren.example",
+    "title": "Physio — Pia Hofmann",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Physio München",
+    "attendees": [
+      "ava@lindgren-sport.example",
+      "pia.hofmann@physio-muc.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-04T14:00:00.000Z",
+    "end": "2026-12-04T15:00:00.000Z",
+    "lastModified": "2026-12-03T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_sponsor_call",
+    "iCalUID": "apex-call@apexwear.example",
+    "title": "ApexWear call",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "onlineMeetingUrl": "https://meet.example/apex-ava",
+    "attendees": [
+      "ava@lindgren-sport.example",
+      "t.berger@apexwear.example",
+      "markus@weber-mgmt.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-04T14:30:00.000Z",
+    "end": "2026-12-04T15:15:00.000Z",
+    "lastModified": "2026-12-03T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_rest",
+    "iCalUID": "rest-block@lindgren.example",
+    "title": "Protected rest",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-12-06T12:00:00.000Z",
+    "end": "2026-12-06T14:00:00.000Z",
+    "lastModified": "2026-12-05T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceEventId": "g_evt_train_0",
+    "iCalUID": "train-0@lindgren.example",
+    "title": "Race sim 0",
+    "timeZone": "Europe/Berlin",
+    "isAllDay": false,
+    "location": "Olympia-Regattastrecke",
+    "attendees": [
+      "ava@lindgren-sport.example"
+    ],
+    "status": "confirmed",
+    "sequence": 0,
+    "start": "2026-11-02T06:00:00.000Z",
+    "end": "2026-11-02T09:00:00.000Z",
+    "lastModified": "2026-11-01T09:00:00.000Z"
+  }
+]

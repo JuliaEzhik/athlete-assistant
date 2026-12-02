@@ -1,0 +1,32 @@
+{
+  "name": "athlete-chief-of-staff",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Phone-first AI Chief of Staff for a professional athlete: one calendar, inbox triage, meeting briefs — propose, she decides.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @chief/web",
+    "build": "npm run build -w @chief/web",
+    "build:functions": "npm --prefix functions run build",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/core && tsc -p packages/adapters && tsc -p packages/ui && tsc -p apps/web && tsc -p functions",
+    "seed": "node --experimental-strip-types --no-warnings scripts/seed.ts",
+    "simulate:invite": "node --experimental-strip-types --no-warnings scripts/simulate-invite.ts",
+    "simulate:reschedule": "node --experimental-strip-types --no-warnings scripts/simulate-reschedule.ts",
+    "simulate:reply": "node --experimental-strip-types --no-warnings scripts/simulate-reply.ts",
+    "deploy": "npm run build && npx -y firebase-tools@latest deploy --only hosting,firestore,remoteconfig",
+    "deploy:functions": "npx -y firebase-tools@latest deploy --only functions"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.0"
+  },
+  "dependencies": {
+    "zod": "^3.25.76"
+  }
+}

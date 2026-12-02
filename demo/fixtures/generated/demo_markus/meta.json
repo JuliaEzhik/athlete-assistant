@@ -1,0 +1,16 @@
+{
+  "athleteId": "markus-weber-sandbox",
+  "uid": "demo_markus",
+  "generatedAt": "2026-12-02T16:41:23.977Z",
+  "anchorDate": "2026-12-02T11:00:00.000Z",
+  "fresh": true,
+  "counts": {
+    "googleMessages": 3,
+    "microsoftMessages": 0,
+    "googleEvents": 5,
+    "microsoftEvents": 0
+  },
+  "edgeCases": [
+    "isolation-sandbox"
+  ]
+}

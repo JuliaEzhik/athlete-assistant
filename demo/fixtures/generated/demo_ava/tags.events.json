@@ -1,0 +1,255 @@
+{
+  "ms_evt_camp": [
+    "dedupe-manual-copy",
+    "federation",
+    "jury"
+  ],
+  "ms_evt_squad": [
+    "reschedule",
+    "federation",
+    "jury"
+  ],
+  "ms_evt_ado": [
+    "cancel",
+    "federation",
+    "jury"
+  ],
+  "ms_evt_medical": [
+    "conflict",
+    "federation",
+    "jury"
+  ],
+  "ms_evt_0": [
+    "federation"
+  ],
+  "ms_evt_1": [
+    "federation"
+  ],
+  "ms_evt_2": [
+    "federation"
+  ],
+  "ms_evt_3": [
+    "federation"
+  ],
+  "ms_evt_4": [
+    "federation"
+  ],
+  "ms_evt_5": [
+    "federation"
+  ],
+  "ms_evt_6": [
+    "federation"
+  ],
+  "ms_evt_7": [
+    "federation"
+  ],
+  "ms_evt_8": [
+    "federation"
+  ],
+  "ms_evt_9": [
+    "federation"
+  ],
+  "ms_evt_10": [
+    "federation"
+  ],
+  "ms_evt_11": [
+    "federation"
+  ],
+  "ms_evt_12": [
+    "federation"
+  ],
+  "ms_evt_13": [
+    "federation"
+  ],
+  "ms_evt_14": [
+    "federation"
+  ],
+  "ms_evt_15": [
+    "federation"
+  ],
+  "ms_evt_16": [
+    "federation"
+  ],
+  "ms_evt_17": [
+    "federation"
+  ],
+  "ms_evt_18": [
+    "federation"
+  ],
+  "ms_evt_19": [
+    "federation"
+  ],
+  "ms_evt_20": [
+    "federation"
+  ],
+  "ms_evt_21": [
+    "federation"
+  ],
+  "ms_evt_22": [
+    "federation"
+  ],
+  "ms_evt_23": [
+    "federation"
+  ],
+  "ms_evt_24": [
+    "federation"
+  ],
+  "ms_evt_25": [
+    "federation"
+  ],
+  "ms_evt_26": [
+    "federation"
+  ],
+  "ms_evt_27": [
+    "federation"
+  ],
+  "ms_evt_28": [
+    "federation"
+  ],
+  "ms_evt_29": [
+    "federation"
+  ],
+  "ms_evt_30": [
+    "federation"
+  ],
+  "ms_evt_31": [
+    "federation"
+  ],
+  "ms_evt_32": [
+    "federation"
+  ],
+  "ms_evt_33": [
+    "federation"
+  ],
+  "ms_evt_34": [
+    "federation"
+  ],
+  "ms_evt_35": [
+    "federation"
+  ],
+  "g_evt_manual_camp": [
+    "dedupe-manual-copy",
+    "jury"
+  ],
+  "g_evt_physio": [
+    "conflict",
+    "private",
+    "jury"
+  ],
+  "g_evt_sponsor_call": [
+    "conflict",
+    "sponsor",
+    "jury"
+  ],
+  "g_evt_rest": [
+    "rest"
+  ],
+  "g_evt_train_0": [
+    "competition"
+  ],
+  "g_evt_train_1": [
+    "training"
+  ],
+  "g_evt_train_2": [
+    "training"
+  ],
+  "g_evt_train_3": [
+    "training"
+  ],
+  "g_evt_train_4": [
+    "training"
+  ],
+  "g_evt_train_5": [
+    "training"
+  ],
+  "g_evt_train_6": [
+    "training"
+  ],
+  "g_evt_train_7": [
+    "training"
+  ],
+  "g_evt_train_8": [
+    "training"
+  ],
+  "g_evt_train_9": [
+    "training"
+  ],
+  "g_evt_train_10": [
+    "training"
+  ],
+  "g_evt_train_11": [
+    "competition"
+  ],
+  "g_evt_train_12": [
+    "training"
+  ],
+  "g_evt_train_13": [
+    "training"
+  ],
+  "g_evt_train_14": [
+    "training"
+  ],
+  "g_evt_train_15": [
+    "training"
+  ],
+  "g_evt_train_16": [
+    "training"
+  ],
+  "g_evt_train_17": [
+    "training"
+  ],
+  "g_evt_train_18": [
+    "training"
+  ],
+  "g_evt_train_19": [
+    "training"
+  ],
+  "g_evt_train_20": [
+    "training"
+  ],
+  "g_evt_train_21": [
+    "training"
+  ],
+  "g_evt_train_22": [
+    "competition"
+  ],
+  "g_evt_train_23": [
+    "training"
+  ],
+  "g_evt_train_24": [
+    "training"
+  ],
+  "g_evt_train_25": [
+    "training"
+  ],
+  "g_evt_train_26": [
+    "training"
+  ],
+  "g_evt_train_27": [
+    "training"
+  ],
+  "g_evt_train_28": [
+    "training"
+  ],
+  "g_evt_train_29": [
+    "training"
+  ],
+  "g_evt_train_30": [
+    "training"
+  ],
+  "g_evt_train_31": [
+    "training"
+  ],
+  "g_evt_train_32": [
+    "training"
+  ],
+  "g_evt_train_33": [
+    "competition"
+  ],
+  "g_evt_train_34": [
+    "training"
+  ],
+  "g_evt_train_35": [
+    "training"
+  ]
+}

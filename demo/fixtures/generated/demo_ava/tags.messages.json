@@ -1,0 +1,427 @@
+{
+  "g_msg_deadline_hidden": [
+    "deadline-hidden",
+    "sponsor",
+    "en",
+    "jury"
+  ],
+  "g_msg_polite_no_action": [
+    "no-action-polite",
+    "de",
+    "jury"
+  ],
+  "g_msg_spam_lookalike": [
+    "spam-lookalike",
+    "en",
+    "jury"
+  ],
+  "g_msg_followup_out": [
+    "followup-thread",
+    "en",
+    "jury",
+    "outbound"
+  ],
+  "g_msg_followup_reply": [
+    "followup-thread",
+    "reply-arrived",
+    "en",
+    "jury"
+  ],
+  "g_msg_manager_contract": [
+    "sponsor",
+    "contract",
+    "en"
+  ],
+  "g_msg_sponsor_0": [
+    "sponsor",
+    "en"
+  ],
+  "g_msg_sponsor_1": [
+    "sponsor",
+    "en"
+  ],
+  "g_msg_sponsor_2": [
+    "sponsor",
+    "en"
+  ],
+  "g_msg_sponsor_3": [
+    "sponsor",
+    "en"
+  ],
+  "g_msg_media_0": [
+    "en",
+    "media"
+  ],
+  "g_msg_media_1": [
+    "de",
+    "media"
+  ],
+  "g_msg_media_2": [
+    "en",
+    "media"
+  ],
+  "g_msg_media_3": [
+    "de",
+    "media"
+  ],
+  "g_msg_media_4": [
+    "en",
+    "media"
+  ],
+  "g_msg_media_5": [
+    "de",
+    "media"
+  ],
+  "g_msg_media_6": [
+    "en",
+    "media"
+  ],
+  "g_msg_media_7": [
+    "de",
+    "media"
+  ],
+  "g_msg_media_8": [
+    "en",
+    "media"
+  ],
+  "g_msg_media_9": [
+    "de",
+    "media"
+  ],
+  "g_msg_media_10": [
+    "en",
+    "media"
+  ],
+  "g_msg_media_11": [
+    "de",
+    "media"
+  ],
+  "g_msg_web_0": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_1": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_2": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_3": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_4": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_5": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_6": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_7": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_8": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_9": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_10": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_11": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_12": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_13": [
+    "website",
+    "en"
+  ],
+  "g_msg_web_14": [
+    "website",
+    "en"
+  ],
+  "g_msg_private_0": [
+    "private",
+    "en"
+  ],
+  "g_msg_private_1": [
+    "private",
+    "en"
+  ],
+  "g_msg_private_2": [
+    "private",
+    "en"
+  ],
+  "g_msg_news_0": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_1": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_2": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_3": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_4": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_5": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_6": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_7": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_8": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_9": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_10": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_11": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_12": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_13": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_14": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_15": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_16": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_17": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_18": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_news_19": [
+    "newsletter",
+    "en"
+  ],
+  "g_msg_mgmt_0": [
+    "management",
+    "en"
+  ],
+  "g_msg_mgmt_1": [
+    "management",
+    "en"
+  ],
+  "g_msg_mgmt_2": [
+    "management",
+    "en"
+  ],
+  "g_msg_mgmt_3": [
+    "management",
+    "en"
+  ],
+  "g_msg_mgmt_4": [
+    "management",
+    "en"
+  ],
+  "g_msg_mgmt_5": [
+    "management",
+    "en"
+  ],
+  "g_msg_mgmt_6": [
+    "management",
+    "en"
+  ],
+  "g_msg_mgmt_7": [
+    "management",
+    "en"
+  ],
+  "ms_msg_camp_invite": [
+    "federation",
+    "invite",
+    "en",
+    "jury"
+  ],
+  "ms_msg_reschedule": [
+    "federation",
+    "reschedule",
+    "en",
+    "jury"
+  ],
+  "ms_msg_cancel": [
+    "federation",
+    "cancel",
+    "en",
+    "jury"
+  ],
+  "ms_msg_selection_de": [
+    "federation",
+    "de",
+    "deadline-hidden",
+    "jury"
+  ],
+  "ms_msg_fed_0": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_1": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_2": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_3": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_4": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_5": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_6": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_7": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_8": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_9": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_10": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_11": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_12": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_13": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_14": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_15": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_16": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_17": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_18": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_19": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_20": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_21": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_22": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_23": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_24": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_25": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_26": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_27": [
+    "de",
+    "federation"
+  ],
+  "ms_msg_fed_28": [
+    "en",
+    "federation"
+  ],
+  "ms_msg_fed_29": [
+    "de",
+    "federation"
+  ]
+}

@@ -1,0 +1,37 @@
+export {
+  TOOL_NAMES,
+  TOOL_REGISTRY,
+  toolByName,
+  toGeminiFunctionDeclarations,
+  type ToolName,
+  type ToolDefinition,
+  type ToolJsonSchema,
+} from "./registry.ts";
+export {
+  validateToolArgs,
+  TOOL_ZOD,
+  FindFreeSlotsArgs,
+  CreateMeetingArgs,
+  SetReminderArgs,
+  SearchEmailArgs,
+  DailyBriefingArgs,
+  TrackReplyArgs,
+  GeneralChatArgs,
+} from "./zodSchemas.ts";
+export { runToolHandler, clarifyingQuestion } from "./handlers.ts";
+export { regexRouteIntent, type RegexRoute } from "./regexFallback.ts";
+export {
+  logIntentRoute,
+  markIntentCorrected,
+  getIntentLog,
+  clearIntentLog,
+  onIntentLog,
+  fewShotFromIntentLog,
+  type IntentLogEntry,
+} from "./intentLog.ts";
+export {
+  routeAndRunAssistantTurn,
+  buildIntentSystemPrompt,
+  type IntentLlm,
+  type IntentLlmDecision,
+} from "./intentRouter.ts";

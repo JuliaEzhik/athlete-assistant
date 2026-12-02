@@ -1,0 +1,63 @@
+[
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_manager_contract",
+    "threadId": "g_thr_hydro_contract",
+    "from": "legal@hydrofuel.example",
+    "to": [
+      "ava@lindgren-sport.example",
+      "markus@weber-mgmt.example"
+    ],
+    "cc": [],
+    "subject": "HydroFuel rider agreement v3",
+    "snippet": "Attached is v3 for review. Markus — please flag clauses 4 and 9.",
+    "hasAttachments": true,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-29T09:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_sponsor_0",
+    "threadId": "g_thr_sponsor_0",
+    "from": "ops@hydrofuel.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [
+      "markus@weber-mgmt.example"
+    ],
+    "subject": "HydroFuel: content day options",
+    "snippet": "Three date options for the HydroFuel shoot…",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-11-25T08:00:00.000Z"
+  },
+  {
+    "source": "google",
+    "accountId": "acc_google",
+    "sourceMessageId": "g_msg_news_0",
+    "threadId": "g_thr_news_0",
+    "from": "newsletter0@lists.example",
+    "to": [
+      "ava@lindgren-sport.example"
+    ],
+    "cc": [],
+    "subject": "Weekly digest 1",
+    "snippet": "Unsubscribe at any time",
+    "hasAttachments": false,
+    "labels": [
+      "INBOX",
+      "CATEGORY_PROMOTIONS"
+    ],
+    "isDeletedAtSource": false,
+    "receivedAt": "2026-12-02T05:00:00.000Z"
+  }
+]

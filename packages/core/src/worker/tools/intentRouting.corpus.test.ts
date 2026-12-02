@@ -1,0 +1,179 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { detectConflicts } from "../../calendarSync.ts";
+import { generateSeed } from "../../seed/generate.ts";
+import { runAssistantTurn } from "../assistant.ts";
+import { clearIntentLog, getIntentLog, markIntentCorrected } from "./intentLog.ts";
+import { regexRouteIntent } from "./regexFallback.ts";
+import type { IntentLlm } from "./intentRouter.ts";
+import type { ToolName } from "./registry.ts";
+import { TOOL_REGISTRY, validateToolArgs } from "./index.ts";
+
+const ANCHOR = new Date("2026-12-02T12:00:00.000Z");
+
+/** 30 varied phrasings → expected tool (CI maps via regex + mock LLM). */
+export const INTENT_CORPUS: Array<{ text: string; tool: ToolName }> = [
+  { text: "free spot tomorrow?", tool: "find_free_slots" },
+  { text: "frei termini morgen?", tool: "find_free_slots" },
+  { text: "any open slot tmorrow afternoon", tool: "find_free_slots" },
+  { text: "find me a free spot for tomorrow", tool: "find_free_slots" },
+  { text: "availability next week arvo", tool: "find_free_slots" },
+  { text: "wann hab ich zeit morgen", tool: "find_free_slots" },
+  { text: "open spots tue?", tool: "find_free_slots" },
+  { text: "slot?", tool: "general_chat" },
+  { text: "schedule coffee with manager tuesday 45 min", tool: "find_free_slots" },
+  { text: "set a meeting with markus tomorrow afternoon", tool: "find_free_slots" },
+  { text: "wanna schedule a meeting", tool: "find_free_slots" },
+  { text: "Termin mit Manager machen", tool: "find_free_slots" },
+  { text: "Remind me to send the photos tomorrow", tool: "set_reminder" },
+  { text: "erinner mich morgen an die fotos", tool: "set_reminder" },
+  { text: "set a reminder: physio invoice", tool: "set_reminder" },
+  { text: "reminder send photos", tool: "set_reminder" },
+  { text: "What's urgent today?", tool: "daily_briefing" },
+  { text: "briefing", tool: "daily_briefing" },
+  { text: "was ist heute wichtig", tool: "daily_briefing" },
+  { text: "priorities today", tool: "daily_briefing" },
+  { text: "whats up", tool: "daily_briefing" },
+  { text: "search apexwear", tool: "search_email" },
+  { text: "federation camp emails", tool: "search_email" },
+  { text: "was sagte nike?", tool: "search_email" },
+  { text: "Track reply on the sponsor email", tool: "track_reply" },
+  { text: "watch this thread", tool: "track_reply" },
+  { text: "follow up on apex", tool: "track_reply" },
+  { text: "hi", tool: "general_chat" },
+  { text: "who are you", tool: "general_chat" },
+  { text: "hallo iselle", tool: "general_chat" },
+];
+
+describe("tool registry", () => {
+  it("exposes one schema per required action", () => {
+    const names = TOOL_REGISTRY.map((t) => t.name).sort();
+    expect(names).toEqual(
+      [
+        "create_meeting",
+        "daily_briefing",
+        "find_free_slots",
+        "general_chat",
+        "search_email",
+        "set_reminder",
+        "track_reply",
+      ].sort(),
+    );
+    for (const t of TOOL_REGISTRY) {
+      expect(t.description.length).toBeGreaterThan(10);
+      expect(t.parameters.type).toBe("object");
+    }
+  });
+});
+
+describe("intent corpus (30 phrasings)", () => {
+  beforeEach(() => clearIntentLog());
+
+  it("regex fallback maps each phrasing to the expected tool", () => {
+    expect(INTENT_CORPUS.length).toBe(30);
+    for (const row of INTENT_CORPUS) {
+      const route = regexRouteIntent(row.text);
+      expect(route.tool, row.text).toBe(row.tool);
+      const v = validateToolArgs(route.tool, route.args);
+      // Incomplete create_meeting should not appear; others validate or clarify
+      if (!v.ok && row.tool !== "create_meeting") {
+        // track_reply / general_chat should validate
+        expect(v.ok, `${row.text} → ${row.tool}: ${v.error}`).toBe(true);
+      }
+    }
+  });
+
+  it("mock LLM path dispatches the expected tool for each phrasing", async () => {
+    const seed = generateSeed({ anchor: ANCHOR });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const ctx = {
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      events,
+      conflicts: detectConflicts(events),
+      now: ANCHOR,
+      timeZone: "Europe/Berlin",
+    };
+
+    for (const row of INTENT_CORPUS) {
+      const expected = regexRouteIntent(row.text);
+      const llm: IntentLlm = {
+        async route() {
+          return { kind: "tool_call", name: expected.tool, args: expected.args };
+        },
+      };
+      const out = await runAssistantTurn(row.text, ctx, { intentLlm: llm });
+      expect(out.toolUsed, row.text).toBe(row.tool);
+      expect(out.routeSource).toBe("llm");
+    }
+  });
+
+  it("falls back to regex when LLM fails", async () => {
+    const seed = generateSeed({ anchor: ANCHOR });
+    const llm: IntentLlm = {
+      async route() {
+        return { kind: "failed", error: "network" };
+      },
+    };
+    const out = await runAssistantTurn("free spot tomorrow?", {
+      messages: seed.googleMessages,
+      events: seed.googleEvents,
+      conflicts: [],
+      now: ANCHOR,
+    }, { intentLlm: llm });
+    expect(out.toolUsed).toBe("find_free_slots");
+    expect(out.routeSource).toBe("regex");
+    expect(out.meetingIntake).toBeTruthy();
+  });
+
+  it("asks one clarifying question when required args missing", async () => {
+    const seed = generateSeed({ anchor: ANCHOR });
+    const llm: IntentLlm = {
+      async route() {
+        return { kind: "tool_call", name: "create_meeting", args: { title: "Sync" } };
+      },
+    };
+    const out = await runAssistantTurn("meeting", {
+      messages: seed.googleMessages,
+      events: seed.googleEvents,
+      conflicts: [],
+      now: ANCHOR,
+    }, { intentLlm: llm });
+    expect(out.routeSource).toBe("clarify");
+    expect(out.actionCards).toHaveLength(0);
+    expect(out.message.text.toLowerCase()).toMatch(/start|duration|call|long|when/);
+  });
+
+  it("logs intent and supports teacher correction few-shots", async () => {
+    const seed = generateSeed({ anchor: ANCHOR });
+    await runAssistantTurn(
+      "free spot tomorrow?",
+      { messages: seed.googleMessages, events: seed.googleEvents, conflicts: [], now: ANCHOR },
+      { intentLlm: null },
+    );
+    const entry = getIntentLog()[0];
+    expect(entry?.tool).toBe("find_free_slots");
+    markIntentCorrected("free spot tomorrow?", "find_free_slots");
+    expect(getIntentLog()[0]?.corrected).toBe(true);
+  });
+
+  it("write tools only propose approval cards", async () => {
+    const seed = generateSeed({ anchor: ANCHOR });
+    const llm: IntentLlm = {
+      async route() {
+        return {
+          kind: "tool_call",
+          name: "set_reminder",
+          args: { text: "Send photos", when: "tomorrow" },
+        };
+      },
+    };
+    const out = await runAssistantTurn("remind me", {
+      messages: seed.googleMessages,
+      events: seed.googleEvents,
+      conflicts: [],
+      now: ANCHOR,
+    }, { intentLlm: llm });
+    expect(out.actionCards[0]?.type).toBe("create_reminder");
+    expect(out.actionCards[0]?.status).toBe("proposed");
+  });
+});

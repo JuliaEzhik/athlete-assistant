@@ -1,0 +1,206 @@
+/**
+ * Iselle chat sessions — survive tab switches + refresh (local demo / TEMP mock).
+ * Shape mirrors Firestore chats/{id}/messages under users/{uid}.
+ */
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import type { ActionCard, ActionDoc, ChatMessageContent, MeetingIntake } from "@chief/core";
+import { DEMO_UIDS } from "@chief/core";
+import { useChief } from "./ChiefProvider.tsx";
+
+export interface ChatTurn {
+  id: string;
+  content: ChatMessageContent;
+  actions: Record<string, { card: ActionCard; doc: ActionDoc }>;
+  meetingIntake?: MeetingIntake;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  turns: ChatTurn[];
+  draft: string;
+}
+
+interface ChatApi {
+  sessions: ChatSession[];
+  activeId: string;
+  active: ChatSession;
+  setActiveId: (id: string) => void;
+  newChat: () => void;
+  deleteChat: (id: string) => void;
+  setDraft: (draft: string | ((prev: string) => string)) => void;
+  setTurns: (updater: ChatTurn[] | ((prev: ChatTurn[]) => ChatTurn[])) => void;
+  clearAll: () => void;
+}
+
+const Ctx = createContext<ChatApi | null>(null);
+
+function storageKey(uid: string): string {
+  return `chief.chats.${uid}`;
+}
+
+function newSession(): ChatSession {
+  const now = new Date().toISOString();
+  return {
+    id: `chat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    title: "New chat",
+    createdAt: now,
+    updatedAt: now,
+    turns: [],
+    draft: "",
+  };
+}
+
+function titleFromTurns(turns: ChatTurn[]): string {
+  const firstUser = turns.find((t) => t.content.role === "user");
+  if (!firstUser) return "New chat";
+  const t = firstUser.content.text.trim().replace(/\s+/g, " ");
+  return t.length > 42 ? `${t.slice(0, 39)}…` : t;
+}
+
+function loadState(uid: string): { sessions: ChatSession[]; activeId: string } {
+  try {
+    const raw = localStorage.getItem(storageKey(uid));
+    if (!raw) {
+      const s = newSession();
+      return { sessions: [s], activeId: s.id };
+    }
+    const parsed = JSON.parse(raw) as { sessions?: ChatSession[]; activeId?: string };
+    const sessions = Array.isArray(parsed.sessions) && parsed.sessions.length ? parsed.sessions : [newSession()];
+    const activeId =
+      parsed.activeId && sessions.some((s) => s.id === parsed.activeId)
+        ? parsed.activeId
+        : sessions[0]!.id;
+    return { sessions, activeId };
+  } catch {
+    const s = newSession();
+    return { sessions: [s], activeId: s.id };
+  }
+}
+
+export function ChatProvider({ children }: { children: ReactNode }) {
+  const { uid } = useChief();
+  const effectiveUid = uid ?? DEMO_UIDS.ava;
+  const initial = useMemo(() => loadState(effectiveUid), [effectiveUid]);
+  const [sessions, setSessions] = useState<ChatSession[]>(initial.sessions);
+  const [activeId, setActiveIdState] = useState(initial.activeId);
+
+  // Reload when uid changes (demo switch)
+  useEffect(() => {
+    const next = loadState(effectiveUid);
+    setSessions(next.sessions);
+    setActiveIdState(next.activeId);
+  }, [effectiveUid]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        storageKey(effectiveUid),
+        JSON.stringify({ sessions, activeId }),
+      );
+    } catch {
+      /* ignore quota */
+    }
+  }, [effectiveUid, sessions, activeId]);
+
+  const active = sessions.find((s) => s.id === activeId) ?? sessions[0] ?? newSession();
+
+  const setActiveId = useCallback((id: string) => {
+    setActiveIdState(id);
+  }, []);
+
+  const newChat = useCallback(() => {
+    const s = newSession();
+    setSessions((prev) => [s, ...prev].slice(0, 30));
+    setActiveIdState(s.id);
+  }, []);
+
+  const deleteChat = useCallback((id: string) => {
+    setSessions((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      if (next.length === 0) {
+        const s = newSession();
+        setActiveIdState(s.id);
+        return [s];
+      }
+      if (id === activeId) setActiveIdState(next[0]!.id);
+      return next;
+    });
+  }, [activeId]);
+
+  const setDraft = useCallback(
+    (draft: string | ((prev: string) => string)) => {
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeId) return s;
+          const next = typeof draft === "function" ? draft(s.draft) : draft;
+          return { ...s, draft: next, updatedAt: new Date().toISOString() };
+        }),
+      );
+    },
+    [activeId],
+  );
+
+  const setTurns = useCallback(
+    (updater: ChatTurn[] | ((prev: ChatTurn[]) => ChatTurn[])) => {
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeId) return s;
+          const turns = typeof updater === "function" ? updater(s.turns) : updater;
+          return {
+            ...s,
+            turns,
+            title: titleFromTurns(turns),
+            updatedAt: new Date().toISOString(),
+            draft: typeof updater === "function" ? s.draft : s.draft,
+          };
+        }),
+      );
+    },
+    [activeId],
+  );
+
+  const clearAll = useCallback(() => {
+    const s = newSession();
+    setSessions([s]);
+    setActiveIdState(s.id);
+    try {
+      localStorage.removeItem(storageKey(effectiveUid));
+    } catch {
+      /* ignore */
+    }
+  }, [effectiveUid]);
+
+  const value = useMemo<ChatApi>(
+    () => ({
+      sessions,
+      activeId,
+      active,
+      setActiveId,
+      newChat,
+      deleteChat,
+      setDraft,
+      setTurns,
+      clearAll,
+    }),
+    [sessions, activeId, active, setActiveId, newChat, deleteChat, setDraft, setTurns, clearAll],
+  );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useChat(): ChatApi {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error("useChat requires ChatProvider");
+  return ctx;
+}

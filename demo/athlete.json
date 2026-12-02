@@ -1,0 +1,31 @@
+{
+  "id": "ava-lindgren",
+  "name": "Ava Lindgren",
+  "sport": "Olympic canoe sprint (K1 500)",
+  "locale": "de-DE",
+  "timezone": "Europe/Berlin",
+  "languages": ["de", "en"],
+  "accounts": {
+    "google": {
+      "id": "acc_google",
+      "email": "ava@lindgren-sport.example",
+      "aliases": ["ava.lindgren@gmail.example", "hello@lindgren-sport.example"]
+    },
+    "microsoft": {
+      "id": "acc_microsoft",
+      "email": "ava.lindgren@federation-sport.example",
+      "note": "Synthetic stand-in for a national federation mailbox"
+    }
+  },
+  "manager": {
+    "name": "Markus Weber",
+    "email": "markus@weber-mgmt.example"
+  },
+  "keyContacts": [
+    { "name": "Elena Krüger", "email": "elena.krueger@mediahaus.example", "role": "media" },
+    { "name": "Tom Berger", "email": "t.berger@apexwear.example", "role": "sponsor" },
+    { "name": "Dr. Pia Hofmann", "email": "pia.hofmann@physio-muc.example", "role": "physio" },
+    { "name": "Coach Jana Seidel", "email": "j.seidel@federation-sport.example", "role": "federation" },
+    { "name": "Anti-Doping Desk", "email": "ado@federation-sport.example", "role": "federation" }
+  ]
+}

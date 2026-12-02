@@ -1,0 +1,142 @@
+rules_version = '2';
+
+// Multi-tenant isolation: all athlete data under users/{uid}/...
+// request.auth.uid must match {uid} — users cannot read each other's mail/calendars/chats.
+// Clients may propose actions; only Cloud Functions (Admin SDK) may set status to executed.
+// Tokens never appear in Firestore — only secretRef pointers.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isUser(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function noTokenFields() {
+      return !('refreshToken' in request.resource.data)
+        && !('accessToken' in request.resource.data)
+        && !('clientSecret' in request.resource.data)
+        && !('idToken' in request.resource.data);
+    }
+
+    function securityEventTypes() {
+      return [
+        'sign_in',
+        'new_device',
+        'account_connected',
+        'account_disconnected',
+        'data_deleted',
+        'sign_out_all',
+        'session_lock'
+      ];
+    }
+
+    match /users/{uid} {
+      allow read, write: if isUser(uid);
+
+      match /accounts/{id} {
+        allow read: if isUser(uid);
+        allow create, update: if isUser(uid) && noTokenFields();
+        allow delete: if isUser(uid);
+      }
+
+      match /messages/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /threads/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /events/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /eventLinks/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /people/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /memory/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /briefings/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /meetingBriefs/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /drafts/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      // Client can propose / approve / reject. Never set executed/failed from the client.
+      match /actions/{id} {
+        allow read: if isUser(uid);
+        allow create: if isUser(uid)
+          && request.resource.data.status == 'proposed'
+          && request.resource.data.type in ['send_email', 'create_event', 'update_event', 'accept_invite', 'create_task', 'track_reply', 'create_reminder'];
+        allow update: if isUser(uid)
+          && resource.data.status in ['proposed', 'approved', 'rejected']
+          && request.resource.data.status in ['proposed', 'approved', 'rejected']
+          && request.resource.data.status != 'executed'
+          && request.resource.data.status != 'failed';
+        allow delete: if isUser(uid) && resource.data.status in ['proposed', 'rejected'];
+      }
+
+      match /followups/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /corrections/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /settings/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /reminders/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      match /agentRuns/{id} {
+        allow read: if isUser(uid);
+        allow write: if false; // server-only audit trail
+      }
+
+      // Activity list — client may read; auth/device events written by Admin SDK.
+      // Client may append non-auth events (account_connected etc.) for demo offline.
+      match /securityLog/{id} {
+        allow read: if isUser(uid);
+        allow create: if isUser(uid)
+          && request.resource.data.type in securityEventTypes()
+          && request.resource.data.keys().hasAll(['type', 'at', 'summary']);
+        allow update, delete: if false;
+      }
+
+      // Reserved for manager role later — no client access yet.
+      match /delegates/{delegateUid} {
+        allow read, write: if false;
+      }
+
+      // Assistant chat — same retention as summaries (expiresAt on docs)
+      match /chats/{chatId} {
+        allow read, write: if isUser(uid);
+
+        match /messages/{messageId} {
+          allow read, write: if isUser(uid);
+        }
+      }
+    }
+  }
+}
