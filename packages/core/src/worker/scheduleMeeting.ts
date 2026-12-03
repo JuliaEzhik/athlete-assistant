@@ -2,6 +2,13 @@ import type { ActionCard } from "../schemas.ts";
 import type { NormalizedEvent } from "../schemas.ts";
 import { detectConflicts } from "../calendarSync.ts";
 import { DEFAULT_ATHLETE_PROFILE, type AthleteProfile } from "./profile.ts";
+import {
+  addDaysToIsoDate,
+  DEFAULT_TZ,
+  localDateInTz,
+  weekdayInTz,
+  zonedLocalToUtc,
+} from "./time.ts";
 
 export interface MeetingProposal {
   title: string;
@@ -51,6 +58,8 @@ export interface ParseMeetingInput {
   now?: Date;
   /** How many free slots to propose */
   slotCount?: number;
+  /** Prefer this YYYY-MM-DD (Europe/Berlin) over NL day hints when set. */
+  targetDateIso?: string;
 }
 
 const DAY_MAP: Record<string, MeetingProposal["dayHint"]> = {
@@ -86,13 +95,23 @@ export function parseMeetingRequest(input: ParseMeetingInput): MeetingProposal {
     durationMinutes = /h/.test(durationMatch[2]!) ? n * 60 : n;
   }
 
+  const targetDateIso =
+    input.targetDateIso && /^\d{4}-\d{2}-\d{2}/.test(input.targetDateIso)
+      ? input.targetDateIso.slice(0, 10)
+      : (() => {
+          const m = lower.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+          return m?.[1];
+        })();
+
   let dayHint: MeetingProposal["dayHint"];
-  if (/\btomorrow\b/.test(lower)) dayHint = "tomorrow";
-  else {
-    for (const [k, v] of Object.entries(DAY_MAP)) {
-      if (new RegExp(`\\b${k}\\b`).test(lower)) {
-        dayHint = v;
-        break;
+  if (!targetDateIso) {
+    if (/\btomorrow\b/.test(lower)) dayHint = "tomorrow";
+    else {
+      for (const [k, v] of Object.entries(DAY_MAP)) {
+        if (new RegExp(`\\b${k}\\b`).test(lower)) {
+          dayHint = v;
+          break;
+        }
       }
     }
   }
@@ -104,7 +123,7 @@ export function parseMeetingRequest(input: ParseMeetingInput): MeetingProposal {
   else partOfDay = "afternoon"; // default search window
 
   const partStated = /\b(morning|afternoon|evening)\b/.test(lower);
-  const whenStated = Boolean(dayHint) || partStated;
+  const whenStated = Boolean(targetDateIso) || Boolean(dayHint) || partStated;
 
   let withWhom: string | undefined;
   const withMatch = lower.match(/\bwith\s+(?:my\s+)?([a-z][a-z\s.]{1,40}?)(?:,|\s+\d|\s+next|\s+on|\s+tuesday|\s+monday|\s+tomorrow|$)/i);
@@ -120,6 +139,7 @@ export function parseMeetingRequest(input: ParseMeetingInput): MeetingProposal {
     durationMinutes,
     dayHint,
     partOfDay,
+    targetDateIso,
     count: input.slotCount ?? 3,
   });
 
@@ -252,9 +272,10 @@ function findFreeSlots(opts: {
   durationMinutes: number;
   dayHint?: MeetingProposal["dayHint"];
   partOfDay?: MeetingProposal["partOfDay"];
+  targetDateIso?: string;
   count: number;
 }): Array<{ start: string; end: string }> {
-  const days = candidateDays(opts.now, opts.dayHint);
+  const days = candidateDays(opts.now, opts.dayHint, opts.targetDateIso);
   const windows = partWindows(opts.partOfDay);
   const busy = opts.events
     .filter((e) => e.status !== "cancelled")
@@ -264,12 +285,13 @@ function findFreeSlots(opts: {
   const slots: Array<{ start: string; end: string }> = [];
   const durMs = opts.durationMinutes * 60_000;
 
+  const tz = DEFAULT_TZ;
   for (const day of days) {
+    const iso = localDateInTz(day, tz);
+    const [y, m, d] = iso.split("-").map(Number);
     for (const [wh, wm] of windows) {
-      const windowStart = new Date(day);
-      windowStart.setUTCHours(wh, wm, 0, 0);
-      const windowEnd = new Date(windowStart);
-      windowEnd.setUTCHours(wh + 3, wm, 0, 0);
+      const windowStart = zonedLocalToUtc(y!, m!, d!, wh, wm, tz);
+      const windowEnd = zonedLocalToUtc(y!, m!, d!, wh + 3, wm, tz);
 
       let cursor = Math.max(windowStart.getTime(), opts.now.getTime() + 30 * 60_000);
       const endBound = windowEnd.getTime();
@@ -290,33 +312,45 @@ function findFreeSlots(opts: {
   return slots;
 }
 
-function candidateDays(now: Date, hint?: MeetingProposal["dayHint"]): Date[] {
+function candidateDays(
+  now: Date,
+  hint?: MeetingProposal["dayHint"],
+  targetDateIso?: string,
+): Date[] {
+  const tz = DEFAULT_TZ;
   const out: Date[] = [];
+  const todayIso = localDateInTz(now, tz);
+  if (targetDateIso && /^\d{4}-\d{2}-\d{2}/.test(targetDateIso)) {
+    const iso = targetDateIso.slice(0, 10);
+    const [y, m, d] = iso.split("-").map(Number);
+    return [zonedLocalToUtc(y!, m!, d!, 12, 0, tz)];
+  }
   if (hint === "tomorrow") {
-    const d = new Date(now);
-    d.setUTCDate(d.getUTCDate() + 1);
-    d.setUTCHours(12, 0, 0, 0);
-    return [d];
+    const next = addDaysToIsoDate(todayIso, 1);
+    const [y, m, d] = next.split("-").map(Number);
+    return [zonedLocalToUtc(y!, m!, d!, 12, 0, tz)];
   }
   if (hint) {
     const want = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].indexOf(hint);
     for (let i = 1; i <= 14; i++) {
-      const d = new Date(now);
-      d.setUTCDate(d.getUTCDate() + i);
-      if (d.getUTCDay() === want) {
-        d.setUTCHours(12, 0, 0, 0);
-        out.push(d);
+      const iso = addDaysToIsoDate(todayIso, i);
+      const [y, m, d] = iso.split("-").map(Number);
+      const noon = zonedLocalToUtc(y!, m!, d!, 12, 0, tz);
+      if (weekdayInTz(noon, tz) === want) {
+        out.push(noon);
         if (out.length >= 2) break;
       }
     }
     return out;
   }
-  for (let i = 1; i <= 5; i++) {
-    const d = new Date(now);
-    d.setUTCDate(d.getUTCDate() + i);
-    if (d.getUTCDay() === 0 || d.getUTCDay() === 6) continue;
-    d.setUTCHours(12, 0, 0, 0);
-    out.push(d);
+  for (let i = 1; i <= 7; i++) {
+    const iso = addDaysToIsoDate(todayIso, i);
+    const [y, m, d] = iso.split("-").map(Number);
+    const noon = zonedLocalToUtc(y!, m!, d!, 12, 0, tz);
+    const dow = weekdayInTz(noon, tz);
+    if (dow === 0 || dow === 6) continue;
+    out.push(noon);
+    if (out.length >= 5) break;
   }
   return out;
 }

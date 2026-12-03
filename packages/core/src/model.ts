@@ -423,6 +423,7 @@ export const USER_COLLECTIONS = [
   "feedback",
   "agentMemory",
   "agentLogs",
+  "lessons",
 ] as const;
 
 export type UserCollection = (typeof USER_COLLECTIONS)[number];

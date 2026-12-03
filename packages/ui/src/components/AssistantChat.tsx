@@ -1,4 +1,12 @@
-import { DEFAULT_ATHLETE_PROFILE, runAssistantTurn } from "@chief/core";
+import {
+  DEFAULT_ATHLETE_PROFILE,
+  DEMO_PEOPLE,
+  extractCorrectionNote,
+  isChatCorrectionUtterance,
+  nextConversationState,
+  runAssistantTurn,
+  type ActionCard,
+} from "@chief/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useChat, type ChatTurn } from "../state/ChatProvider.tsx";
@@ -7,6 +15,10 @@ import { useIntentLlm } from "../state/IntentLlmContext.tsx";
 import { useMockData } from "../state/MockDataProvider.tsx";
 import { ActionCardView } from "./ActionCardView.tsx";
 import { MeetingIntakeCard } from "./MeetingIntakeCard.tsx";
+
+function isHelpMenuText(text: string): boolean {
+  return /i can help with/i.test(text) || /^Try asking$/m.test(text);
+}
 
 const STRUCTURED_SECTIONS = new Set([
   "Schedule",
@@ -210,6 +222,12 @@ export function AssistantChat({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [suggestionsHidden, setSuggestionsHidden] = useState(loadSuggestionsHidden);
+  /** After Reject: wait for the user's real correction before saving a lesson. */
+  const [pendingReject, setPendingReject] = useState<{
+    turnId: string;
+    actionId: string;
+    card: ActionCard;
+  } | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
@@ -347,15 +365,90 @@ export function AssistantChat({
     setInput("");
     window.requestAnimationFrame(() => scrollToLatest());
 
+    // Capture reject note with the user's real words (never hard-coded fakes).
+    if (pendingReject) {
+      const { turnId, actionId, card } = pendingReject;
+      if (chief.settings.rememberDecisions) {
+        data.recordFeedback({
+          agent: card.viaAgent ?? "iselle",
+          input: card.title,
+          output: card.summary,
+          correction: trimmed,
+          kind: card.viaAgent === "scheduler" ? "slot_reject" : "reject",
+        });
+        data.recordLesson({
+          utterance: card.title,
+          note: trimmed,
+          kind: "reject",
+          before: card.summary,
+        });
+      }
+      const next = data.approvalGate.transition(actionId, "rejected");
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.id !== turnId
+            ? turn
+            : {
+                ...turn,
+                actions: {
+                  ...turn.actions,
+                  [actionId]: { card: { ...card, status: "rejected" }, doc: next },
+                },
+              },
+        ),
+      );
+      setPendingReject(null);
+    }
+
+    // Learn from “no, I meant…” / rephrase after a help-menu answer.
+    const priorAssistant = [...turns].reverse().find((t) => t.content.role === "assistant");
+    const priorUser = [...turns].reverse().find((t) => t.content.role === "user");
+    if (chief.settings.rememberDecisions) {
+      if (isChatCorrectionUtterance(trimmed) && priorUser) {
+        data.recordLesson({
+          utterance: priorUser.content.text,
+          note: extractCorrectionNote(trimmed),
+          kind: "routing",
+          historySnippet: priorAssistant?.content.text?.slice(0, 200),
+        });
+        data.recordFeedback({
+          agent: "iselle",
+          input: priorUser.content.text,
+          output: priorAssistant?.content.text ?? "",
+          correction: extractCorrectionNote(trimmed),
+          kind: "chat_correction",
+        });
+      } else if (
+        priorAssistant &&
+        isHelpMenuText(priorAssistant.content.text) &&
+        priorUser &&
+        trimmed.length > 3
+      ) {
+        data.recordLesson({
+          utterance: priorUser.content.text,
+          note: trimmed,
+          kind: "routing",
+          wrongTool: "general_chat",
+          historySnippet: priorAssistant.content.text.slice(0, 160),
+        });
+      }
+    }
+
     try {
       const displayName =
         chief.demoProfile?.displayName ?? chief.user?.displayName ?? undefined;
-      const recentTurns = turns.slice(-8).map((t) => ({
+      const recentTurns = turns.slice(-16).map((t) => ({
         role: t.content.role,
         text: t.content.text,
         sources: t.content.sources,
       }));
-      const emailId = askEmail?.messageId ?? pinnedRef;
+      const focus = {
+        ...chat.active.conversationState,
+        focusedMessageId:
+          askEmail?.messageId ||
+          pinnedRef ||
+          chat.active.conversationState?.focusedMessageId,
+      };
       const result = await runAssistantTurn(
         trimmed,
         {
@@ -372,7 +465,7 @@ export function AssistantChat({
             from: i.message.from,
             receivedAt: i.message.receivedAt,
           })),
-          contextRef: pinnedRef,
+          contextRef: pinnedRef ?? focus.focusedMessageId,
           activeEmail: askEmail
             ? {
                 ...askEmail,
@@ -385,8 +478,16 @@ export function AssistantChat({
             name: displayName || DEFAULT_ATHLETE_PROFILE.name,
           },
           agentMemory: data.agentMemory,
+          people: DEMO_PEOPLE,
         },
-        { intentLlm, uid: data.uid, recentTurns },
+        {
+          intentLlm,
+          uid: data.uid,
+          recentTurns,
+          focus,
+          lessonStore: data.lessons,
+          people: DEMO_PEOPLE,
+        },
       );
 
       const actions: ChatTurn["actions"] = {};
@@ -409,6 +510,12 @@ export function AssistantChat({
       };
 
       setTurns((prev) => [...prev, assistantTurn]);
+      chat.setConversationState((prev) =>
+        nextConversationState(prev, result, {
+          pinnedMessageId: pinnedRef,
+          activeEmailId: askEmail?.messageId,
+        }),
+      );
       // Keep topic email context for iterative drafting; only clear one-shot seeds.
       if (!askEmail) onClearContext?.();
       else if (seedPrompt) {
@@ -639,10 +746,13 @@ export function AssistantChat({
                   {t.specialists?.length ? ` (${t.specialists.join(" + ")})` : ""}
                 </strong>
                 {t.routeTrace
-                  .map(
-                    (s) =>
-                      `${s.agent}${s.tool ? `:${s.tool}` : ""} ${s.ok ? "ok" : "fail"} ${s.latencyMs}ms`,
-                  )
+                  .map((s) => {
+                    const head = `${s.agent}${s.tool ? `:${s.tool}` : ""} ${s.ok ? "ok" : "fail"} ${s.latencyMs}ms`;
+                    if (s.tool === "turn_context" && s.note) {
+                      return `${head}\n${s.note}`;
+                    }
+                    return s.note ? `${head} — ${s.note}` : head;
+                  })
                   .join("\n")}
               </div>
             )}
@@ -675,13 +785,29 @@ export function AssistantChat({
                 action={doc}
                 onEdit={(payload) => {
                   if (chief.settings.rememberDecisions) {
+                    const after = String(payload.body ?? payload.title ?? "");
+                    const before = String(card.payload.body ?? card.summary);
                     data.recordFeedback({
                       agent: card.viaAgent ?? "iselle",
                       input: card.title,
                       output: card.summary,
-                      correction: String(payload.body ?? payload.title ?? "edited"),
+                      correction: after || "edited",
                       kind: "edit",
                     });
+                    if (after && after !== before) {
+                      data.recordLesson({
+                        utterance: card.title,
+                        kind: "edit",
+                        before,
+                        after,
+                        note: after.slice(0, 160),
+                      });
+                      data.recordStyleEdit({
+                        before,
+                        after,
+                        note: after.slice(0, 120),
+                      });
+                    }
                   }
                   const next = data.approvalGate.updatePayload(actionId, payload);
                   setTurns((prev) =>
@@ -727,32 +853,19 @@ export function AssistantChat({
                   );
                 }}
                 onReject={() => {
-                  if (chief.settings.rememberDecisions) {
-                    data.recordFeedback({
-                      agent: card.viaAgent ?? "iselle",
-                      input: card.title,
-                      output: card.summary,
-                      correction:
-                        card.viaAgent === "scheduler"
-                          ? "Prefer afternoon slots instead"
-                          : "Prefer shorter replies",
-                      kind: card.viaAgent === "scheduler" ? "slot_reject" : "reject",
-                    });
-                  }
-                  const next = data.approvalGate.transition(actionId, "rejected");
-                  setTurns((prev) =>
-                    prev.map((turn) =>
-                      turn.id !== t.id
-                        ? turn
-                        : {
-                            ...turn,
-                            actions: {
-                              ...turn.actions,
-                              [actionId]: { card: { ...card, status: "rejected" }, doc: next },
-                            },
-                          },
-                    ),
-                  );
+                  setPendingReject({ turnId: t.id, actionId, card });
+                  setTurns((prev) => [
+                    ...prev,
+                    {
+                      id: `ask_${Date.now()}`,
+                      content: {
+                        role: "assistant",
+                        text: "What should I do instead?",
+                      },
+                      actions: {},
+                    },
+                  ]);
+                  window.requestAnimationFrame(() => scrollToLatest());
                 }}
               />
             ))}

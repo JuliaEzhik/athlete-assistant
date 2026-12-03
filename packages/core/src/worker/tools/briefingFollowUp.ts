@@ -1,3 +1,4 @@
+import { DEFAULT_TZ, localPartsInTz, nextWeekdayIso } from "../time.ts";
 import { lastAssistantText, type RecentTurn } from "./contextRoute.ts";
 import { normalizeIntentText, type RegexRoute, wantsDailyBriefing } from "./regexFallback.ts";
 
@@ -64,8 +65,10 @@ const MONTH_INDEX: Record<string, number> = {
  */
 export function parseBriefingDateArg(userText: string, now: Date = new Date()): string | null {
   const text = normalizeIntentText(userText);
-  if (/\btomorrow\b|\bmorgen\b|\bзавтра\b/.test(text)) return "tomorrow";
+  if (/\btomorrow\b|\bmorgen\b/.test(text)) return "tomorrow";
   if (/\btoday\b|\bheute\b/.test(text)) return "today";
+
+  const berlinYear = localPartsInTz(now, DEFAULT_TZ).year;
 
   const iso = text.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
   if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
@@ -74,7 +77,7 @@ export function parseBriefingDateArg(userText: string, now: Date = new Date()): 
   if (dotted) {
     const day = Number(dotted[1]);
     const month = Number(dotted[2]) - 1;
-    const year = dotted[3] ? Number(dotted[3]) : now.getFullYear();
+    const year = dotted[3] ? Number(dotted[3]) : berlinYear;
     if (month >= 0 && month <= 11 && day >= 1 && day <= 31) {
       return formatYmd(year, month, day);
     }
@@ -90,7 +93,7 @@ export function parseBriefingDateArg(userText: string, now: Date = new Date()): 
   if (dmy) {
     const day = Number(dmy[1]);
     const month = MONTH_INDEX[dmy[2]!.toLowerCase()]!;
-    const year = dmy[3] ? Number(dmy[3]) : now.getFullYear();
+    const year = dmy[3] ? Number(dmy[3]) : berlinYear;
     return formatYmd(year, month, day);
   }
   const mdy = text.match(
@@ -99,8 +102,16 @@ export function parseBriefingDateArg(userText: string, now: Date = new Date()): 
   if (mdy) {
     const month = MONTH_INDEX[mdy[1]!.toLowerCase()]!;
     const day = Number(mdy[2]);
-    const year = mdy[3] ? Number(mdy[3]) : now.getFullYear();
+    const year = mdy[3] ? Number(mdy[3]) : berlinYear;
     return formatYmd(year, month, day);
+  }
+
+  // “the 5th” after a briefing — assume current Berlin month
+  const ordinal = text.match(/\b(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/);
+  if (ordinal && !new RegExp(monthName, "i").test(text)) {
+    const day = Number(ordinal[1]);
+    const month = localPartsInTz(now, DEFAULT_TZ).month - 1;
+    if (day >= 1 && day <= 31) return formatYmd(berlinYear, month, day);
   }
 
   const weekdays: Array<[RegExp, number]> = [
@@ -113,12 +124,7 @@ export function parseBriefingDateArg(userText: string, now: Date = new Date()): 
     [/\b(saturday|sat|samstag)\b/, 6],
   ];
   for (const [re, target] of weekdays) {
-    if (re.test(text)) {
-      const d = new Date(now);
-      const delta = (target - d.getDay() + 7) % 7 || 7;
-      d.setDate(d.getDate() + delta);
-      return formatYmd(d.getFullYear(), d.getMonth(), d.getDate());
-    }
+    if (re.test(text)) return nextWeekdayIso(now, target, DEFAULT_TZ);
   }
 
   return null;
@@ -131,7 +137,9 @@ function formatYmd(year: number, month: number, day: number): string {
 }
 
 function isBriefingExcludedFollowUp(text: string): boolean {
-  return /\b(remind|draft|reply|free slot|meeting with|track)\b/.test(text);
+  return /\b(remind|draft|reply|free slot|meeting with|track|move|reschedule|verschieb)\b/.test(
+    text,
+  );
 }
 
 /** Short continuations after a briefing: "and for 5th of december", "what about monday". */
@@ -143,17 +151,12 @@ export function isBriefingDayFollowUp(userText: string): boolean {
   const dateArg = parseBriefingDateArg(text);
   if (!dateArg) return false;
 
-  // Explicit continuation / bare date ask after a briefing
-  if (
+  // Explicit continuation phrasing only — not every message that contains a date.
+  return (
     /^(and|also|what about|how about|same for|same on|und|auch|was ist mit|wie sieht)\b/.test(
       text,
-    ) ||
-    /^(for|on|am|für)\b/.test(text) ||
-    dateArg !== null
-  ) {
-    return true;
-  }
-  return false;
+    ) || /^(for|on|am|für)\b/.test(text)
+  );
 }
 
 /** Continue daily_briefing when the user shifts the day mid-conversation. */

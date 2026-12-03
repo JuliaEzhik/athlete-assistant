@@ -42,4 +42,18 @@ describe("briefing follow-up from chat history", () => {
     ];
     expect(resolveBriefingFollowUp("and for 5th of december", recent, NOW)).toBeNull();
   });
+
+  it("does not treat move/reschedule asks as briefing follow-ups", () => {
+    const recent = [
+      { role: "user", text: "what's on tomorrow" },
+      {
+        role: "assistant",
+        text: "Tomorrow · Thu 4 Dec\n\nSchedule\n• 09:00 Physio",
+      },
+    ];
+    expect(isBriefingDayFollowUp("can we move the sponsor call to Monday?")).toBe(false);
+    expect(
+      resolveBriefingFollowUp("can we move the sponsor call to Monday?", recent, NOW),
+    ).toBeNull();
+  });
 });

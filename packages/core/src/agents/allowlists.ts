@@ -9,7 +9,7 @@ export const SPECIALIST_ALLOWLIST: Record<SpecialistId, readonly ToolName[]> = {
     "list_conflicts",
     "set_reminder",
   ],
-  mail: ["search_email", "draft_reply", "read_email", "track_reply"],
+  mail: ["search_email", "draft_reply", "read_email", "track_reply", "find_contact"],
   briefing: ["daily_briefing", "general_chat"],
 } as const;
 

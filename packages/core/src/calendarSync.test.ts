@@ -458,8 +458,9 @@ describe("syncMicrosoftDelta batch + seed smoke", () => {
 
 describe("reschedule note wording", () => {
   it("matches demo copy style", () => {
+    // Displayed in Europe/Berlin (UTC+1 in December)
     expect(rescheduleNote("2026-12-05T14:00:00.000Z", "2026-12-05T15:30:00.000Z")).toBe(
-      "moved from 14:00 to 15:30",
+      "moved from 15:00 to 16:30",
     );
   });
 });

@@ -1,4 +1,4 @@
-/** Assistant tool registry — one JSON schema + one-line description per action (for Gemini). */
+/** Assistant tool registry — one JSON schema + description per action (for Gemini). */
 
 export const TOOL_NAMES = [
   "find_free_slots",
@@ -10,6 +10,7 @@ export const TOOL_NAMES = [
   "daily_briefing",
   "list_conflicts",
   "track_reply",
+  "find_contact",
   "general_chat",
 ] as const;
 
@@ -23,7 +24,7 @@ export interface ToolJsonSchema {
 
 export interface ToolDefinition {
   name: ToolName;
-  /** One line written for the model. */
+  /** Written for the model — use-when / not-for in EN + DE. */
   description: string;
   /** JSON Schema for Gemini function parameters. */
   parameters: ToolJsonSchema;
@@ -34,14 +35,15 @@ export interface ToolDefinition {
 export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "find_free_slots",
-    description: "Find open calendar times on a date or range (duration optional).",
+    description:
+      "Use when: find open calendar times / gaps / availability (EN: free slot, when am I free; DE: freie Termine, wann hab ich Zeit). Not for: day agendas (use daily_briefing), creating the event (use create_meeting), or email. Pass date as YYYY-MM-DD in Europe/Berlin when known.",
     requiresApproval: false,
     parameters: {
       type: "object",
       properties: {
         date: {
           type: "string",
-          description: "Day to search as YYYY-MM-DD, or relative like tomorrow.",
+          description: "Day to search as YYYY-MM-DD (Europe/Berlin). Prefer ISO over relative words.",
         },
         range: {
           type: "string",
@@ -56,13 +58,18 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
           enum: ["morning", "afternoon", "evening"],
           description: "Preferred part of day if mentioned (arvo = afternoon).",
         },
+        attendee: {
+          type: "string",
+          description: "Person to meet if named (e.g. Anna).",
+        },
       },
       required: ["date"],
     },
   },
   {
     name: "create_meeting",
-    description: "Propose a Google Calendar meeting (always needs user Approve).",
+    description:
+      "Use when: she wants to book / create a calendar event with a clear title and time (EN: schedule a meeting; DE: Termin anlegen). Not for: only checking availability (find_free_slots) or day plans. Always needs Approve. Prefer start as YYYY-MM-DDTHH:MM Europe/Berlin.",
     requiresApproval: true,
     parameters: {
       type: "object",
@@ -70,7 +77,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         title: { type: "string", description: "Meeting title/name." },
         start: {
           type: "string",
-          description: "Start datetime ISO or relative (tomorrow 15:00).",
+          description: "Start as YYYY-MM-DDTHH:MM (Europe/Berlin) when known.",
         },
         durationMinutes: { type: "number", description: "Length in minutes." },
         attendees: {
@@ -85,7 +92,8 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   },
   {
     name: "set_reminder",
-    description: "Propose a reminder (Approve before it is saved).",
+    description:
+      "Use when: remind / don't forget / erinnere mich (EN+DE). Not for: calendar meetings or email drafts. Always needs Approve. Prefer when as YYYY-MM-DDTHH:MM Europe/Berlin (e.g. 2026-12-03T18:00).",
     requiresApproval: true,
     parameters: {
       type: "object",
@@ -93,7 +101,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         text: { type: "string", description: "What to remind about." },
         when: {
           type: "string",
-          description: "When, e.g. tomorrow, 2026-12-03T10:00, soon.",
+          description: "When as YYYY-MM-DDTHH:MM (Europe/Berlin) when known.",
         },
       },
       required: ["text", "when"],
@@ -101,12 +109,13 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   },
   {
     name: "search_email",
-    description: "Search both inboxes by person, topic, or keyword.",
+    description:
+      "Use when: find / search mail by person, brand, or topic (EN: what's up with the Nike contract; DE: was sagte Nike). Not for: day agendas, or reading one focused email (read_email). Not daily_briefing.",
     requiresApproval: false,
     parameters: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Search query." },
+        query: { type: "string", description: "Search query (person, brand, topic)." },
       },
       required: ["query"],
     },
@@ -114,14 +123,14 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "draft_reply",
     description:
-      "Draft an email reply. Needs who (sender) and/or topic; if several mails match, ask which one. Always needs Approve to send.",
+      "Use when: write / draft a reply or invite (EN: reply saying yes; DE: Antwort schreiben, sag zu). Also for tone refine (shorter, softer, kürzer). Not for: only reading mail. Always needs Approve to send.",
     requiresApproval: true,
     parameters: {
       type: "object",
       properties: {
         messageId: {
           type: "string",
-          description: "Exact source message id when known.",
+          description: "Exact source message id when known from Focus/Inbox.",
         },
         query: {
           type: "string",
@@ -137,7 +146,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         },
         intent: {
           type: "string",
-          description: "User intent for the draft, e.g. accept, decline, ask for later.",
+          description: "User intent for the draft, e.g. accept, decline, ask for later, make shorter.",
         },
       },
     },
@@ -145,14 +154,14 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "read_email",
     description:
-      "Show the original email text (subject, from, body). Use when she asks what an email was about or to read/show the original.",
+      "Use when: show / summarise a specific email (EN: what did they want, summarize that email; DE: worum ging's da, was stand in der Mail). Prefer focused messageId from context. Not for: inbox search across many threads (search_email).",
     requiresApproval: false,
     parameters: {
       type: "object",
       properties: {
         messageId: {
           type: "string",
-          description: "Exact source message id when known from context.",
+          description: "Exact source message id when known from Focus/Inbox.",
         },
         query: {
           type: "string",
@@ -163,14 +172,15 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   },
   {
     name: "daily_briefing",
-    description: "Summarise schedule, top emails, deadlines and rest gaps for a day.",
+    description:
+      "Use when: day plan / agenda / schedule overview (EN: what's on tomorrow, walk me through today; DE: was steht morgen an, was hab ich heute). Not for: 'what's up with the Nike contract' (search_email), free-slot search, or thanks/greetings. Pass date as YYYY-MM-DD Europe/Berlin.",
     requiresApproval: false,
     parameters: {
       type: "object",
       properties: {
         date: {
           type: "string",
-          description: "Day as YYYY-MM-DD or today/tomorrow; default today.",
+          description: "Day as YYYY-MM-DD (Europe/Berlin). Prefer ISO; default today.",
         },
       },
     },
@@ -178,21 +188,22 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "list_conflicts",
     description:
-      "List calendar conflicts / overlapping appointments across Google and Microsoft calendars.",
+      "Use when: calendar clashes / overlaps / double-booking (EN: any clashes; DE: überschneidet sich was). Not for: free-slot search or day briefing.",
     requiresApproval: false,
     parameters: {
       type: "object",
       properties: {
         range: {
           type: "string",
-          description: "Optional range hint: today, week, or all. Default all upcoming.",
+          description: "Optional range: today, week, or all. Default all upcoming.",
         },
       },
     },
   },
   {
     name: "track_reply",
-    description: "Watch a thread for a reply (Approve to start tracking).",
+    description:
+      "Use when: watch a thread for a reply / follow up (EN: track reply; DE: Antwort abwarten). Always needs Approve. Not for: drafting the reply itself.",
     requiresApproval: true,
     parameters: {
       type: "object",
@@ -207,15 +218,37 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
     },
   },
   {
+    name: "find_contact",
+    description:
+      "Use when: look up a person by name (EN: who is Anna, find contact; DE: wer ist Anna, Kontaktdaten). Returns email, role, org, recent threads. Not for: drafting the email itself (draft_reply) or day plans.",
+    requiresApproval: false,
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Name, org, or email fragment to look up.",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
     name: "general_chat",
-    description: "Greetings, help, or anything that is not a calendar/mail tool.",
+    description:
+      "Use when: greetings, thanks, short social (EN: hi, thanks, cool; DE: hallo, danke), meeting prep by name (prep me for the MjamJam interview), or help that is not calendar/mail. Not for: day plans (daily_briefing) or mail search. For thanks use replyHint thanks — never dump a help menu.",
     requiresApproval: false,
     parameters: {
       type: "object",
       properties: {
         replyHint: {
           type: "string",
-          description: "Short hint for the reply tone or topic.",
+          description:
+            "Hint: greeting | thanks | help | meeting_prep | or a short topic. Prefer thanks for thanks!/cool/danke.",
+        },
+        eventName: {
+          type: "string",
+          description: "Named event for meeting prep if mentioned.",
         },
       },
     },
@@ -224,6 +257,10 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
 
 export function toolByName(name: string): ToolDefinition | undefined {
   return TOOL_REGISTRY.find((t) => t.name === name);
+}
+
+export function isToolName(name: string): name is ToolName {
+  return (TOOL_NAMES as readonly string[]).includes(name);
 }
 
 /** Gemini-ready functionDeclarations payload. */

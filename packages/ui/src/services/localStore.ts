@@ -1,19 +1,25 @@
 /**
- * TEMP mock Firestore stand-in — same shapes as users/{uid}/messages + corrections.
+ * TEMP mock Firestore stand-in — same shapes as users/{uid}/messages + corrections + lessons.
  * Subscribe mirrors onSnapshot; one store instance per uid (multi-user isolation).
+ * Lessons + feedback + agentMemory persist in localStorage across reloads.
  */
 import {
+  absorbEditIntoStyleProfile,
   absorbFeedbackIntoAgentMemory,
+  createLesson,
   deleteAgentMemoryRule,
   flattenLearnedRules,
+  retrieveLessons,
   runTeacher,
   type AgentFeedbackDoc,
   type AgentFeedbackKind,
   type AgentMemoryAgent,
   type AgentMemoryMap,
   type CorrectionDoc,
+  type LessonDoc,
   type MemoryDoc,
   type MessageBucket,
+  type NewLessonInput,
   type TeacherState,
 } from "@chief/core";
 import type { MockInboxItem } from "../mock/TEMP_mockSource.ts";
@@ -36,6 +42,47 @@ export interface InboxSnapshot {
   lastLearnedRule: string | null;
   agentMemory: AgentMemoryMap;
   feedback: AgentFeedbackDoc[];
+  lessons: LessonDoc[];
+}
+
+type PersistedLearning = {
+  lessons: LessonDoc[];
+  feedback: AgentFeedbackDoc[];
+  agentMemory: AgentMemoryMap;
+};
+
+function learningKey(uid: string): string {
+  return `chief.learning.${uid}`;
+}
+
+function loadLearning(uid: string): PersistedLearning {
+  try {
+    const raw = localStorage.getItem(learningKey(uid));
+    if (!raw) return { lessons: [], feedback: [], agentMemory: {} };
+    const parsed = JSON.parse(raw) as Partial<PersistedLearning>;
+    return {
+      lessons: Array.isArray(parsed.lessons) ? parsed.lessons : [],
+      feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
+      agentMemory: parsed.agentMemory && typeof parsed.agentMemory === "object" ? parsed.agentMemory : {},
+    };
+  } catch {
+    return { lessons: [], feedback: [], agentMemory: {} };
+  }
+}
+
+function saveLearning(uid: string, data: PersistedLearning): void {
+  try {
+    localStorage.setItem(
+      learningKey(uid),
+      JSON.stringify({
+        lessons: data.lessons.slice(0, 200),
+        feedback: data.feedback.slice(0, 100),
+        agentMemory: data.agentMemory,
+      }),
+    );
+  } catch {
+    /* quota */
+  }
 }
 
 function sortInbox(items: MockInboxItem[]): MockInboxItem[] {
@@ -68,6 +115,7 @@ export class LocalInboxStore {
   private lastLearnedRule: string | null = null;
   private agentMemory: AgentMemoryMap = {};
   private feedback: AgentFeedbackDoc[] = [];
+  private lessons: LessonDoc[] = [];
   private listeners = new Set<LocalStoreListener>();
   private version = 0;
   /** Stable reference for useSyncExternalStore — rebuild only on emit. */
@@ -79,10 +127,15 @@ export class LocalInboxStore {
     lastLearnedRule: null,
     agentMemory: {},
     feedback: [],
+    lessons: [],
   };
 
   constructor(uid: string) {
     this.uid = uid;
+    const learned = loadLearning(uid);
+    this.lessons = learned.lessons;
+    this.feedback = learned.feedback;
+    this.agentMemory = learned.agentMemory;
   }
 
   seed(items: MockInboxItem[]): void {
@@ -91,8 +144,7 @@ export class LocalInboxStore {
     this.memory = { preferences: [], decisions: [], rules: [], examples: [] };
     this.teacherState = null;
     this.lastLearnedRule = null;
-    this.agentMemory = {};
-    this.feedback = [];
+    // Keep persisted lessons / feedback / agentMemory across seed (demo reload).
     this.emit();
   }
 
@@ -164,6 +216,34 @@ export class LocalInboxStore {
     const doc = this.pushFeedback(input, input.kind !== "bucket_move");
     this.emit();
     return doc;
+  }
+
+  /** Persist a real correction lesson (users/{uid}/lessons). */
+  recordLesson(input: NewLessonInput): LessonDoc {
+    const doc = createLesson(input);
+    this.lessons = [doc, ...this.lessons.filter((l) => l.id !== doc.id)].slice(0, 200);
+    this.lastLearnedRule = doc.note ?? doc.utterance;
+    this.emit();
+    return doc;
+  }
+
+  getLessons(): LessonDoc[] {
+    return [...this.lessons];
+  }
+
+  retrieveLessonsFor(query: string, limit = 5): LessonDoc[] {
+    return retrieveLessons(this.lessons, query, { limit });
+  }
+
+  /** Update agentMemory/style from a real draft edit. */
+  recordStyleEdit(input: { before: string; after: string; note?: string }): void {
+    this.agentMemory = absorbEditIntoStyleProfile({
+      memory: this.agentMemory,
+      before: input.before,
+      after: input.after,
+      note: input.note,
+    });
+    this.emit();
   }
 
   private pushFeedback(
@@ -262,12 +342,18 @@ export class LocalInboxStore {
       lastLearnedRule: this.lastLearnedRule,
       agentMemory: { ...this.agentMemory },
       feedback: [...this.feedback],
+      lessons: [...this.lessons],
     };
   }
 
   private emit(): void {
     this.version += 1;
     this.rebuildSnapshot();
+    saveLearning(this.uid, {
+      lessons: this.lessons,
+      feedback: this.feedback,
+      agentMemory: this.agentMemory,
+    });
     for (const l of this.listeners) l();
   }
 }

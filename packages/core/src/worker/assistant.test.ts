@@ -120,14 +120,13 @@ describe("assistant turn (LLM router + regex fallback)", () => {
     expect(out.toolUsed).toBe("set_reminder");
   });
 
-  it("uses LLM decision when provided", async () => {
+  it("uses LLM domain-tool decision when provided", async () => {
     const seed = generateSeed({ anchor: ANCHOR });
     const llm: IntentLlm = {
       async route() {
         return {
-          kind: "tool_call",
-          name: "delegate_briefing",
-          args: { goal: "gib mir den stand", toolHint: "daily_briefing" },
+          kind: "tool_calls",
+          calls: [{ name: "daily_briefing", args: { date: "2026-12-02" } }],
         };
       },
     };

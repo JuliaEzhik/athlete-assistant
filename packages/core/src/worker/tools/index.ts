@@ -3,6 +3,7 @@ export {
   TOOL_REGISTRY,
   toolByName,
   toGeminiFunctionDeclarations,
+  isToolName,
   type ToolName,
   type ToolDefinition,
   type ToolJsonSchema,
@@ -32,6 +33,8 @@ export {
 export {
   routeAndRunAssistantTurn,
   buildIntentSystemPrompt,
+  normalizeToolCalls,
   type IntentLlm,
   type IntentLlmDecision,
+  type IntentToolCall,
 } from "./intentRouter.ts";

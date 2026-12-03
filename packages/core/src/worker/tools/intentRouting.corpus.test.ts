@@ -9,28 +9,6 @@ import type { ToolName } from "./registry.ts";
 import { TOOL_REGISTRY, validateToolArgs } from "./index.ts";
 import { specialistForTool } from "../../agents/allowlists.ts";
 
-function domainToManagerCall(
-  text: string,
-  tool: ToolName,
-  args: Record<string, unknown>,
-): { name: string; args: Record<string, unknown> } {
-  const agent = specialistForTool(tool, text);
-  if (!agent) return { name: "answer_directly", args: { replyHint: "greeting" } };
-  if (agent === "scheduler") {
-    return { name: "delegate_scheduler", args: { goal: text, toolHint: tool, ...args } };
-  }
-  if (agent === "mail") {
-    return { name: "delegate_mail", args: { goal: text, toolHint: tool, ...args } };
-  }
-  return {
-    name: "delegate_briefing",
-    args: {
-      goal: text,
-      toolHint: tool === "general_chat" ? "meeting_prep" : "daily_briefing",
-    },
-  };
-}
-
 const ANCHOR = new Date("2026-12-02T12:00:00.000Z");
 
 /** Varied phrasings → expected tool (CI maps via regex + mock LLM). */
@@ -55,7 +33,8 @@ export const INTENT_CORPUS: Array<{ text: string; tool: ToolName }> = [
   { text: "briefing", tool: "daily_briefing" },
   { text: "was ist heute wichtig", tool: "daily_briefing" },
   { text: "priorities today", tool: "daily_briefing" },
-  { text: "whats up", tool: "daily_briefing" },
+  { text: "whats up", tool: "general_chat" },
+  { text: "what's up with the Nike contract?", tool: "search_email" },
   { text: "can you tell me what is my plan for tomorrow", tool: "daily_briefing" },
   { text: "what's my plan for tomorrow", tool: "daily_briefing" },
   { text: "what's on tomorrow", tool: "daily_briefing" },
@@ -102,6 +81,7 @@ describe("tool registry", () => {
         "create_meeting",
         "daily_briefing",
         "draft_reply",
+        "find_contact",
         "find_free_slots",
         "general_chat",
         "list_conflicts",
@@ -149,15 +129,14 @@ describe("intent corpus (phrasings)", () => {
 
     for (const row of INTENT_CORPUS) {
       const expected = regexRouteIntent(row.text);
-      const manager = domainToManagerCall(row.text, expected.tool, expected.args);
       const llm: IntentLlm = {
         async route() {
-          return { kind: "tool_call", name: manager.name, args: manager.args };
+          return { kind: "tool_calls", calls: [{ name: expected.tool, args: expected.args }] };
         },
       };
       const out = await runAssistantTurn(row.text, ctx, { intentLlm: llm });
       expect(out.toolUsed, row.text).toBe(row.tool);
-      expect(["llm", "orchestrator"]).toContain(out.routeSource);
+      expect(out.routeSource, row.text).toBe("llm");
       const agent = specialistForTool(row.tool, row.text);
       if (agent) expect(out.viaAgent, row.text).toBe(agent);
       else expect(out.viaAgent, row.text).toBe("iselle");
@@ -187,9 +166,8 @@ describe("intent corpus (phrasings)", () => {
     const llm: IntentLlm = {
       async route() {
         return {
-          kind: "tool_call",
-          name: "delegate_scheduler",
-          args: { goal: "meeting", toolHint: "create_meeting", title: "Sync" },
+          kind: "tool_calls",
+          calls: [{ name: "create_meeting", args: { title: "Sync" } }],
         };
       },
     };

@@ -3,7 +3,7 @@ Refactor the assistant into a manager + specialist agent architecture. Keep all 
 1. Iselle (manager / router) – the only agent the user talks to.
    - Receives every chat message + context (user tz Europe/Berlin, today's date, recent chat turns).
    - Uses Gemini (Firebase AI Logic) function calling with ONE tool per specialist: delegate_scheduler, delegate_mail, delegate_briefing, answer_directly.
-   - Interprets casual, short, misspelled or mixed-language requests (EN/DE/RU). If required info is missing, asks ONE short clarifying question.
+   - Interprets casual, short, misspelled or mixed-language requests (EN/DE). If required info is missing, asks ONE short clarifying question.
    - Combines specialist results into one reply in Iselle's voice, plus action cards.
    - Is the only one allowed to request user approval.
 

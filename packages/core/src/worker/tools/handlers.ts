@@ -1,6 +1,7 @@
 import type { ActionCard } from "../../schemas.ts";
 import type { BriefingDoc, MeetingBriefDoc } from "../../model.ts";
 import { buildDailyBriefing, type BriefingInboxItem } from "../dailyBriefing.ts";
+import { DEMO_PEOPLE, findPeople } from "../demoPeople.ts";
 import {
   describeDraftTone,
   detectDraftTone,
@@ -16,11 +17,13 @@ import {
   parseMeetingRequest,
 } from "../scheduleMeeting.ts";
 import type { AssistantContext, AssistantTurnResult } from "../assistantTypes.ts";
+import { addDaysToIsoDate, DEFAULT_TZ, localDateInTz, zonedLocalToUtc } from "../time.ts";
 import type { ToolName } from "./registry.ts";
 import type {
   CreateMeetingArgsT,
   DailyBriefingArgsT,
   DraftReplyArgsT,
+  FindContactArgsT,
   FindFreeSlotsArgsT,
   GeneralChatArgsT,
   ListConflictsArgsT,
@@ -104,6 +107,13 @@ function searchEmails(ctx: AssistantContext, query: string, limit = 5): Briefing
   const q = normalizeMailText(query);
   if (!q) return [];
   const inbox = triagedInbox(ctx);
+
+  // Waiting / needs-you mailbox view
+  if (
+    /\b(needs[_ ]?you|waiting|owing|unanswered|haven.?t answered|needs? (me|you))\b/i.test(query)
+  ) {
+    return inbox.filter((i) => i.bucket === "needs_you").slice(0, limit);
+  }
 
   const exactSubject = inbox.filter((i) => normalizeMailText(i.subject ?? "") === q);
   if (exactSubject.length) return exactSubject.slice(0, limit);
@@ -339,13 +349,11 @@ function formatConflicts(ctx: AssistantContext, rangeHint?: string): string {
   ].join("\n");
 }
 
-function resolveDateToken(token: string | undefined, now: Date): string {
+function resolveDateToken(token: string | undefined, now: Date, tz = "Europe/Berlin"): string {
   const t = (token ?? "today").toLowerCase().trim();
-  if (t === "today" || t === "heute") return now.toISOString().slice(0, 10);
+  if (t === "today" || t === "heute") return localDateInTz(now, tz);
   if (t === "tomorrow" || t === "morgen") {
-    const d = new Date(now);
-    d.setUTCDate(d.getUTCDate() + 1);
-    return d.toISOString().slice(0, 10);
+    return addDaysToIsoDate(localDateInTz(now, tz), 1);
   }
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
   return t;
@@ -708,35 +716,31 @@ export function runToolHandler(
   switch (tool) {
     case "find_free_slots": {
       const a = args as FindFreeSlotsArgsT;
-      const dateHint =
-        a.date.toLowerCase() === "tomorrow" || a.date.toLowerCase() === "morgen"
-          ? "tomorrow"
-          : a.date.toLowerCase().includes("tuesday")
-            ? "tuesday"
-            : a.date.toLowerCase().includes("monday")
-              ? "monday"
-              : undefined;
+      const tz = ctx.timeZone ?? DEFAULT_TZ;
+      const dateIso = resolveDateToken(a.date, now, tz);
       const proposal = parseMeetingRequest({
         text: [
           userText,
           a.durationMinutes ? `${a.durationMinutes} min` : "",
           a.partOfDay ?? "",
-          dateHint === "tomorrow" ? "tomorrow" : a.date,
+          a.attendee ? `with ${a.attendee}` : "",
         ]
           .filter(Boolean)
           .join(" "),
         events: ctx.events,
         profile,
         now,
+        targetDateIso: /^\d{4}-\d{2}-\d{2}$/.test(dateIso) ? dateIso : undefined,
       });
       if (a.durationMinutes) proposal.durationMinutes = a.durationMinutes;
       if (a.partOfDay) proposal.partOfDay = a.partOfDay;
+      if (a.attendee && !proposal.withWhom) proposal.withWhom = a.attendee;
       const intake = buildMeetingIntake(proposal);
       return {
         message: {
           role: "assistant",
           text: [
-            `Here are free times around ${resolveDateToken(a.date, now)} (Europe/Berlin).`,
+            `Here are free times around ${dateIso} (Europe/Berlin).`,
             "Pick a slot, name, duration — Skip optional attendees/location — then Propose → Approve.",
           ].join("\n"),
           sources,
@@ -828,12 +832,26 @@ export function runToolHandler(
       }
       const hits = searchEmails(ctx, a.query, 4);
       sources.push(...hits.map((h) => h.messageId));
+      const waiting =
+        /\b(needs[_ ]?you|waiting|owing|unanswered|haven.?t answered|needs? (me|you))\b/i.test(
+          a.query,
+        );
       return {
         message: {
           role: "assistant",
           text: hits.length
-            ? hits.map((h, i) => `${i + 1}. ${h.subject} — ${h.summary}`).join("\n")
-            : "No matching emails in the demo inbox.",
+            ? [
+                waiting ? "Emails waiting on you:" : null,
+                ...hits.map(
+                  (h, i) =>
+                    `${i + 1}. ${h.subject} — ${h.summary}${waiting ? ` [${h.bucket}]` : ""}`,
+                ),
+              ]
+                .filter(Boolean)
+                .join("\n")
+            : waiting
+              ? "Nothing in needs_you right now."
+              : "No matching emails in the demo inbox.",
           sources,
           contextRef: ctx.contextRef,
         },
@@ -846,11 +864,56 @@ export function runToolHandler(
     case "read_email": {
       return runReadEmailHandler(args as ReadEmailArgsT, ctx, userText);
     }
+    case "find_contact": {
+      const a = args as FindContactArgsT;
+      const people = ctx.people?.length ? ctx.people : DEMO_PEOPLE;
+      const hits = findPeople(people, a.query, 5);
+      if (!hits.length) {
+        return {
+          message: {
+            role: "assistant",
+            text: `I couldn't find a contact matching “${a.query}”.`,
+            sources: [],
+            contextRef: ctx.contextRef,
+          },
+          actionCards: [],
+        };
+      }
+      const lines = hits.map((p) => {
+        const name = p.names[0] ?? p.emails[0] ?? "?";
+        const recent = ctx.messages
+          .filter((m) => {
+            const blob = `${m.from} ${m.to.join(" ")}`.toLowerCase();
+            return p.emails.some((e) => blob.includes(e.toLowerCase()));
+          })
+          .slice(0, 2)
+          .map((m) => m.subject);
+        return [
+          `- ${name}${p.role ? ` · ${p.role}` : ""}${p.org ? ` @ ${p.org}` : ""}`,
+          p.emails[0] ? `  email: ${p.emails[0]}` : null,
+          recent.length ? `  recent: ${recent.join("; ")}` : null,
+          p.facts[0] ? `  note: ${p.facts[0].text}` : null,
+        ]
+          .filter(Boolean)
+          .join("\n");
+      });
+      return {
+        message: {
+          role: "assistant",
+          text: [`Contacts for “${a.query}”:`, ...lines].join("\n"),
+          sources: [],
+          contextRef: ctx.contextRef,
+        },
+        actionCards: [],
+      };
+    }
     case "daily_briefing": {
       const a = args as DailyBriefingArgsT;
       const inbox = triagedInbox(ctx);
-      const dateIso = resolveDateToken(a.date, now);
-      const day = new Date(`${dateIso}T12:00:00.000Z`);
+      const tz = ctx.timeZone ?? DEFAULT_TZ;
+      const dateIso = resolveDateToken(a.date, now, tz);
+      const [y, m, d] = dateIso.split("-").map(Number);
+      const day = zonedLocalToUtc(y!, m!, d!, 12, 0, tz);
       const briefing = buildDailyBriefing({
         date: day,
         events: ctx.events,
@@ -858,13 +921,14 @@ export function runToolHandler(
         inbox,
         profile,
         now,
+        timeZone: tz,
       });
       sources.push(...briefing.sourceMessageIds);
       const weekday = day.toLocaleDateString("en-GB", {
         weekday: "short",
         day: "numeric",
         month: "short",
-        timeZone: "UTC",
+        timeZone: tz,
       });
       const rel =
         a.date?.toLowerCase() === "tomorrow" || a.date?.toLowerCase() === "morgen"
@@ -897,8 +961,7 @@ export function runToolHandler(
       const message =
         fromContext ??
         byThread ??
-        (byQuery ? ctx.messages.find((m) => m.sourceMessageId === byQuery.messageId) : undefined) ??
-        ctx.messages.find((m) => m.sourceMessageId === "g_msg_deadline_hidden");
+        (byQuery ? ctx.messages.find((m) => m.sourceMessageId === byQuery.messageId) : undefined);
       if (!message) {
         return {
           message: {
@@ -960,7 +1023,27 @@ export function runToolHandler(
           toolUsed: "list_conflicts",
         };
       }
-      if (a.replyHint === "greeting" || /hi|hello|hey|who are you/i.test(userText)) {
+      if (
+        a.replyHint === "thanks" ||
+        /^(thanks|thank you|thx|cool|nice|ok|okay|great|perfect|danke|dankeschön|super)[!?.]*$/i.test(
+          userText.trim(),
+        )
+      ) {
+        const de = /\b(danke|dankeschön|super)\b/i.test(userText);
+        return {
+          message: {
+            role: "assistant",
+            text: de ? "Gern — melde dich einfach." : "Anytime — just say the word.",
+            sources: [],
+            contextRef: ctx.contextRef,
+          },
+          actionCards: [],
+        };
+      }
+      if (
+        a.replyHint === "greeting" ||
+        /\b(hi|hello|hey|hallo|moin)\b|\bwho are you\b/i.test(userText)
+      ) {
         return {
           message: {
             role: "assistant",
@@ -986,8 +1069,22 @@ export function runToolHandler(
           userText,
         );
       }
-      if (/meeting brief|prep for|who is/i.test(userText)) {
-        const event = ctx.events.find((e) => e.status !== "cancelled") ?? ctx.events[0];
+      if (
+        a.replyHint === "meeting_prep" ||
+        a.eventName ||
+        /meeting brief|prep(?: me)? for|who is|brief me for/i.test(userText)
+      ) {
+        const named = userText.match(
+          /\b(?:prep(?: me)? for|brief(?:ing)?(?: me)? for|meeting brief(?: for)?)\s+(?:the\s+)?(.+?)(?:\s+interview)?\s*$/i,
+        );
+        const needle = (a.eventName ?? named?.[1] ?? "").trim().toLowerCase();
+        const active = ctx.events.filter((e) => e.status !== "cancelled");
+        const event =
+          (needle
+            ? active.find((e) => e.title.toLowerCase().includes(needle))
+            : undefined) ??
+          (needle ? undefined : active[0]) ??
+          (needle ? undefined : ctx.events[0]);
         if (event) {
           const brief: MeetingBriefDoc = buildMeetingBrief({
             event,
@@ -1061,6 +1158,8 @@ export function clarifyingQuestion(tool: ToolName, missing: string[]): string {
       return "Which email should I open — paste the subject or say who it’s from?";
     case "track_reply":
       return "Which thread should I watch?";
+    case "find_contact":
+      return "Who should I look up — a name or organisation?";
     default:
       return "Can you say that another way?";
   }

@@ -8,6 +8,8 @@ import {
   DEMO_UIDS,
   type AgentFeedbackDoc,
   type AgentFeedbackKind,
+  type LessonDoc,
+  type NewLessonInput,
   type AgentMemoryAgent,
   type AgentMemoryMap,
   type CorrectionDoc,
@@ -43,6 +45,7 @@ export interface MockDataApi extends MockDataset {
   lastLearnedRule: string | null;
   agentMemory: AgentMemoryMap;
   feedback: AgentFeedbackDoc[];
+  lessons: LessonDoc[];
   uid: string;
   moveBucket: (messageId: string, to: MessageBucket) => CorrectionDoc | null;
   runTeacherPass: (force?: boolean) => TeacherState;
@@ -53,6 +56,8 @@ export interface MockDataApi extends MockDataset {
     correction: string;
     kind: AgentFeedbackKind;
   }) => AgentFeedbackDoc;
+  recordLesson: (input: NewLessonInput) => LessonDoc;
+  recordStyleEdit: (input: { before: string; after: string; note?: string }) => void;
   deleteLearnedRule: (
     opts: { kind: "memory"; ruleId: string } | { kind: "agent"; agent: AgentMemoryAgent; ruleId: string },
   ) => void;
@@ -113,6 +118,16 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
     [store],
   );
 
+  const recordLesson = useCallback(
+    (input: NewLessonInput) => store.recordLesson(input),
+    [store],
+  );
+
+  const recordStyleEdit = useCallback(
+    (input: { before: string; after: string; note?: string }) => store.recordStyleEdit(input),
+    [store],
+  );
+
   const deleteLearnedRule = useCallback(
     (
       opts: { kind: "memory"; ruleId: string } | { kind: "agent"; agent: AgentMemoryAgent; ruleId: string },
@@ -153,10 +168,13 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
       lastLearnedRule: snap.lastLearnedRule,
       agentMemory: snap.agentMemory,
       feedback: snap.feedback,
+      lessons: snap.lessons,
       topInbox,
       moveBucket,
       runTeacherPass,
       recordFeedback,
+      recordLesson,
+      recordStyleEdit,
       deleteLearnedRule,
       rescheduleEvent,
       approvalGate: gateByUid.current.get(effectiveUid)!,
@@ -171,10 +189,13 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
       snap.lastLearnedRule,
       snap.agentMemory,
       snap.feedback,
+      snap.lessons,
       topInbox,
       moveBucket,
       runTeacherPass,
       recordFeedback,
+      recordLesson,
+      recordStyleEdit,
       deleteLearnedRule,
       rescheduleEvent,
     ],

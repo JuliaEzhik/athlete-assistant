@@ -16,6 +16,12 @@ export interface RunAssistantOptions {
   /** Optional uid for agentLogs. */
   uid?: string;
   recentTurns?: Array<{ role: string; text: string; sources?: string[] }>;
+  /** Optional conversation focus for the turn-context builder (phase f persists this). */
+  focus?: OrchestrateOptions["focus"];
+  people?: OrchestrateOptions["people"];
+  contacts?: OrchestrateOptions["contacts"];
+  lessons?: OrchestrateOptions["lessons"];
+  lessonStore?: OrchestrateOptions["lessonStore"];
 }
 
 /**
@@ -31,6 +37,11 @@ export async function runAssistantTurn(
     intentLlm: opts?.intentLlm ?? null,
     uid: opts?.uid,
     recentTurns: opts?.recentTurns,
+    focus: opts?.focus,
+    people: opts?.people,
+    contacts: opts?.contacts,
+    lessons: opts?.lessons,
+    lessonStore: opts?.lessonStore,
   });
 }
 
@@ -45,5 +56,10 @@ export function runAssistantTurnSync(
   return orchestrateAssistantTurnSync(userText, ctx, {
     uid: opts?.uid,
     recentTurns: opts?.recentTurns,
+    focus: opts?.focus,
+    people: opts?.people,
+    contacts: opts?.contacts,
+    lessons: opts?.lessons,
+    lessonStore: opts?.lessonStore,
   });
 }

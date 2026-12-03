@@ -79,9 +79,11 @@ export {
   TOOL_NAMES,
   TOOL_REGISTRY,
   toGeminiFunctionDeclarations,
+  isToolName,
   regexRouteIntent,
   routeAndRunAssistantTurn,
   buildIntentSystemPrompt,
+  normalizeToolCalls,
   logIntentRoute,
   markIntentCorrected,
   getIntentLog,
@@ -89,6 +91,7 @@ export {
   fewShotFromIntentLog,
   validateToolArgs,
   type ToolName,
+  type IntentToolCall,
   type IntentLogEntry,
 } from "./tools/index.ts";
 export {
@@ -117,6 +120,65 @@ export {
   type TeacherRunInput,
   type TeacherRunResult,
 } from "./teacher.ts";
+export {
+  DEFAULT_TZ,
+  localDateInTz,
+  localPartsInTz,
+  formatInTz,
+  formatTimeInTz,
+  dayBoundsInTz,
+  zonedLocalToUtc,
+  addDaysToIsoDate,
+  weekdayInTz,
+  nextWeekdayIso,
+} from "./time.ts";
+export {
+  buildTurnContext,
+  buildTurnContextFromAssistant,
+  buildDateTable,
+  type BuildTurnContextInput,
+  type ConversationFocus,
+  type TurnContext,
+  type TurnContextContact,
+  type TurnContextLesson,
+} from "./context/buildTurnContext.ts";
+export {
+  buildIselleSystemPrompt,
+  buildWriteReplyUserMessage,
+  systemPromptForTurn,
+  writeFinalReply,
+  factsFromToolOutputs,
+  type ToolResultFact,
+  type LlmWrittenReply,
+} from "./llmTurn.ts";
+export {
+  nextConversationState,
+  toModelHistory,
+  type ConversationState,
+  type ChatHistoryTurn,
+} from "./conversationState.ts";
+export {
+  createLesson,
+  retrieveLessons,
+  lessonToPromptLine,
+  isChatCorrectionUtterance,
+  extractCorrectionNote,
+  tokenizeLessonQuery,
+  type LessonDoc,
+  type LessonKind,
+  type NewLessonInput,
+} from "./lessons.ts";
+export {
+  DEMO_PEOPLE,
+  findPeople,
+} from "./demoPeople.ts";
+export {
+  emptyStyleProfile,
+  getStyleProfile,
+  absorbEditIntoStyleProfile,
+  styleProfileToPromptLines,
+  type StyleProfile,
+} from "./styleProfile.ts";
 export {
   absorbFeedbackIntoAgentMemory,
   applyAgentMemoryToReply,

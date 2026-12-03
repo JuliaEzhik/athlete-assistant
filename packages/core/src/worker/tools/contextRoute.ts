@@ -93,15 +93,21 @@ export function isAskingAboutEmailContent(
   if (opts?.hasFocusedEmail) {
     if (
       /^(what'?s|what is) (it|that|this) about\??$/.test(t) ||
-      /^what (does|did) (it|they|he|she) say\??$/.test(t) ||
-      /^what did they (write|ask)\??$/.test(t) ||
+      /^what (does|did) (it|they|he|she) (say|want|ask|write|mean)\??$/.test(t) ||
+      /^what did they (write|ask|want)\??$/.test(t) ||
       /^(open|show|read) it\??$/.test(t) ||
       /^(remind me|recap( that)?|sum(marize)? (it|that))\??$/.test(t) ||
       /^was (stand|steht) (da|drin)\??$/.test(t) ||
-      /^worum (geht|ging) (es|das)\??$/.test(t)
+      /^worum (geht|ging)('?s)?\s*(es|das|da)?\??$/.test(t) ||
+      /^worum ging'?s da\??$/.test(t)
     ) {
       return true;
     }
+  }
+
+  // German without requiring “mail” when focused
+  if (/worum (geht|ging)/.test(t) && (opts?.hasFocusedEmail || /\b(mail|email|nachricht|da)\b/.test(t))) {
+    return true;
   }
 
   return false;

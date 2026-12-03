@@ -2,6 +2,13 @@ import type { BriefingConflict, BriefingDoc, BriefingTopEmail } from "../model.t
 import type { MessageBucket, NormalizedEvent } from "../schemas.ts";
 import type { CalendarConflict } from "../calendarSync.ts";
 import { DEFAULT_ATHLETE_PROFILE, type AthleteProfile } from "./profile.ts";
+import {
+  addDaysToIsoDate,
+  dayBoundsInTz,
+  DEFAULT_TZ,
+  formatTimeInTz,
+  zonedLocalToUtc,
+} from "./time.ts";
 
 export interface BriefingInboxItem {
   messageId: string;
@@ -14,26 +21,22 @@ export interface BriefingInboxItem {
 }
 
 export interface DailyBriefingInput {
-  /** Day the briefing covers (local/UTC anchor). */
+  /** Day the briefing covers (interpreted in timeZone). */
   date: Date;
   events: NormalizedEvent[];
   conflicts: CalendarConflict[];
   inbox: BriefingInboxItem[];
   profile?: AthleteProfile;
   now?: Date;
+  timeZone?: string;
 }
 
-function dayBounds(date: Date): { start: Date; end: Date } {
-  const start = new Date(date);
-  start.setUTCHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setUTCDate(end.getUTCDate() + 1);
-  return { start, end };
+function dayBounds(date: Date, tz: string): { start: Date; end: Date; isoDate: string } {
+  return dayBoundsInTz(date, tz);
 }
 
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+function formatTime(iso: string, tz: string): string {
+  return formatTimeInTz(iso, tz);
 }
 
 /** Keep deadline “when” chips short enough to read on a phone card. */
@@ -58,26 +61,23 @@ export function shortDeadlineTitle(raw: string, max = 72): string {
   return `${(space > 24 ? cut.slice(0, space) : cut).trim()}…`;
 }
 
-function formatGap(startMs: number, endMs: number): string {
-  const s = new Date(startMs).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
-  const e = new Date(endMs).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
+function formatGap(startMs: number, endMs: number, tz: string): string {
+  const s = formatTimeInTz(new Date(startMs), tz);
+  const e = formatTimeInTz(new Date(endMs), tz);
   const mins = Math.round((endMs - startMs) / 60_000);
   return `${s}–${e} (${mins} min free)`;
 }
 
-/** Find protectable free windows ≥ 45 min between 07:00–21:00 UTC on that day. */
-export function findRestGaps(events: NormalizedEvent[], date: Date): string[] {
-  const { start, end } = dayBounds(date);
-  const windowStart = start.getTime() + 7 * 3600_000;
-  const windowEnd = start.getTime() + 21 * 3600_000;
+/** Find protectable free windows ≥ 45 min between 07:00–21:00 local on that day. */
+export function findRestGaps(
+  events: NormalizedEvent[],
+  date: Date,
+  tz: string = DEFAULT_TZ,
+): string[] {
+  const { start, end, isoDate } = dayBounds(date, tz);
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const windowStart = zonedLocalToUtc(y!, m!, d!, 7, 0, tz).getTime();
+  const windowEnd = zonedLocalToUtc(y!, m!, d!, 21, 0, tz).getTime();
 
   const blocks = events
     .filter((e) => e.status !== "cancelled")
@@ -91,10 +91,10 @@ export function findRestGaps(events: NormalizedEvent[], date: Date): string[] {
   const gaps: string[] = [];
   let cursor = windowStart;
   for (const b of blocks) {
-    if (b.start - cursor >= 45 * 60_000) gaps.push(formatGap(cursor, b.start));
+    if (b.start - cursor >= 45 * 60_000) gaps.push(formatGap(cursor, b.start, tz));
     cursor = Math.max(cursor, b.end);
   }
-  if (windowEnd - cursor >= 45 * 60_000) gaps.push(formatGap(cursor, windowEnd));
+  if (windowEnd - cursor >= 45 * 60_000) gaps.push(formatGap(cursor, windowEnd, tz));
   return gaps.slice(0, 4);
 }
 
@@ -105,7 +105,8 @@ export function findRestGaps(events: NormalizedEvent[], date: Date): string[] {
 export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
   const profile = input.profile ?? DEFAULT_ATHLETE_PROFILE;
   const now = input.now ?? input.date;
-  const { start, end } = dayBounds(input.date);
+  const tz = input.timeZone ?? DEFAULT_TZ;
+  const { start, end, isoDate } = dayBounds(input.date, tz);
 
   const dayEvents = input.events
     .filter((e) => {
@@ -123,12 +124,12 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
     weekday: "short",
     day: "numeric",
     month: "short",
-    timeZone: "UTC",
+    timeZone: tz,
   });
   const scheduleBits =
     todayOnly.length === 0
       ? [`No fixed appointments on ${dayLabel} for ${profile.name.split(" ")[0]}.`]
-      : todayOnly.slice(0, 6).map((e) => `${formatTime(e.start)} ${e.title}`);
+      : todayOnly.slice(0, 6).map((e) => `${formatTime(e.start, tz)} ${e.title}`);
 
   const conflictNotes: BriefingConflict[] = input.conflicts
     .filter((c) => {
@@ -139,7 +140,7 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
     .slice(0, 5)
     .map((c) => ({
       eventIds: [c.eventIdA, c.eventIdB],
-      note: `Overlap ${formatTime(c.overlapStart)}–${formatTime(c.overlapEnd)}`,
+      note: `Overlap ${formatTime(c.overlapStart, tz)}–${formatTime(c.overlapEnd, tz)}`,
     }));
 
   const topPool = input.inbox
@@ -174,18 +175,19 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
     });
   const deadlines = [...new Set([...fromExplicit, ...fromSummaryHint])].slice(0, 5);
 
-  let restGaps = findRestGaps(input.events, input.date);
+  let restGaps = findRestGaps(input.events, input.date, tz);
   if (restGaps.length === 0) {
-    const tomorrow = new Date(input.date);
-    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-    restGaps = findRestGaps(input.events, tomorrow).map((g) => `Tomorrow ${g}`);
+    const nextIso = addDaysToIsoDate(isoDate, 1);
+    const [ny, nm, nd] = nextIso.split("-").map(Number);
+    const tomorrow = zonedLocalToUtc(ny!, nm!, nd!, 12, 0, tz);
+    restGaps = findRestGaps(input.events, tomorrow, tz).map((g) => `Tomorrow ${g}`);
   }
   if (restGaps.length === 0) {
     restGaps = ["Day looks packed — protect any cancel as rest"];
   }
 
   return {
-    date: start.toISOString().slice(0, 10),
+    date: isoDate,
     scheduleSummary: scheduleBits.join(" · "),
     conflicts: conflictNotes,
     topEmails,

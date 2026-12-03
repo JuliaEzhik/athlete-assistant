@@ -6,6 +6,7 @@ export const FindFreeSlotsArgs = z.object({
   range: z.string().optional(),
   durationMinutes: z.number().positive().max(480).optional(),
   partOfDay: z.enum(["morning", "afternoon", "evening"]).optional(),
+  attendee: z.string().optional(),
 });
 
 export const CreateMeetingArgs = z.object({
@@ -55,6 +56,11 @@ export const TrackReplyArgs = z.object({
 
 export const GeneralChatArgs = z.object({
   replyHint: z.string().optional(),
+  eventName: z.string().optional(),
+});
+
+export const FindContactArgs = z.object({
+  query: z.string().min(1),
 });
 
 export const TOOL_ZOD: Record<ToolName, z.ZodTypeAny> = {
@@ -67,6 +73,7 @@ export const TOOL_ZOD: Record<ToolName, z.ZodTypeAny> = {
   daily_briefing: DailyBriefingArgs,
   list_conflicts: ListConflictsArgs,
   track_reply: TrackReplyArgs,
+  find_contact: FindContactArgs,
   general_chat: GeneralChatArgs,
 };
 
@@ -79,6 +86,7 @@ export type ReadEmailArgsT = z.infer<typeof ReadEmailArgs>;
 export type DailyBriefingArgsT = z.infer<typeof DailyBriefingArgs>;
 export type ListConflictsArgsT = z.infer<typeof ListConflictsArgs>;
 export type TrackReplyArgsT = z.infer<typeof TrackReplyArgs>;
+export type FindContactArgsT = z.infer<typeof FindContactArgs>;
 export type GeneralChatArgsT = z.infer<typeof GeneralChatArgs>;
 
 export function validateToolArgs(

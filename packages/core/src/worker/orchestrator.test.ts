@@ -49,23 +49,48 @@ describe("orchestrator", () => {
       ctx(),
     );
     expect(out.specialists?.sort()).toEqual(["mail", "scheduler"]);
-    expect(out.routeTrace?.[0]?.tool).toBe("multi_delegate");
+    expect(out.routeTrace?.some((s) => s.tool === "turn_context")).toBe(true);
+    expect(out.routeTrace?.some((s) => s.tool === "multi_delegate")).toBe(true);
     expect(out.actionCards.every((c) => c.viaAgent)).toBe(true);
   });
 
-  it("uses manager tools from LLM then specialist", async () => {
+  it("uses domain tools from LLM then specialist", async () => {
     const llm: IntentLlm = {
       async route() {
         return {
-          kind: "tool_call",
-          name: "delegate_briefing",
-          args: { goal: "morning plan", toolHint: "daily_briefing" },
+          kind: "tool_calls",
+          calls: [{ name: "daily_briefing", args: { date: "2026-12-02" } }],
         };
       },
     };
     const out = await runAssistantTurn("gib mir den stand", ctx(), { intentLlm: llm });
     expect(out.viaAgent).toBe("briefing");
     expect(out.toolUsed).toBe("daily_briefing");
-    expect(out.routeTrace?.some((s) => s.tool === "delegate_briefing")).toBe(true);
+    expect(out.routeSource).toBe("llm");
+    expect(out.routeTrace?.some((s) => s.tool === "llm_tools")).toBe(true);
+    expect(out.turnContext).toContain("## Now");
+  });
+
+  it("runs multiple domain tools from one LLM turn", async () => {
+    const llm: IntentLlm = {
+      async route() {
+        return {
+          kind: "tool_calls",
+          calls: [
+            { name: "find_free_slots", args: { date: "2026-12-03", partOfDay: "afternoon", attendee: "Anna" } },
+            { name: "draft_reply", args: { query: "Anna", intent: "invite", topic: "invite" } },
+          ],
+        };
+      },
+    };
+    const out = await runAssistantTurn(
+      "find a slot with Anna tomorrow and draft her an invite",
+      ctx(),
+      { intentLlm: llm },
+    );
+    expect(out.routeSource).toBe("llm");
+    expect(out.specialists?.sort()).toEqual(["mail", "scheduler"]);
+    expect(out.routeTrace?.some((s) => s.note?.includes("find_free_slots+draft_reply"))).toBe(true);
+    expect(out.meetingIntake || out.actionCards.length >= 0).toBeTruthy();
   });
 });

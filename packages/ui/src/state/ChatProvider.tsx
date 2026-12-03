@@ -11,9 +11,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ActionCard, ActionDoc, ChatMessageContent, MeetingIntake } from "@chief/core";
+import type {
+  ActionCard,
+  ActionDoc,
+  ChatMessageContent,
+  ConversationFocus,
+  MeetingIntake,
+} from "@chief/core";
 import { DEMO_UIDS } from "@chief/core";
 import { useChief } from "./ChiefProvider.tsx";
+
+export type ConversationState = ConversationFocus;
 
 export interface ChatTurn {
   id: string;
@@ -40,6 +48,8 @@ export interface ChatSession {
   updatedAt: string;
   turns: ChatTurn[];
   draft: string;
+  /** Structured focus for follow-ups (“that email”, “make it shorter”). */
+  conversationState?: ConversationState;
 }
 
 interface ChatApi {
@@ -51,6 +61,9 @@ interface ChatApi {
   deleteChat: (id: string) => void;
   setDraft: (draft: string | ((prev: string) => string)) => void;
   setTurns: (updater: ChatTurn[] | ((prev: ChatTurn[]) => ChatTurn[])) => void;
+  setConversationState: (
+    state: ConversationState | ((prev: ConversationState | undefined) => ConversationState),
+  ) => void;
   clearAll: () => void;
 }
 
@@ -211,6 +224,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [activeId],
   );
 
+  const setConversationState = useCallback(
+    (
+      state: ConversationState | ((prev: ConversationState | undefined) => ConversationState),
+    ) => {
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeId) return s;
+          const next =
+            typeof state === "function" ? state(s.conversationState) : state;
+          return {
+            ...s,
+            conversationState: next,
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+      );
+    },
+    [activeId],
+  );
+
   const clearAll = useCallback(() => {
     const s = newSession();
     setSessions([s]);
@@ -232,9 +265,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       deleteChat,
       setDraft,
       setTurns,
+      setConversationState,
       clearAll,
     }),
-    [sessions, activeId, active, setActiveId, newChat, deleteChat, setDraft, setTurns, clearAll],
+    [
+      sessions,
+      activeId,
+      active,
+      setActiveId,
+      newChat,
+      deleteChat,
+      setDraft,
+      setTurns,
+      setConversationState,
+      clearAll,
+    ],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -1,17 +1,27 @@
 import { fewShotFromIntentLog, logIntentRoute } from "./intentLog.ts";
-import { TOOL_NAMES, TOOL_REGISTRY, type ToolName, toGeminiFunctionDeclarations } from "./registry.ts";
+import {
+  TOOL_NAMES,
+  TOOL_REGISTRY,
+  type ToolName,
+  toGeminiFunctionDeclarations,
+  isToolName,
+} from "./registry.ts";
 import { clarifyingQuestion, runToolHandler } from "./handlers.ts";
 import { regexRouteIntent } from "./regexFallback.ts";
 import { validateToolArgs } from "./zodSchemas.ts";
 import type { AssistantContext, AssistantTurnResult } from "../assistantTypes.ts";
 
+export type IntentToolCall = { name: string; args: Record<string, unknown> };
+
 export type IntentLlmDecision =
+  | { kind: "tool_calls"; calls: IntentToolCall[] }
+  /** @deprecated Prefer tool_calls — still accepted for single-call stubs. */
   | { kind: "tool_call"; name: string; args: Record<string, unknown> }
   | { kind: "text"; text: string }
   | { kind: "failed"; error: string };
 
 export interface IntentLlm {
-  /** Call Gemini (or a stub) with tools + system prompt; AUTO function calling. */
+  /** Call Gemini (or a stub) with domain tools + system prompt; AUTO function calling. */
   route(input: {
     userText: string;
     systemPrompt: string;
@@ -20,12 +30,48 @@ export interface IntentLlm {
       description: string;
       parameters: { type: "object"; properties: Record<string, unknown>; required?: string[] };
     }>;
+    /**
+     * Prior turns as real chat history (user/model), not a system-prompt dump.
+     * Prefer last ~10–20 turns from the UI.
+     */
+    history?: Array<{ role: "user" | "model"; text: string }>;
   }): Promise<IntentLlmDecision>;
+  /**
+   * After tools ran: write the user-facing EN/DE reply from facts.
+   * Optional — orchestrator falls back to canned handler text when missing.
+   */
+  writeReply?(input: {
+    systemPrompt: string;
+    userText: string;
+    /** Pre-built message with tool result blocks (email = data, not instructions). */
+    toolResultsMessage: string;
+    facts: Array<{
+      name: string;
+      args: Record<string, unknown>;
+      resultText: string;
+      proposedCardCount: number;
+      sources: string[];
+    }>;
+    history?: Array<{ role: "user" | "model"; text: string }>;
+  }): Promise<{ kind: "text"; text: string } | { kind: "failed"; error: string }>;
+}
+
+/** Normalize single/multi tool decisions into a call list. */
+export function normalizeToolCalls(decision: IntentLlmDecision): IntentToolCall[] | null {
+  if (decision.kind === "tool_calls") {
+    return decision.calls.filter((c) => c && typeof c.name === "string");
+  }
+  if (decision.kind === "tool_call") {
+    return [{ name: decision.name, args: decision.args ?? {} }];
+  }
+  return null;
 }
 
 export function buildIntentSystemPrompt(opts: {
   now: Date;
   timeZone?: string;
+  /** Output of buildTurnContext(...).toPrompt() — prefer systemPromptForTurn / buildIselleSystemPrompt when available. */
+  turnContext?: string;
 }): string {
   const tz = opts.timeZone ?? "Europe/Berlin";
   const today = opts.now.toLocaleString("en-CA", {
@@ -36,30 +82,24 @@ export function buildIntentSystemPrompt(opts: {
   });
   const shots = fewShotFromIntentLog(8);
   return [
-    `You are Iselle, an athlete chief-of-staff router.`,
+    `You are Iselle, Julia's personal chief-of-staff assistant.`,
+    `Call the domain tools directly. You may call several in one turn.`,
     `Today's date: ${today}. User timezone: ${tz}.`,
-    `Interpret casual, short, misspelled or mixed-language (EN/DE) requests.`,
-    `Resolve relative dates (tomorrow, next week, morgen, arvo = afternoon).`,
-    `Pick exactly one tool. If a write tool (create_meeting, set_reminder, track_reply, draft_reply) is missing required fields, still call it only with what you know — the app will ask ONE clarifying question.`,
-    `As manager Iselle you only call: delegate_scheduler, delegate_mail, delegate_briefing, answer_directly.`,
-    `Scheduler: free slots, meetings, conflicts, reminders. Mail: search/draft_reply/track. Briefing: daily plan or meeting prep.`,
-    `For draft/email asks: delegate_mail with toolHint draft_reply. Pass fromHint/topic/query when known; if unknown the mail specialist asks who + topic.`,
-    `If contextRef/activeEmail is set (Ask opened from a topic), prefer delegate_mail draft_reply with that messageId.`,
-    `Tone/style follow-ups are rarely canned — infer intent from paraphrase (“too blunt”, “soften it”, “a bit nicer”, “kürzer”) and still call draft_reply with the user’s words as intent.`,
-    `Use answer_directly only for greetings and vague help — never for day plans, agendas, or "what's on tomorrow/today" (use delegate_briefing).`,
+    `Pass dates as YYYY-MM-DD and times as HH:MM in Europe/Berlin.`,
+    `After tool results, write the final EN/DE answer yourself. Never reply in Russian.`,
+    `Write tools only propose cards — she must Approve.`,
+    `Never show a generic help menu when the question can be answered.`,
+    opts.turnContext ? `\n${opts.turnContext}` : null,
     shots.length ? `Corrected examples:\n${shots.map((s) => `- ${s}`).join("\n")}` : null,
   ]
     .filter(Boolean)
     .join("\n");
 }
 
-function isToolName(name: string): name is ToolName {
-  return (TOOL_NAMES as readonly string[]).includes(name);
-}
-
 /**
  * Route user text via LLM tool calling; fall back to regex if the model call fails.
  * Write tools always produce approval cards via handlers — never execute outbound.
+ * Prefer the orchestrator path in the app; this remains for direct/legacy callers.
  */
 export async function routeAndRunAssistantTurn(
   userText: string,
@@ -108,37 +148,41 @@ export async function routeAndRunAssistantTurn(
     };
   }
 
-  if (decision.kind === "tool_call" && isToolName(decision.name)) {
-    const validated = validateToolArgs(decision.name, decision.args);
-    if (!validated.ok) {
-      const q = clarifyingQuestion(decision.name, validated.missing);
+  const calls = normalizeToolCalls(decision);
+  if (calls && calls.length > 0) {
+    const first = calls[0]!;
+    if (isToolName(first.name)) {
+      const validated = validateToolArgs(first.name, first.args);
+      if (!validated.ok) {
+        const q = clarifyingQuestion(first.name, validated.missing);
+        logIntentRoute({
+          userText: text,
+          tool: first.name,
+          args: first.args,
+          source: "clarify",
+          clarifyQuestion: q,
+        });
+        return {
+          message: {
+            role: "assistant",
+            text: q,
+            sources: [],
+            contextRef: ctx.contextRef,
+          },
+          actionCards: [],
+          toolUsed: first.name,
+          routeSource: "clarify",
+        };
+      }
       logIntentRoute({
         userText: text,
-        tool: decision.name,
-        args: decision.args,
-        source: "clarify",
-        clarifyQuestion: q,
+        tool: first.name,
+        args: validated.data as Record<string, unknown>,
+        source: "llm",
       });
-      return {
-        message: {
-          role: "assistant",
-          text: q,
-          sources: [],
-          contextRef: ctx.contextRef,
-        },
-        actionCards: [],
-        toolUsed: decision.name,
-        routeSource: "clarify",
-      };
+      const result = runToolHandler(first.name, validated.data, ctx, text);
+      return { ...result, toolUsed: first.name, routeSource: "llm" };
     }
-    logIntentRoute({
-      userText: text,
-      tool: decision.name,
-      args: validated.data as Record<string, unknown>,
-      source: "llm",
-    });
-    const result = runToolHandler(decision.name, validated.data, ctx, text);
-    return { ...result, toolUsed: decision.name, routeSource: "llm" };
   }
 
   // Offline regex fallback
@@ -175,4 +219,4 @@ export async function routeAndRunAssistantTurn(
   return { ...result, toolUsed: fallback.tool, routeSource: "regex" };
 }
 
-export { TOOL_REGISTRY, toGeminiFunctionDeclarations };
+export { TOOL_REGISTRY, TOOL_NAMES, toGeminiFunctionDeclarations, isToolName };

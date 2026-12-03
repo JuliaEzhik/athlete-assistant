@@ -284,9 +284,12 @@ export function detectConflicts(events: NormalizedEvent[]): CalendarConflict[] {
 
 function formatClock(iso: string): string {
   const d = new Date(iso);
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const mm = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${hh}:${mm}`;
+  return d.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "Europe/Berlin",
+  });
 }
 
 export function rescheduleNote(fromStart: string, toStart: string): string {

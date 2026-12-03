@@ -1,6 +1,7 @@
 import type { SpecialistId } from "../agents/types.ts";
 
-export type AgentMemoryAgent = SpecialistId | "iselle";
+/** Includes `style` for users/{uid}/agentMemory/style (phase h). */
+export type AgentMemoryAgent = SpecialistId | "iselle" | "style";
 
 export interface AgentMemoryRule {
   id: string;

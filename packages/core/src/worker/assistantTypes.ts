@@ -1,5 +1,6 @@
 import type { ActionCard, ChatMessageContent, NormalizedEvent, NormalizedMessage } from "../schemas.ts";
 import type { CalendarConflict } from "../calendarSync.ts";
+import type { PersonDoc } from "../model.ts";
 import type { AgentMemoryMap } from "./agentMemory.ts";
 import type { BriefingInboxItem } from "./dailyBriefing.ts";
 import type { AthleteProfile } from "./profile.ts";
@@ -13,6 +14,8 @@ export interface AssistantContext {
   conflicts: CalendarConflict[];
   inbox?: BriefingInboxItem[];
   profile?: AthleteProfile;
+  /** Contacts store (users/{uid}/people) for find_contact / context. */
+  people?: PersonDoc[];
   now?: Date;
   /** Optional seed from floating Ask button (message/event id). */
   contextRef?: string;
@@ -59,4 +62,9 @@ export interface AssistantTurnResult {
     note?: string;
     error?: string;
   }>;
+  /**
+   * Structured turn context prompt (date table, profile, calendar, inbox, focus).
+   * Built every turn for the route trace / future LLM system prompt — does not change routing yet.
+   */
+  turnContext?: string;
 }
