@@ -6,6 +6,10 @@
 import {
   ApprovalGate,
   DEMO_UIDS,
+  type AgentFeedbackDoc,
+  type AgentFeedbackKind,
+  type AgentMemoryAgent,
+  type AgentMemoryMap,
   type CorrectionDoc,
   type MemoryDoc,
   type MessageBucket,
@@ -18,10 +22,16 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { getTempMockDataset, type MockDataset, type MockInboxItem } from "../mock/TEMP_mockSource.ts";
+import {
+  getTempMockDataset,
+  rescheduleTempEvent,
+  type MockDataset,
+  type MockInboxItem,
+} from "../mock/TEMP_mockSource.ts";
 import { getLocalInboxStore, type InboxSnapshot } from "../services/localStore.ts";
 import { useChief } from "./ChiefProvider.tsx";
 
@@ -31,9 +41,28 @@ export interface MockDataApi extends MockDataset {
   memory: MemoryDoc;
   teacherState: TeacherState | null;
   lastLearnedRule: string | null;
+  agentMemory: AgentMemoryMap;
+  feedback: AgentFeedbackDoc[];
   uid: string;
   moveBucket: (messageId: string, to: MessageBucket) => CorrectionDoc | null;
   runTeacherPass: (force?: boolean) => TeacherState;
+  recordFeedback: (input: {
+    agent: AgentMemoryAgent;
+    input: string;
+    output: string;
+    correction: string;
+    kind: AgentFeedbackKind;
+  }) => AgentFeedbackDoc;
+  deleteLearnedRule: (
+    opts: { kind: "memory"; ruleId: string } | { kind: "agent"; agent: AgentMemoryAgent; ruleId: string },
+  ) => void;
+  /** Apply a new start/end on a TEMP mock calendar event and refresh derived views. */
+  rescheduleEvent: (
+    sourceEventId: string,
+    start: string,
+    end: string,
+    rescheduleNote?: string,
+  ) => ReturnType<typeof rescheduleTempEvent>;
   approvalGate: ApprovalGate;
 }
 
@@ -43,6 +72,7 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
   const { uid, settings } = useChief();
   const effectiveUid = uid ?? DEMO_UIDS.ava;
   const gateByUid = useRef(new Map<string, ApprovalGate>());
+  const [calTick, setCalTick] = useState(0);
 
   if (!gateByUid.current.has(effectiveUid)) {
     gateByUid.current.set(effectiveUid, new ApprovalGate());
@@ -52,7 +82,7 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
     const dataset = getTempMockDataset(effectiveUid);
     getLocalInboxStore(effectiveUid).seed(dataset.inbox);
     return dataset;
-  }, [effectiveUid]);
+  }, [effectiveUid, calTick]);
 
   const store = getLocalInboxStore(effectiveUid);
 
@@ -71,6 +101,33 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
   );
 
   const runTeacherPass = useCallback((force?: boolean) => store.runTeacherPass(force), [store]);
+
+  const recordFeedback = useCallback(
+    (input: {
+      agent: AgentMemoryAgent;
+      input: string;
+      output: string;
+      correction: string;
+      kind: AgentFeedbackKind;
+    }) => store.recordFeedback(input),
+    [store],
+  );
+
+  const deleteLearnedRule = useCallback(
+    (
+      opts: { kind: "memory"; ruleId: string } | { kind: "agent"; agent: AgentMemoryAgent; ruleId: string },
+    ) => store.deleteLearnedRule(opts),
+    [store],
+  );
+
+  const rescheduleEvent = useCallback(
+    (sourceEventId: string, start: string, end: string, rescheduleNote?: string) => {
+      const updated = rescheduleTempEvent(effectiveUid, sourceEventId, start, end, rescheduleNote);
+      if (updated) setCalTick((n) => n + 1);
+      return updated;
+    },
+    [effectiveUid],
+  );
 
   // Re-seed when uid changes after mount
   useEffect(() => {
@@ -94,9 +151,14 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
       memory: snap.memory,
       teacherState: snap.teacherState,
       lastLearnedRule: snap.lastLearnedRule,
+      agentMemory: snap.agentMemory,
+      feedback: snap.feedback,
       topInbox,
       moveBucket,
       runTeacherPass,
+      recordFeedback,
+      deleteLearnedRule,
+      rescheduleEvent,
       approvalGate: gateByUid.current.get(effectiveUid)!,
     }),
     [
@@ -107,9 +169,14 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
       snap.memory,
       snap.teacherState,
       snap.lastLearnedRule,
+      snap.agentMemory,
+      snap.feedback,
       topInbox,
       moveBucket,
       runTeacherPass,
+      recordFeedback,
+      deleteLearnedRule,
+      rescheduleEvent,
     ],
   );
 

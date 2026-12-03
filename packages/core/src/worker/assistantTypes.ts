@@ -1,5 +1,6 @@
 import type { ActionCard, ChatMessageContent, NormalizedEvent, NormalizedMessage } from "../schemas.ts";
 import type { CalendarConflict } from "../calendarSync.ts";
+import type { AgentMemoryMap } from "./agentMemory.ts";
 import type { BriefingInboxItem } from "./dailyBriefing.ts";
 import type { AthleteProfile } from "./profile.ts";
 import type { MeetingIntake } from "./scheduleMeeting.ts";
@@ -15,8 +16,24 @@ export interface AssistantContext {
   now?: Date;
   /** Optional seed from floating Ask button (message/event id). */
   contextRef?: string;
+  /**
+   * When Ask was opened from an inbox/topic card — mail specialist uses this
+   * for who/topic/thread and for iterative draft refinement.
+   */
+  activeEmail?: {
+    messageId: string;
+    subject: string;
+    from: string;
+    to?: string;
+    summary?: string;
+    bodyPreview?: string;
+    /** Last proposed reply body in this chat (for tone rewrites). */
+    draftBody?: string;
+  };
   /** IANA timezone for relative date resolution. */
   timeZone?: string;
+  /** Per-specialist rules from Teacher (users/{uid}/agentMemory). */
+  agentMemory?: AgentMemoryMap | null;
 }
 
 export interface AssistantTurnResult {
@@ -27,6 +44,19 @@ export interface AssistantTurnResult {
   meetingIntake?: MeetingIntake;
   /** Which tool produced this turn (for UI / teacher). */
   toolUsed?: ToolName | null;
-  /** llm | regex | clarify */
-  routeSource?: "llm" | "regex" | "clarify";
+  /** llm | regex | clarify | orchestrator */
+  routeSource?: "llm" | "regex" | "clarify" | "orchestrator";
+  /** Specialist that handled the domain work (manager is always Iselle). */
+  viaAgent?: "scheduler" | "mail" | "briefing" | "iselle";
+  /** All specialists touched in this 1-hop turn. */
+  specialists?: Array<"scheduler" | "mail" | "briefing">;
+  /** Routing / specialist latency trace for the optional Settings panel. */
+  routeTrace?: Array<{
+    agent: string;
+    tool?: string;
+    ok: boolean;
+    latencyMs: number;
+    note?: string;
+    error?: string;
+  }>;
 }

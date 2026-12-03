@@ -311,6 +311,8 @@ export interface SettingsDoc {
   unlockPin?: string;
   /** Onboarding wizard completed. */
   onboardingComplete?: boolean;
+  /** Dev: show Iselle routing trace for the last assistant turn. */
+  showRoutingTrace?: boolean;
 }
 
 export const SECURITY_EVENT_TYPES = [
@@ -394,6 +396,7 @@ export const DEFAULT_SETTINGS: SettingsDoc = {
   mfaRequired: true,
   unlockPin: "1234",
   onboardingComplete: false,
+  showRoutingTrace: false,
 };
 
 /** Subcollection names under users/{uid}/ */
@@ -417,6 +420,9 @@ export const USER_COLLECTIONS = [
   "chats",
   "securityLog",
   "delegates",
+  "feedback",
+  "agentMemory",
+  "agentLogs",
 ] as const;
 
 export type UserCollection = (typeof USER_COLLECTIONS)[number];

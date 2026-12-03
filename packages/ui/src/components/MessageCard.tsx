@@ -8,6 +8,7 @@ import {
 import { useState } from "react";
 import type { MockInboxItem } from "../mock/TEMP_mockSource.ts";
 import { useAsk } from "../state/AskContext.tsx";
+import { useChat } from "../state/ChatProvider.tsx";
 import { useMockData } from "../state/MockDataProvider.tsx";
 import { ActionCardView } from "./ActionCardView.tsx";
 
@@ -33,6 +34,44 @@ function senderName(from: string): string {
   return local.replace(/[._]/g, " ");
 }
 
+function senderInitial(name: string): string {
+  const part = name.trim().split(/\s+/)[0] ?? "?";
+  return (part[0] ?? "?").toUpperCase();
+}
+
+function MessageCardChips({
+  bucket,
+  deadlines,
+  tags,
+}: {
+  bucket: MessageBucket;
+  deadlines: string[];
+  tags: string[];
+}) {
+  return (
+    <div className="msg-card-chips">
+      <span className="msg-chip" data-bucket={bucket}>
+        {BUCKET_LABEL[bucket]}
+      </span>
+      {deadlines.slice(0, 1).map((d) => (
+        <span key={d} className="msg-chip" data-tone="warn">
+          {d}
+        </span>
+      ))}
+      {tags.includes("deadline-hidden") && deadlines.length === 0 && (
+        <span className="msg-chip" data-tone="warn">
+          Deadline
+        </span>
+      )}
+      {tags.includes("jury") && (
+        <span className="msg-chip" data-tone="jury">
+          Jury case
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function MessageCard({
   item,
   onMove,
@@ -42,7 +81,9 @@ export function MessageCard({
 }) {
   const data = useMockData();
   const ask = useAsk();
+  const chat = useChat();
   const { message, bucket, summary, tags, reasons, deadlines, modelUsed } = item;
+  const [expanded, setExpanded] = useState(false);
   const [draftUi, setDraftUi] = useState<{
     card: ActionCard;
     actionId: string;
@@ -54,23 +95,112 @@ export function MessageCard({
     action: ActionDoc;
   } | null>(null);
   const canDraft = bucket === "needs_you" || bucket === "quick_reply";
+  const fromLabel = senderName(message.from);
+  const initial = senderInitial(fromLabel);
+  const busy = Boolean(draftUi || taskUi);
+
+  const closeDraft = () => {
+    if (draftUi) {
+      const status = draftUi.action.status;
+      if (status === "proposed" || status === "approved") {
+        data.approvalGate.transition(draftUi.actionId, "rejected", "Closed draft");
+      }
+    }
+    setDraftUi(null);
+  };
+
+  const closeTask = () => {
+    if (taskUi) {
+      const status = taskUi.action.status;
+      if (status === "proposed" || status === "approved") {
+        data.approvalGate.transition(taskUi.actionId, "rejected", "Closed task");
+      }
+    }
+    setTaskUi(null);
+  };
+
+  const collapse = () => {
+    if (busy) return;
+    setExpanded(false);
+  };
+
+  if (!expanded) {
+    return (
+      <article className="msg-card is-preview" data-bucket={bucket}>
+        <button
+          type="button"
+          className="msg-card-preview"
+          onClick={() => setExpanded(true)}
+          aria-expanded="false"
+        >
+          <span className="msg-card-accent" aria-hidden="true" />
+          <div className="msg-card-preview__head">
+            <div className="msg-card-preview__who">
+              <span className="msg-card-avatar" aria-hidden="true">
+                {initial}
+              </span>
+              <span className="msg-card-preview__from">{fromLabel}</span>
+            </div>
+            <span className="msg-card-source" data-source={message.source}>
+              {message.source === "microsoft" ? "Microsoft" : "Google"}
+            </span>
+          </div>
+          <strong className="msg-card-preview__topic">{message.subject}</strong>
+          {summary ? <p className="msg-card-preview__summary">{summary}</p> : null}
+          <div className="msg-card-preview__foot">
+            <MessageCardChips bucket={bucket} deadlines={deadlines} tags={tags} />
+            <time className="msg-card-preview__when" dateTime={message.receivedAt}>
+              {formatWhen(message.receivedAt)}
+            </time>
+          </div>
+        </button>
+      </article>
+    );
+  }
 
   return (
-    <article className="msg-card" data-bucket={bucket}>
-      <header className="msg-card-top">
-        <div className="msg-card-who">
-          <strong>{senderName(message.from)}</strong>
+    <article
+      className="msg-card is-expanded"
+      data-bucket={bucket}
+      id={`msg-card-${message.sourceMessageId}`}
+    >
+      <button
+        type="button"
+        className="msg-card-collapse"
+        onClick={collapse}
+        disabled={busy}
+        aria-expanded="true"
+        aria-label={busy ? "Finish or close the draft to collapse" : "Collapse email"}
+      >
+        <span className="msg-card-accent" aria-hidden="true" />
+        <div className="msg-card-preview__head">
+          <div className="msg-card-preview__who">
+            <span className="msg-card-avatar" aria-hidden="true">
+              {initial}
+            </span>
+            <span className="msg-card-preview__from">{fromLabel}</span>
+          </div>
           <span className="msg-card-source" data-source={message.source}>
             {message.source === "microsoft" ? "Microsoft" : "Google"}
           </span>
-          <span className="model-badge" data-model={modelUsed} title="Hybrid AI routing">
-            {modelUsed === "cloud" ? "CLOUD" : "LOCAL"}
-          </span>
         </div>
-        <time dateTime={message.receivedAt}>{formatWhen(message.receivedAt)}</time>
-      </header>
-      <h3 className="msg-card-subject">{message.subject}</h3>
-      <p className="msg-card-summary">{summary}</p>
+        <div className="msg-card-preview__foot msg-card-preview__foot--collapse">
+          <time className="msg-card-preview__when" dateTime={message.receivedAt}>
+            {formatWhen(message.receivedAt)}
+          </time>
+        </div>
+      </button>
+
+      <div className="msg-card-block">
+        <span className="msg-card-label">Topic</span>
+        <h3 className="msg-card-subject">{message.subject}</h3>
+      </div>
+
+      <div className="msg-card-block">
+        <span className="msg-card-label">Summary</span>
+        <p className="msg-card-summary">{summary}</p>
+      </div>
+
       {reasons.length > 0 && (
         <ul className="msg-card-reasons">
           {reasons.slice(0, 2).map((r) => (
@@ -78,29 +208,17 @@ export function MessageCard({
           ))}
         </ul>
       )}
+
       <div className="msg-card-meta">
-        <span className="msg-chip" data-bucket={bucket}>
-          {BUCKET_LABEL[bucket]}
+        <MessageCardChips bucket={bucket} deadlines={deadlines} tags={tags} />
+        <span className="model-badge" data-model={modelUsed} title="Hybrid AI routing">
+          {modelUsed === "cloud" ? "CLOUD" : "LOCAL"}
         </span>
-        {deadlines.slice(0, 1).map((d) => (
-          <span key={d} className="msg-chip" data-tone="warn">
-            {d}
-          </span>
-        ))}
-        {tags.includes("deadline-hidden") && deadlines.length === 0 && (
-          <span className="msg-chip" data-tone="warn">
-            Deadline
-          </span>
-        )}
-        {tags.includes("jury") && (
-          <span className="msg-chip" data-tone="jury">
-            Jury case
-          </span>
-        )}
         <a className="msg-source-link" href={`#msg-${message.sourceMessageId}`}>
           Open original
         </a>
       </div>
+
       {onMove && (
         <div className="msg-card-actions" role="group" aria-label="Move bucket">
           {(Object.keys(BUCKET_LABEL) as MessageBucket[])
@@ -112,18 +230,35 @@ export function MessageCard({
             ))}
         </div>
       )}
+
       <div className="msg-card-ask-row">
         <button
           type="button"
-          className="msg-move"
-          onClick={() =>
+          className="msg-iselle-btn"
+          onClick={() => {
+            chat.newChat();
             ask.openAsk({
               contextRef: message.sourceMessageId,
-              seedPrompt: `Help me with: ${message.subject}`,
-            })
-          }
+              askEmail: {
+                messageId: message.sourceMessageId,
+                subject: message.subject,
+                from: message.from,
+                to: message.to[0],
+                summary,
+                bodyPreview: item.body.slice(0, 600),
+              },
+            });
+          }}
         >
-          Ask
+          <span className="msg-iselle-btn__spark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14">
+              <path
+                fill="currentColor"
+                d="M12 2.2 13.7 8.3 19.8 10 13.7 11.7 12 17.8 10.3 11.7 4.2 10 10.3 8.3 12 2.2Zm6.8 10.4 1 3.4 3.4 1-3.4 1-1 3.4-1-3.4-3.4-1 3.4-1 1-3.4ZM5.2 14.2l.75 2.5 2.5.75-.2.5-.55 2-2.5-.75L3.2 21l-.75-2.5L0 17.7l.75-.5.55-2 2.5.75.4-.75Z"
+              />
+            </svg>
+          </span>
+          Iselle
         </button>
         {!taskUi && (
           <button
@@ -148,6 +283,7 @@ export function MessageCard({
           </button>
         )}
       </div>
+
       {canDraft && !draftUi && (
         <button
           type="button"
@@ -176,10 +312,12 @@ export function MessageCard({
           Draft reply
         </button>
       )}
+
       {draftUi && (
         <ActionCardView
           card={draftUi.card}
           action={draftUi.action}
+          onClose={closeDraft}
           onEdit={(payload) => {
             const action = data.approvalGate.updatePayload(draftUi.actionId, payload, "Edited draft");
             setDraftUi({
@@ -199,18 +337,16 @@ export function MessageCard({
           }}
           onReject={() => {
             data.approvalGate.transition(draftUi.actionId, "rejected");
-            setDraftUi({
-              ...draftUi,
-              action: data.approvalGate.get(draftUi.actionId)!,
-              card: { ...draftUi.card, status: "rejected" },
-            });
+            setDraftUi(null);
           }}
         />
       )}
+
       {taskUi && (
         <ActionCardView
           card={taskUi.card}
           action={taskUi.action}
+          onClose={closeTask}
           onEdit={(payload) => {
             const action = data.approvalGate.updatePayload(taskUi.actionId, payload, "Edited task");
             setTaskUi({
@@ -230,11 +366,7 @@ export function MessageCard({
           }}
           onReject={() => {
             data.approvalGate.transition(taskUi.actionId, "rejected");
-            setTaskUi({
-              ...taskUi,
-              action: data.approvalGate.get(taskUi.actionId)!,
-              card: { ...taskUi.card, status: "rejected" },
-            });
+            setTaskUi(null);
           }}
         />
       )}

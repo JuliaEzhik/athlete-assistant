@@ -32,7 +32,14 @@ export {
   type MeetingBriefInput,
   type MeetingBriefMessage,
 } from "./meetingBrief.ts";
-export { draftReply, type DraftReplyInput } from "./draftReply.ts";
+export {
+  draftReply,
+  detectDraftTone,
+  describeDraftTone,
+  isDraftRefineRequest,
+  type DraftReplyInput,
+  type DraftTone,
+} from "./draftReply.ts";
 export {
   ApprovalGate,
   type StoredAction,
@@ -48,6 +55,26 @@ export {
   type IntentLlmDecision,
   type RunAssistantOptions,
 } from "./assistant.ts";
+export {
+  orchestrateAssistantTurn,
+  orchestrateAssistantTurnSync,
+  detectMultiDelegate,
+  type OrchestrateOptions,
+} from "./orchestrator.ts";
+export {
+  MANAGER_TOOL_NAMES,
+  MANAGER_TOOL_REGISTRY,
+  toManagerGeminiDeclarations,
+  isManagerToolName,
+  type ManagerToolName,
+} from "./managerTools.ts";
+export {
+  appendAgentLog,
+  getAgentLogs,
+  clearAgentLogs,
+  onAgentLogs,
+  type AgentLogEntry,
+} from "./agentLogs.ts";
 export {
   TOOL_NAMES,
   TOOL_REGISTRY,
@@ -90,3 +117,18 @@ export {
   type TeacherRunInput,
   type TeacherRunResult,
 } from "./teacher.ts";
+export {
+  absorbFeedbackIntoAgentMemory,
+  applyAgentMemoryToReply,
+  deleteAgentMemoryRule,
+  emptyAgentMemory,
+  feedbackToRuleText,
+  flattenLearnedRules,
+  type AgentFeedbackDoc,
+  type AgentFeedbackKind,
+  type AgentMemoryAgent,
+  type AgentMemoryDoc,
+  type AgentMemoryExample,
+  type AgentMemoryMap,
+  type AgentMemoryRule,
+} from "./agentMemory.ts";

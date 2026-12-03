@@ -5,7 +5,10 @@ export const TOOL_NAMES = [
   "create_meeting",
   "set_reminder",
   "search_email",
+  "draft_reply",
+  "read_email",
   "daily_briefing",
+  "list_conflicts",
   "track_reply",
   "general_chat",
 ] as const;
@@ -109,6 +112,56 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
     },
   },
   {
+    name: "draft_reply",
+    description:
+      "Draft an email reply. Needs who (sender) and/or topic; if several mails match, ask which one. Always needs Approve to send.",
+    requiresApproval: true,
+    parameters: {
+      type: "object",
+      properties: {
+        messageId: {
+          type: "string",
+          description: "Exact source message id when known.",
+        },
+        query: {
+          type: "string",
+          description: "Search for the thread: person, brand, or subject keywords.",
+        },
+        fromHint: {
+          type: "string",
+          description: "Who the email is from (name, brand, or address).",
+        },
+        topic: {
+          type: "string",
+          description: "What the email is about.",
+        },
+        intent: {
+          type: "string",
+          description: "User intent for the draft, e.g. accept, decline, ask for later.",
+        },
+      },
+    },
+  },
+  {
+    name: "read_email",
+    description:
+      "Show the original email text (subject, from, body). Use when she asks what an email was about or to read/show the original.",
+    requiresApproval: false,
+    parameters: {
+      type: "object",
+      properties: {
+        messageId: {
+          type: "string",
+          description: "Exact source message id when known from context.",
+        },
+        query: {
+          type: "string",
+          description: "Subject or sender to find if messageId is unknown.",
+        },
+      },
+    },
+  },
+  {
     name: "daily_briefing",
     description: "Summarise schedule, top emails, deadlines and rest gaps for a day.",
     requiresApproval: false,
@@ -118,6 +171,21 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         date: {
           type: "string",
           description: "Day as YYYY-MM-DD or today/tomorrow; default today.",
+        },
+      },
+    },
+  },
+  {
+    name: "list_conflicts",
+    description:
+      "List calendar conflicts / overlapping appointments across Google and Microsoft calendars.",
+    requiresApproval: false,
+    parameters: {
+      type: "object",
+      properties: {
+        range: {
+          type: "string",
+          description: "Optional range hint: today, week, or all. Default all upcoming.",
         },
       },
     },

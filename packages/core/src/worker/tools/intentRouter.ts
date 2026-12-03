@@ -6,7 +6,7 @@ import { validateToolArgs } from "./zodSchemas.ts";
 import type { AssistantContext, AssistantTurnResult } from "../assistantTypes.ts";
 
 export type IntentLlmDecision =
-  | { kind: "tool_call"; name: ToolName; args: Record<string, unknown> }
+  | { kind: "tool_call"; name: string; args: Record<string, unknown> }
   | { kind: "text"; text: string }
   | { kind: "failed"; error: string };
 
@@ -15,7 +15,11 @@ export interface IntentLlm {
   route(input: {
     userText: string;
     systemPrompt: string;
-    tools: ReturnType<typeof toGeminiFunctionDeclarations>;
+    tools: Array<{
+      name: string;
+      description: string;
+      parameters: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+    }>;
   }): Promise<IntentLlmDecision>;
 }
 
@@ -36,9 +40,13 @@ export function buildIntentSystemPrompt(opts: {
     `Today's date: ${today}. User timezone: ${tz}.`,
     `Interpret casual, short, misspelled or mixed-language (EN/DE) requests.`,
     `Resolve relative dates (tomorrow, next week, morgen, arvo = afternoon).`,
-    `Pick exactly one tool. If a write tool (create_meeting, set_reminder, track_reply) is missing required fields, still call it only with what you know — the app will ask ONE clarifying question.`,
-    `Prefer find_free_slots when the user asks for free/open spots/slots/times without a full meeting title.`,
-    `Use general_chat for greetings and vague help.`,
+    `Pick exactly one tool. If a write tool (create_meeting, set_reminder, track_reply, draft_reply) is missing required fields, still call it only with what you know — the app will ask ONE clarifying question.`,
+    `As manager Iselle you only call: delegate_scheduler, delegate_mail, delegate_briefing, answer_directly.`,
+    `Scheduler: free slots, meetings, conflicts, reminders. Mail: search/draft_reply/track. Briefing: daily plan or meeting prep.`,
+    `For draft/email asks: delegate_mail with toolHint draft_reply. Pass fromHint/topic/query when known; if unknown the mail specialist asks who + topic.`,
+    `If contextRef/activeEmail is set (Ask opened from a topic), prefer delegate_mail draft_reply with that messageId.`,
+    `Tone/style follow-ups are rarely canned — infer intent from paraphrase (“too blunt”, “soften it”, “a bit nicer”, “kürzer”) and still call draft_reply with the user’s words as intent.`,
+    `Use answer_directly only for greetings and vague help — never for day plans, agendas, or "what's on tomorrow/today" (use delegate_briefing).`,
     shots.length ? `Corrected examples:\n${shots.map((s) => `- ${s}`).join("\n")}` : null,
   ]
     .filter(Boolean)

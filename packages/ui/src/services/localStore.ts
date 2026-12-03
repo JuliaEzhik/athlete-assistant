@@ -3,7 +3,14 @@
  * Subscribe mirrors onSnapshot; one store instance per uid (multi-user isolation).
  */
 import {
+  absorbFeedbackIntoAgentMemory,
+  deleteAgentMemoryRule,
+  flattenLearnedRules,
   runTeacher,
+  type AgentFeedbackDoc,
+  type AgentFeedbackKind,
+  type AgentMemoryAgent,
+  type AgentMemoryMap,
   type CorrectionDoc,
   type MemoryDoc,
   type MessageBucket,
@@ -27,6 +34,8 @@ export interface InboxSnapshot {
   teacherState: TeacherState | null;
   /** Newest rule text from last teacher run (for toast). */
   lastLearnedRule: string | null;
+  agentMemory: AgentMemoryMap;
+  feedback: AgentFeedbackDoc[];
 }
 
 function sortInbox(items: MockInboxItem[]): MockInboxItem[] {
@@ -57,6 +66,8 @@ export class LocalInboxStore {
   private memory: MemoryDoc = { ...EMPTY_MEMORY, rules: [], examples: [], decisions: [], preferences: [] };
   private teacherState: TeacherState | null = null;
   private lastLearnedRule: string | null = null;
+  private agentMemory: AgentMemoryMap = {};
+  private feedback: AgentFeedbackDoc[] = [];
   private listeners = new Set<LocalStoreListener>();
   private version = 0;
   /** Stable reference for useSyncExternalStore — rebuild only on emit. */
@@ -66,6 +77,8 @@ export class LocalInboxStore {
     memory: this.memory,
     teacherState: null,
     lastLearnedRule: null,
+    agentMemory: {},
+    feedback: [],
   };
 
   constructor(uid: string) {
@@ -78,6 +91,8 @@ export class LocalInboxStore {
     this.memory = { preferences: [], decisions: [], rules: [], examples: [] };
     this.teacherState = null;
     this.lastLearnedRule = null;
+    this.agentMemory = {};
+    this.feedback = [];
     this.emit();
   }
 
@@ -122,15 +137,76 @@ export class LocalInboxStore {
     this.byId.set(messageId, { ...item, bucket: to });
     if (remember) {
       this.corrections = [correction, ...this.corrections];
+      this.pushFeedback(
+        {
+          agent: "mail",
+          input: item.message.subject,
+          output: from,
+          correction: `Moved ${from} → ${to}`,
+          kind: "bucket_move",
+        },
+        false,
+      );
       this.applyTeacher(false);
     }
     this.emit();
     return correction;
   }
 
+  recordFeedback(input: {
+    agent: AgentMemoryAgent;
+    input: string;
+    output: string;
+    correction: string;
+    kind: AgentFeedbackKind;
+  }): AgentFeedbackDoc {
+    // Chat reject/edit/correction learns immediately for demo; bucket moves batch to 5+.
+    const doc = this.pushFeedback(input, input.kind !== "bucket_move");
+    this.emit();
+    return doc;
+  }
+
+  private pushFeedback(
+    input: {
+      agent: AgentMemoryAgent;
+      input: string;
+      output: string;
+      correction: string;
+      kind: AgentFeedbackKind;
+    },
+    absorbNow: boolean,
+  ): AgentFeedbackDoc {
+    const doc: AgentFeedbackDoc = {
+      id: `fb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      agent: input.agent,
+      input: input.input,
+      output: input.output,
+      correction: input.correction,
+      kind: input.kind,
+      createdAt: new Date().toISOString(),
+      processedByTeacher: false,
+    };
+    this.feedback = [doc, ...this.feedback].slice(0, 100);
+    if (absorbNow) this.applyAgentTeacher(true);
+    return doc;
+  }
+
+  deleteLearnedRule(opts: { kind: "memory"; ruleId: string } | { kind: "agent"; agent: AgentMemoryAgent; ruleId: string }): void {
+    if (opts.kind === "memory") {
+      this.memory = {
+        ...this.memory,
+        rules: this.memory.rules.filter((r) => r.id !== opts.ruleId),
+      };
+    } else {
+      this.agentMemory = deleteAgentMemoryRule(this.agentMemory, opts.agent, opts.ruleId);
+    }
+    this.emit();
+  }
+
   /** Manual teacher check from Settings. */
   runTeacherPass(force = false): TeacherState {
     const state = this.applyTeacher(force);
+    this.applyAgentTeacher(force);
     this.emit();
     return state;
   }
@@ -156,6 +232,22 @@ export class LocalInboxStore {
     return result.state;
   }
 
+  private applyAgentTeacher(force: boolean): void {
+    const result = absorbFeedbackIntoAgentMemory({
+      feedback: this.feedback,
+      memory: this.agentMemory,
+      force,
+      threshold: force ? 1 : 5,
+    });
+    this.agentMemory = result.memory;
+    this.feedback = result.feedback;
+    if (result.newRuleIds.length) {
+      const flat = flattenLearnedRules(this.agentMemory);
+      const newest = flat.find((r) => result.newRuleIds.includes(r.rule.id));
+      if (newest) this.lastLearnedRule = newest.rule.text;
+    }
+  }
+
   private rebuildSnapshot(): void {
     this.cachedSnapshot = {
       inbox: sortInbox([...this.byId.values()]),
@@ -168,6 +260,8 @@ export class LocalInboxStore {
       },
       teacherState: this.teacherState,
       lastLearnedRule: this.lastLearnedRule,
+      agentMemory: { ...this.agentMemory },
+      feedback: [...this.feedback],
     };
   }
 

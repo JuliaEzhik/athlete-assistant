@@ -1,8 +1,89 @@
+import { isDraftRefineRequest } from "../draftReply.ts";
+import { isAskingAboutEmailContent } from "./contextRoute.ts";
 import type { ToolName } from "./registry.ts";
 
 export interface RegexRoute {
   tool: ToolName;
   args: Record<string, unknown>;
+}
+
+/** Normalize casual typos before intent checks. */
+export function normalizeIntentText(userText: string): string {
+  return userText
+    .trim()
+    .toLowerCase()
+    .replace(/tmorrow/g, "tomorrow")
+    .replace(/tomorow/g, "tomorrow")
+    .replace(/tommorow/g, "tomorrow")
+    .replace(/tommorrow/g, "tomorrow")
+    .replace(/’/g, "'");
+}
+
+/** Day token for daily_briefing from casual phrasing. */
+export function briefingDateFromText(lower: string): "today" | "tomorrow" {
+  if (/\btomorrow\b|\bmorgen\b|\bзавтра\b/i.test(lower)) return "tomorrow";
+  return "today";
+}
+
+function isBriefingExcluded(lower: string): boolean {
+  if (/\bremind(er| me)?\b|\berinner/i.test(lower)) return true;
+  // Free-slot hunts (EN/DE) — leave for scheduler
+  if (
+    /\b(free|open|available|frei)\b/i.test(lower) &&
+    /\b(slot|spots?|spot|time|window|termin|termine|termini|zeit)\b/i.test(lower)
+  ) {
+    return true;
+  }
+  if (/\b(wann hab ich zeit|find .{0,40}(slot|spot|time)|availability)\b/i.test(lower)) {
+    return true;
+  }
+  if (/\b(draft|reply|track reply|follow.?up|search (mail|email))\b/i.test(lower)) return true;
+  if (/\b(meeting with|meet with|book .{0,20}(meeting|call)|schedule a meeting|termin mit)\b/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Day-plan / agenda asks — broad NL matching so Gemini “answer_directly” can’t greet them away.
+ * Exported for orchestrator pre-routing.
+ */
+export function wantsDailyBriefing(lower: string): boolean {
+  const text = normalizeIntentText(lower);
+  if (isBriefingExcluded(text)) return false;
+
+  if (/urgent|briefing|what's up|whats up|priorit|wichtig|heute wichtig/i.test(text)) {
+    return true;
+  }
+  // Existing corpus: bare “today/heute” → briefing
+  if (/\btoday\b|\bheute\b/i.test(text)) return true;
+
+  const hasDay =
+    /\b(tomorrow|today|tonight|morgen|heute|завтра|next week|nächste woche)\b/i.test(text);
+
+  // “what i have tomorrow”, “what have i got tomorrow”, “anything tomorrow?”
+  if (hasDay && /\b(have|has|got|having|anything)\b/i.test(text)) return true;
+
+  // Question / request naming a day → day plan (exclusions already applied)
+  if (
+    hasDay &&
+    (/\?/.test(text) ||
+      /\b(what|whats|what's|which|any|tell|show|give|can you|could you|please|how|wie|was|какой|какое|что|doing|happening|going on|look like|up to|about|steht|hab|plan|plans|agenda|schedule|calendar|appointments?|meetings?|termine|programm|расписание)\b/i.test(
+        text,
+      ))
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(my plan|the plan|plan for|day plan|agenda|what's on|whats on|what do i have|what i have|what have i|schedule for|terminplan|was steht|was hab ich)\b/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -11,11 +92,7 @@ export interface RegexRoute {
  */
 export function regexRouteIntent(userText: string, opts?: { contextRef?: string }): RegexRoute {
   const text = userText.trim();
-  const lower = text
-    .toLowerCase()
-    .replace(/tmorrow/g, "tomorrow")
-    .replace(/tomorow/g, "tomorrow")
-    .replace(/tommorow/g, "tomorrow");
+  const lower = normalizeIntentText(text);
 
   if (
     /^(hi|hello|hey|hallo|moin|who are you)\b/.test(lower) ||
@@ -30,17 +107,51 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
     return { tool: "general_chat", args: { replyHint: text.slice(0, 120) } };
   }
 
-  if (opts?.contextRef && (/reply|respond|accept|draft/i.test(lower) || lower.length < 8)) {
+  // Show / explain original email text before draft heuristics
+  if (isAskingAboutEmailContent(lower, { hasFocusedEmail: Boolean(opts?.contextRef) })) {
     return {
-      tool: "search_email",
-      args: { query: opts.contextRef },
+      tool: "read_email",
+      args: {
+        messageId: opts?.contextRef,
+        query: undefined,
+      },
+    };
+  }
+
+  // Topic Ask / pinned email: infer draft + natural tone tweaks from context.
+  if (
+    opts?.contextRef &&
+    (isDraftRefineRequest(text) ||
+      /\b(reply|respond|accept|draft)\b/i.test(lower) ||
+      (/^(yes|ok|okay|please|do it)\b/i.test(lower) && lower.length < 24))
+  ) {
+    return {
+      tool: "draft_reply",
+      args: {
+        messageId: opts.contextRef,
+        intent: text,
+      },
     };
   }
 
   if (
-    /urgent|today|briefing|what's up|whats up|priorit|wichtig|heute wichtig/i.test(lower)
+    /\b(conflict|conflicts|overlap|overlaps|double[- ]?book|kollision|überschneid)/i.test(lower) ||
+    (/calendar|termin|schedule/i.test(lower) && /clash|collide|same time|gleichzeitig/i.test(lower))
   ) {
-    return { tool: "daily_briefing", args: { date: "today" } };
+    return {
+      tool: "list_conflicts",
+      args: {
+        range: /\btoday\b|\bheute\b/i.test(lower)
+          ? "today"
+          : /\bweek\b|\bwoche\b/i.test(lower)
+            ? "week"
+            : "all",
+      },
+    };
+  }
+
+  if (wantsDailyBriefing(lower)) {
+    return { tool: "daily_briefing", args: { date: briefingDateFromText(lower) } };
   }
 
   if (/track reply|watch (this|the) thread|follow.?up/i.test(lower)) {
@@ -49,6 +160,33 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
       args: {
         messageId: opts?.contextRef,
         query: /apex|sponsor/i.test(lower) ? "apexwear" : undefined,
+      },
+    };
+  }
+
+  // Draft / reply asks → mail specialist intake (who + topic → search → draft or clarify)
+  if (
+    /\b(draft|write).{0,40}\b(email|mail|reply|antwort|einladung|invite)\b/i.test(lower) ||
+    /\b(email|mail|reply|antwort).{0,20}\b(draft|schreiben|entwurf)\b/i.test(lower) ||
+    /\b(draft a reply|reply to|antwort(en)? (auf|an)|entwurf)\b/i.test(lower) ||
+    /\bcan you (write|draft)\b/i.test(lower)
+  ) {
+    const fromRaw =
+      lower.match(/\b(?:from|von|by)\s+([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
+      lower.match(/\b(?:to|für|reply(?:ing)?\s+to)\s+([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
+      lower.match(/\ban\s+(?!email\b|mail\b|reply\b)([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1];
+    const from =
+      fromRaw && !/^(email|mail|reply|a|an|the|for|of)$/i.test(fromRaw) ? fromRaw : undefined;
+    const topic = lower.match(/\b(?:about|re|bezüglich|wegen)\s+(.+)$/i)?.[1]?.trim();
+    // Don’t invent a query from leftover filler (“for”, “of”) — intake will ask who/topic.
+    return {
+      tool: "draft_reply",
+      args: {
+        messageId: opts?.contextRef,
+        fromHint: from,
+        topic,
+        query: from || topic || undefined,
+        intent: text,
       },
     };
   }
@@ -143,9 +281,13 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
     };
   }
 
-  if (/federation|camp|nominier|nike|apex|hydro|interview|media|sagte/i.test(lower)) {
+  // Word boundaries — don’t let “camp” match inside “campaign”.
+  if (
+    /\b(federation|camp|nominier|nike|apex(?:wear)?|hydro|interview|media|sagte)\b/i.test(lower)
+  ) {
     const q =
-      lower.match(/federation|camp|nominier|nike|apex|hydro|interview|media/)?.[0] ?? text;
+      lower.match(/\b(federation|camp|nominier|nike|apex(?:wear)?|hydro|interview|media)\b/i)?.[0] ??
+      text;
     return { tool: "search_email", args: { query: q } };
   }
 

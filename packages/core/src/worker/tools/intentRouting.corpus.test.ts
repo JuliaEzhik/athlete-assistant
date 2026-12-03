@@ -7,10 +7,33 @@ import { regexRouteIntent } from "./regexFallback.ts";
 import type { IntentLlm } from "./intentRouter.ts";
 import type { ToolName } from "./registry.ts";
 import { TOOL_REGISTRY, validateToolArgs } from "./index.ts";
+import { specialistForTool } from "../../agents/allowlists.ts";
+
+function domainToManagerCall(
+  text: string,
+  tool: ToolName,
+  args: Record<string, unknown>,
+): { name: string; args: Record<string, unknown> } {
+  const agent = specialistForTool(tool, text);
+  if (!agent) return { name: "answer_directly", args: { replyHint: "greeting" } };
+  if (agent === "scheduler") {
+    return { name: "delegate_scheduler", args: { goal: text, toolHint: tool, ...args } };
+  }
+  if (agent === "mail") {
+    return { name: "delegate_mail", args: { goal: text, toolHint: tool, ...args } };
+  }
+  return {
+    name: "delegate_briefing",
+    args: {
+      goal: text,
+      toolHint: tool === "general_chat" ? "meeting_prep" : "daily_briefing",
+    },
+  };
+}
 
 const ANCHOR = new Date("2026-12-02T12:00:00.000Z");
 
-/** 30 varied phrasings → expected tool (CI maps via regex + mock LLM). */
+/** Varied phrasings → expected tool (CI maps via regex + mock LLM). */
 export const INTENT_CORPUS: Array<{ text: string; tool: ToolName }> = [
   { text: "free spot tomorrow?", tool: "find_free_slots" },
   { text: "frei termini morgen?", tool: "find_free_slots" },
@@ -33,12 +56,39 @@ export const INTENT_CORPUS: Array<{ text: string; tool: ToolName }> = [
   { text: "was ist heute wichtig", tool: "daily_briefing" },
   { text: "priorities today", tool: "daily_briefing" },
   { text: "whats up", tool: "daily_briefing" },
+  { text: "can you tell me what is my plan for tomorrow", tool: "daily_briefing" },
+  { text: "what's my plan for tomorrow", tool: "daily_briefing" },
+  { text: "what's on tomorrow", tool: "daily_briefing" },
+  { text: "was hab ich morgen", tool: "daily_briefing" },
+  { text: "what am I doing tomorrow?", tool: "daily_briefing" },
+  { text: "tell me about tomorrow", tool: "daily_briefing" },
+  { text: "do I have anything tomorrow", tool: "daily_briefing" },
+  { text: "what's happening tomorrow", tool: "daily_briefing" },
+  { text: "any meetings tomorrow?", tool: "daily_briefing" },
+  { text: "what i have tomorrow", tool: "daily_briefing" },
+  { text: "what do I have tomorrow", tool: "daily_briefing" },
+  { text: "what have I tomorrow", tool: "daily_briefing" },
+  { text: "What calendar conflicts do I have?", tool: "list_conflicts" },
+  { text: "any overlaps this week?", tool: "list_conflicts" },
+  { text: "double booking?", tool: "list_conflicts" },
   { text: "search apexwear", tool: "search_email" },
   { text: "federation camp emails", tool: "search_email" },
   { text: "was sagte nike?", tool: "search_email" },
   { text: "Track reply on the sponsor email", tool: "track_reply" },
   { text: "watch this thread", tool: "track_reply" },
   { text: "follow up on apex", tool: "track_reply" },
+  { text: "can you write draft of email", tool: "draft_reply" },
+  { text: "draft a reply to nike about camp", tool: "draft_reply" },
+  { text: "write an email reply", tool: "draft_reply" },
+  { text: "Antwort schreiben an Apex", tool: "draft_reply" },
+  { text: "what was the original email about", tool: "read_email" },
+  { text: "show me the original email", tool: "read_email" },
+  { text: "what's that email about", tool: "read_email" },
+  { text: "what does the message say", tool: "read_email" },
+  { text: "remind me what they wrote", tool: "read_email" },
+  { text: "open the original message", tool: "read_email" },
+  { text: "can you pull up that email", tool: "read_email" },
+  { text: "was stand in der Mail", tool: "read_email" },
   { text: "hi", tool: "general_chat" },
   { text: "who are you", tool: "general_chat" },
   { text: "hallo iselle", tool: "general_chat" },
@@ -51,8 +101,11 @@ describe("tool registry", () => {
       [
         "create_meeting",
         "daily_briefing",
+        "draft_reply",
         "find_free_slots",
         "general_chat",
+        "list_conflicts",
+        "read_email",
         "search_email",
         "set_reminder",
         "track_reply",
@@ -65,11 +118,11 @@ describe("tool registry", () => {
   });
 });
 
-describe("intent corpus (30 phrasings)", () => {
+describe("intent corpus (phrasings)", () => {
   beforeEach(() => clearIntentLog());
 
   it("regex fallback maps each phrasing to the expected tool", () => {
-    expect(INTENT_CORPUS.length).toBe(30);
+    expect(INTENT_CORPUS.length).toBeGreaterThanOrEqual(30);
     for (const row of INTENT_CORPUS) {
       const route = regexRouteIntent(row.text);
       expect(route.tool, row.text).toBe(row.tool);
@@ -96,14 +149,18 @@ describe("intent corpus (30 phrasings)", () => {
 
     for (const row of INTENT_CORPUS) {
       const expected = regexRouteIntent(row.text);
+      const manager = domainToManagerCall(row.text, expected.tool, expected.args);
       const llm: IntentLlm = {
         async route() {
-          return { kind: "tool_call", name: expected.tool, args: expected.args };
+          return { kind: "tool_call", name: manager.name, args: manager.args };
         },
       };
       const out = await runAssistantTurn(row.text, ctx, { intentLlm: llm });
       expect(out.toolUsed, row.text).toBe(row.tool);
-      expect(out.routeSource).toBe("llm");
+      expect(["llm", "orchestrator"]).toContain(out.routeSource);
+      const agent = specialistForTool(row.tool, row.text);
+      if (agent) expect(out.viaAgent, row.text).toBe(agent);
+      else expect(out.viaAgent, row.text).toBe("iselle");
     }
   });
 
@@ -129,7 +186,11 @@ describe("intent corpus (30 phrasings)", () => {
     const seed = generateSeed({ anchor: ANCHOR });
     const llm: IntentLlm = {
       async route() {
-        return { kind: "tool_call", name: "create_meeting", args: { title: "Sync" } };
+        return {
+          kind: "tool_call",
+          name: "delegate_scheduler",
+          args: { goal: "meeting", toolHint: "create_meeting", title: "Sync" },
+        };
       },
     };
     const out = await runAssistantTurn("meeting", {

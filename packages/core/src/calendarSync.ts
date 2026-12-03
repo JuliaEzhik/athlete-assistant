@@ -208,6 +208,8 @@ export function findGoogleDedupeCandidate(
 
 function overlaps(a: NormalizedEvent, b: NormalizedEvent): boolean {
   if (a.status === "cancelled" || b.status === "cancelled") return false;
+  // All-day markers are availability context, not hard bookings against timed slots.
+  if (a.isAllDay || b.isAllDay) return false;
   const as = new Date(a.start).getTime();
   const ae = new Date(a.end).getTime();
   const bs = new Date(b.start).getTime();
@@ -215,19 +217,53 @@ function overlaps(a: NormalizedEvent, b: NormalizedEvent): boolean {
   return as < be && bs < ae;
 }
 
+function conflictPairKey(a: string, b: string): string {
+  return [a, b].sort().join("|");
+}
+
 /** Pairwise conflicts across the unified calendar. Never auto-resolves. */
 export function detectConflicts(events: NormalizedEvent[]): CalendarConflict[] {
   const active = events.filter((e) => e.status !== "cancelled");
+  const twinsByUid = new Map<string, string[]>();
+  for (const e of active) {
+    if (!e.iCalUID) continue;
+    const list = twinsByUid.get(e.iCalUID) ?? [];
+    list.push(e.sourceEventId);
+    twinsByUid.set(e.iCalUID, list);
+  }
+
   const out: CalendarConflict[] = [];
+  const seen = new Set<string>();
+
   for (let i = 0; i < active.length; i++) {
     for (let j = i + 1; j < active.length; j++) {
-      const a = active[i];
-      const b = active[j];
+      const a = active[i]!;
+      const b = active[j]!;
       // Same mirrored pair (identical iCalUID across sources) is a link, not a conflict
       if (a.iCalUID && a.iCalUID === b.iCalUID) continue;
       if (!overlaps(a, b)) continue;
-      const overlapStart = new Date(Math.max(new Date(a.start).getTime(), new Date(b.start).getTime())).toISOString();
-      const overlapEnd = new Date(Math.min(new Date(a.end).getTime(), new Date(b.end).getTime())).toISOString();
+
+      // Collapse linked twins: Google camp vs training and Microsoft camp vs training → one conflict.
+      const aIds = a.iCalUID ? (twinsByUid.get(a.iCalUID) ?? [a.sourceEventId]) : [a.sourceEventId];
+      const bIds = b.iCalUID ? (twinsByUid.get(b.iCalUID) ?? [b.sourceEventId]) : [b.sourceEventId];
+      let duplicate = false;
+      for (const aId of aIds) {
+        for (const bId of bIds) {
+          if (seen.has(conflictPairKey(aId, bId))) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (duplicate) break;
+      }
+      if (duplicate) continue;
+
+      const overlapStart = new Date(
+        Math.max(new Date(a.start).getTime(), new Date(b.start).getTime()),
+      ).toISOString();
+      const overlapEnd = new Date(
+        Math.min(new Date(a.end).getTime(), new Date(b.end).getTime()),
+      ).toISOString();
       out.push({
         eventIdA: a.sourceEventId,
         eventIdB: b.sourceEventId,
@@ -236,6 +272,11 @@ export function detectConflicts(events: NormalizedEvent[]): CalendarConflict[] {
         overlapStart,
         overlapEnd,
       });
+      for (const aId of aIds) {
+        for (const bId of bIds) {
+          seen.add(conflictPairKey(aId, bId));
+        }
+      }
     }
   }
   return out;

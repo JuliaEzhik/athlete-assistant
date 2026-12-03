@@ -231,6 +231,47 @@ describe("conflicts", () => {
     const conflicts = detectConflicts([g, m]);
     expect(conflicts).toHaveLength(0);
   });
+
+  it("ignores all-day markers against timed events", () => {
+    const timed = gEvent({
+      sourceEventId: "g_timed",
+      title: "Training",
+      start: "2026-12-03T08:00:00.000Z",
+      end: "2026-12-03T10:00:00.000Z",
+    });
+    const allDay = msEvent({
+      sourceEventId: "ms_day",
+      title: "Travel day",
+      start: "2026-12-03T00:00:00.000Z",
+      end: "2026-12-04T00:00:00.000Z",
+      isAllDay: true,
+    });
+    expect(detectConflicts([timed, allDay])).toHaveLength(0);
+  });
+
+  it("dedupes linked twins colliding with the same third event", () => {
+    const campG = gEvent({
+      sourceEventId: "g_camp",
+      iCalUID: "camp@example",
+      title: "Camp",
+      start: "2026-12-10T08:00:00.000Z",
+      end: "2026-12-10T16:00:00.000Z",
+    });
+    const campMs = msEvent({
+      sourceEventId: "ms_camp",
+      iCalUID: "camp@example",
+      title: "Camp",
+      start: "2026-12-10T08:00:00.000Z",
+      end: "2026-12-10T16:00:00.000Z",
+    });
+    const training = gEvent({
+      sourceEventId: "g_train",
+      title: "Training",
+      start: "2026-12-10T10:00:00.000Z",
+      end: "2026-12-10T12:00:00.000Z",
+    });
+    expect(detectConflicts([campG, campMs, training])).toHaveLength(1);
+  });
 });
 
 describe("edge cases", () => {

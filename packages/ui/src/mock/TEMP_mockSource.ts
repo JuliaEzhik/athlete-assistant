@@ -240,6 +240,64 @@ export function getTempMockDataset(uid: string = DEMO_UIDS.ava): MockDataset {
   return hit;
 }
 
+function refreshDerived(ds: MockDataset, anchor: Date = new Date()): void {
+  ds.events.sort((a, b) => a.start.localeCompare(b.start));
+  ds.unifiedEvents = unifyCalendarEvents({
+    googleEvents: ds.seed.googleEvents,
+    microsoftEvents: ds.seed.microsoftEvents,
+  });
+  ds.conflicts = detectConflicts(ds.events);
+  ds.eventsById = Object.fromEntries(ds.events.map((e) => [e.sourceEventId, e]));
+
+  const today0 = startOfDay(anchor).getTime();
+  const today1 = endOfDay(anchor).getTime();
+  let todayEvents = ds.events.filter((e) => {
+    const t = new Date(e.start).getTime();
+    return t >= today0 && t <= today1 + 3 * 86400_000 && e.status !== "cancelled";
+  });
+  if (todayEvents.length < 3) {
+    todayEvents = ds.events.filter((e) => e.status !== "cancelled").slice(0, 8);
+  }
+  ds.todayEvents = todayEvents;
+
+  ds.briefing = buildDailyBriefing({
+    date: anchor,
+    events: ds.events,
+    conflicts: ds.conflicts,
+    inbox: ds.inbox.map((i) => ({
+      messageId: i.message.sourceMessageId,
+      bucket: i.bucket,
+      summary: i.summary,
+      deadlines: i.deadlines,
+      subject: i.message.subject,
+      from: i.message.from,
+      receivedAt: i.message.receivedAt,
+    })),
+  });
+}
+
+/** Move an event in the TEMP mock calendar (mutates cache; same object refs as seed). */
+export function rescheduleTempEvent(
+  uid: string,
+  sourceEventId: string,
+  start: string,
+  end: string,
+  rescheduleNoteText?: string,
+): NormalizedEvent | null {
+  const ds = getTempMockDataset(uid);
+  const evt = ds.events.find((e) => e.sourceEventId === sourceEventId);
+  if (!evt) return null;
+  evt.start = start;
+  evt.end = end;
+  evt.sequence += 1;
+  evt.lastModified = new Date().toISOString();
+  if (rescheduleNoteText) {
+    (evt as NormalizedEvent & { rescheduleNote?: string }).rescheduleNote = rescheduleNoteText;
+  }
+  refreshDerived(ds);
+  return evt;
+}
+
 /** Test helper / hot reload */
 export function resetTempMockDataset(uid?: string): void {
   if (uid) cachedByUid.delete(uid);

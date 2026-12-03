@@ -79,6 +79,22 @@ describe("assistant turn (LLM router + regex fallback)", () => {
     expect(out.message.text.toLowerCase()).toMatch(/iselle|chief of staff/);
   });
 
+  it("lists calendar conflicts when asked", async () => {
+    const seed = generateSeed({ anchor: ANCHOR });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const conflicts = detectConflicts(events);
+    expect(conflicts.length).toBeGreaterThan(0);
+    const out = await runAssistantTurn("What calendar conflicts do I have?", {
+      messages: seed.googleMessages,
+      events,
+      conflicts,
+      now: ANCHOR,
+    });
+    expect(out.toolUsed).toBe("list_conflicts");
+    expect(out.message.text.toLowerCase()).toMatch(/conflict/);
+    expect(out.message.text.toLowerCase()).not.toMatch(/needing you/);
+  });
+
   it("recognizes short 'free spot tomorrow?' as find_free_slots", async () => {
     const seed = generateSeed({ anchor: ANCHOR });
     const events = [...seed.googleEvents, ...seed.microsoftEvents];
@@ -110,8 +126,8 @@ describe("assistant turn (LLM router + regex fallback)", () => {
       async route() {
         return {
           kind: "tool_call",
-          name: "daily_briefing",
-          args: { date: "today" },
+          name: "delegate_briefing",
+          args: { goal: "gib mir den stand", toolHint: "daily_briefing" },
         };
       },
     };

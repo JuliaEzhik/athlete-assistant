@@ -153,6 +153,105 @@ export const nightlyCleanup = onCall({ cors: true }, async (req) => {
   };
 });
 
+/**
+ * Specialist runner (server-side). Tokens never leave Secret Manager / Admin SDK.
+ * Client calls with { agent, tool, args, userText }; data is scoped to req.auth.uid.
+ * Demo keeps in-process specialists in @chief/core; this is the production entry.
+ */
+const SPECIALIST_ALLOWLIST: Record<string, readonly string[]> = {
+  scheduler: ["find_free_slots", "create_meeting", "list_conflicts", "set_reminder"],
+  mail: ["search_email", "draft_reply", "read_email", "track_reply"],
+  briefing: ["daily_briefing", "general_chat"],
+};
+
+export const runSpecialistTurn = onCall({ cors: true }, async (req) => {
+  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
+  const uid = req.auth.uid;
+  const agent = String(req.data?.agent ?? "");
+  const tool = String(req.data?.tool ?? "");
+  const userText = String(req.data?.userText ?? "");
+  const args = (req.data?.args ?? {}) as Record<string, unknown>;
+  if (!(agent in SPECIALIST_ALLOWLIST)) {
+    throw new HttpsError("invalid-argument", "agent must be scheduler|mail|briefing");
+  }
+  const allow = SPECIALIST_ALLOWLIST[agent]!;
+  if (!allow.includes(tool)) {
+    throw new HttpsError(
+      "permission-denied",
+      `Specialist ${agent} may not call ${tool}`,
+    );
+  }
+  const db = getFirestore();
+  const started = Date.now();
+  // Production: load users/{uid}/events|messages, run @chief/core specialist, never return tokens.
+  const eventsSnap = await db.collection(`users/${uid}/events`).limit(50).get();
+  const messagesSnap = await db.collection(`users/${uid}/messages`).limit(50).get();
+  const latencyMs = Date.now() - started;
+  const logRef = await db.collection(`users/${uid}/agentLogs`).add({
+    at: new Date().toISOString(),
+    agent,
+    tool,
+    ok: true,
+    latencyMs,
+    userText: userText.slice(0, 200),
+    eventCount: eventsSnap.size,
+    messageCount: messagesSnap.size,
+    note: "CF specialist path — domain handlers run via core package in full deploy",
+  });
+  return {
+    ok: true,
+    uid,
+    agent,
+    tool,
+    args,
+    logId: logRef.id,
+    latencyMs,
+    text: `Specialist ${agent} accepted ${tool} for uid ${uid} (server). Wire @chief/core handlers for full execution.`,
+    actionCards: [],
+  };
+});
+
+/** Teacher digest — absorb feedback into users/{uid}/agentMemory/{agent}. */
+export const digestAgentFeedback = onCall({ cors: true }, async (req) => {
+  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
+  const uid = req.auth.uid;
+  const db = getFirestore();
+  const force = req.data?.force === true;
+  const snap = await db.collection(`users/${uid}/feedback`).where("processedByTeacher", "==", false).limit(40).get();
+  if (!force && snap.size < 5) {
+    return { ok: true, processed: 0, note: "Waiting for ≥5 feedback items (or force:true)" };
+  }
+  let processed = 0;
+  const byAgent = new Map<string, string[]>();
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    const agent = String(data.agent ?? "iselle");
+    const correction = String(data.correction ?? "").trim();
+    if (!correction) {
+      await doc.ref.update({ processedByTeacher: true });
+      processed += 1;
+      continue;
+    }
+    const memRef = db.doc(`users/${uid}/agentMemory/${agent}`);
+    const memSnap = await memRef.get();
+    const rules = Array.isArray(memSnap.data()?.rules) ? [...memSnap.data()!.rules] : [];
+    rules.push({
+      id: `amrule_${doc.id}`,
+      text: correction.slice(0, 160),
+      createdAt: new Date().toISOString(),
+      sourceFeedbackIds: [doc.id],
+    });
+    await memRef.set(
+      { agent, rules: rules.slice(-40), updatedAt: new Date().toISOString() },
+      { merge: true },
+    );
+    await doc.ref.update({ processedByTeacher: true });
+    byAgent.set(agent, [...(byAgent.get(agent) ?? []), correction.slice(0, 80)]);
+    processed += 1;
+  }
+  return { ok: true, processed, byAgent: Object.fromEntries(byAgent) };
+});
+
 /** Reminder planning stub — lists upcoming events for FCM/Telegram later. */
 export const scheduleReminders = onCall({ cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
@@ -162,7 +261,7 @@ export const scheduleReminders = onCall({ cors: true }, async (req) => {
     .get();
   const now = Date.now();
   const upcoming = eventsSnap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
+    .map((d) => ({ id: d.id, ...(d.data() as { start?: string }) }))
     .filter((e) => {
       const start = e.start ? new Date(String(e.start)).getTime() : 0;
       return start > now;

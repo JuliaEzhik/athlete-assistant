@@ -1,34 +1,150 @@
-/* Calendar — Tenniseo CourtBook planner language:
-   soft gray toolbar, green active chrome, coach-tint event blocks with left accent. */
+/* Calendar — aligned with Today → Meetings fog language */
 
 .ucal {
-  --planner-primary: #2ecc71;
-  --planner-primary-hover: #27ae60;
-  --planner-primary-muted: rgba(46, 204, 113, 0.14);
-  --planner-bg: #f7f8fa;
+  --planner-primary: #5b7cfa;
+  --planner-primary-hover: #4563d4;
+  --planner-primary-muted: rgba(91, 124, 250, 0.12);
+  --planner-fog: rgba(201, 184, 245, 0.36);
+  --planner-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(248, 250, 255, 0.9));
   --planner-elevated: #ffffff;
-  --planner-border: rgba(15, 23, 42, 0.08);
-  --planner-text: #0f172a;
-  --planner-muted: #94a3b8;
-  --planner-secondary: #64748b;
-  --planner-danger: #ef4444;
+  --planner-border: rgba(91, 124, 250, 0.12);
+  --planner-text: var(--ink, #1c2333);
+  --planner-muted: var(--text-muted, #8b93a7);
+  --planner-secondary: var(--ink-soft, #5c6578);
+  --planner-danger: #e8924a;
 
-  /* Source / “coach” tints (same recipe as Tenniseo PlannerGroupBlock) */
-  --g-bg: rgba(59, 130, 246, 0.15);
-  --g-border: #3b82f6;
-  --g-text: #1d4ed8;
-  --m-bg: rgba(249, 115, 22, 0.15);
-  --m-border: #f97316;
-  --m-text: #c2410c;
+  /* Source tints — same family as meetings / inbox badges */
+  --g-bg: rgba(234, 67, 53, 0.12);
+  --g-border: #ea4335;
+  --g-text: #c5221f;
+  --m-bg: rgba(0, 120, 212, 0.12);
+  --m-border: #0078d4;
+  --m-text: #0078d4;
 
   display: flex;
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--planner-border);
-  border-radius: 12px;
-  background: var(--planner-elevated);
+  border-radius: var(--radius-lg, 20px);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 255, 0.9)),
+    linear-gradient(135deg, rgba(91, 124, 250, 0.04), rgba(201, 184, 245, 0.06));
   overflow: hidden;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.05);
+  box-shadow: 0 10px 28px rgba(35, 43, 74, 0.06);
+}
+
+/* Day / week / month open layout — calendar card + meetings timeline below */
+.ucal--agenda,
+.ucal--day {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  gap: 0.65rem;
+}
+
+.ucal--agenda .ucal-toolbar,
+.ucal--day .ucal-toolbar {
+  border: 1px solid rgba(91, 124, 250, 0.12);
+  border-radius: var(--radius-lg, 20px);
+  border-bottom: 1px solid rgba(91, 124, 250, 0.12);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 255, 0.9)),
+    linear-gradient(135deg, rgba(91, 124, 250, 0.04), rgba(201, 184, 245, 0.05));
+  box-shadow: 0 8px 22px rgba(35, 43, 74, 0.05);
+}
+
+.ucal--agenda .ucal-legend,
+.ucal--day .ucal-legend {
+  border: 0;
+  border-radius: 0;
+  padding: 0.15rem 0.15rem 0.1rem;
+  background: transparent;
+}
+
+.ucal--agenda .ucal-surface,
+.ucal--day .ucal-surface {
+  overflow: visible;
+}
+
+.ucal--agenda .ucal-dot {
+  padding: 0;
+}
+
+.ucal-conflict-banner {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius-lg, 20px);
+  border: 1px solid rgba(232, 146, 74, 0.28);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 248, 240, 0.92)),
+    rgba(232, 146, 74, 0.08);
+  text-align: left;
+  font: inherit;
+  color: #8a5a28;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(138, 90, 40, 0.06);
+}
+
+.ucal-conflict-banner__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.ucal-conflict-banner__copy strong {
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ucal-conflict-banner__copy span {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: #9a6a3a;
+}
+
+.ucal-conflict-banner__cta {
+  flex-shrink: 0;
+  padding: 0.4rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(232, 146, 74, 0.18);
+  border: 1px solid rgba(232, 146, 74, 0.28);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.ucal-conflict-banner:active {
+  transform: scale(0.985);
+}
+
+.ucal-agenda__conflict {
+  margin: 0 0 0.55rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 14px;
+  border: 1px solid rgba(232, 146, 74, 0.24);
+  background: rgba(232, 146, 74, 0.1);
+  color: #8a5a28;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.ucal-surface .ucal-agenda {
+  margin-top: 0.15rem;
+}
+
+.ucal-surface .ucal-agenda .meeting-filter {
+  margin: 0.15rem 0 0.75rem;
 }
 
 .ucal-toolbar {
@@ -36,8 +152,10 @@
   flex-direction: column;
   gap: 0.65rem;
   padding: 0.85rem 0.9rem;
-  border-bottom: 1px solid var(--planner-border);
-  background: var(--planner-bg);
+  border-bottom: 1px solid rgba(91, 124, 250, 0.1);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(248, 250, 255, 0.8)),
+    linear-gradient(120deg, rgba(91, 124, 250, 0.05), rgba(201, 184, 245, 0.08));
 }
 
 .ucal-nav {
@@ -48,58 +166,71 @@
 }
 
 .ucal-range {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 0.92rem;
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: -0.02em;
   margin-left: 0.15rem;
   color: var(--planner-text);
 }
 
 .ucal-views {
   display: flex;
-  gap: 0.25rem;
-  padding: 0.25rem;
-  border-radius: 12px;
-  background: var(--planner-elevated);
-  border: 1px solid var(--planner-border);
+  flex-wrap: nowrap;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(91, 124, 250, 0.07);
+  border: 1px solid rgba(91, 124, 250, 0.08);
 }
 
 .ucal-views .ucal-btn {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  border: none;
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  color: var(--planner-secondary);
+  font-size: 0.72rem;
+  font-weight: var(--weight-medium, 500);
 }
 
 .ucal-btn {
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
-  border-radius: 8px;
-  padding: 0.375rem 0.75rem;
+  border-radius: 12px;
+  padding: 0.38rem 0.7rem;
   min-height: 34px;
   font-family: inherit;
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: 0.72rem;
+  font-weight: var(--weight-semibold, 600);
   color: var(--planner-muted);
-  transition: background 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    border-color 140ms ease;
 }
 
 .ucal-nav .ucal-btn {
-  background: var(--planner-elevated);
-  border-color: var(--planner-border);
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(91, 124, 250, 0.14);
   color: var(--planner-secondary);
+  box-shadow: 0 1px 2px rgba(35, 43, 74, 0.04);
 }
 
 .ucal-nav .ucal-btn:hover {
-  border-color: var(--planner-primary);
-  color: var(--planner-primary);
-  background: var(--planner-primary-muted);
+  border-color: rgba(91, 124, 250, 0.35);
+  color: #3a4fad;
+  background: #fff;
 }
 
-.ucal-btn.is-active {
-  background: var(--planner-primary-muted);
-  color: var(--planner-primary);
-  border-color: transparent;
-  box-shadow: none;
+.ucal-views .ucal-btn.is-active {
+  background: #fff;
+  color: #3a4fad;
+  box-shadow: 0 1px 4px rgba(35, 43, 74, 0.08);
+  font-weight: var(--weight-semibold, 600);
 }
 
 .ucal-btn.ucal-icon {
@@ -112,150 +243,395 @@
 .ucal-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.45rem;
   align-items: center;
   padding: 0.55rem 0.9rem;
-  border-bottom: 1px solid var(--planner-border);
-  background: var(--planner-elevated);
+  border-bottom: 1px solid rgba(91, 124, 250, 0.1);
+  background: rgba(255, 255, 255, 0.72);
 }
 
-.ucal-toggle {
-  display: inline-flex;
-  align-items: center;
-  font-size: 0.625rem;
-  font-weight: 700;
-  color: var(--planner-muted);
-  cursor: pointer;
+.ucal-legend .inbox-filter__checks {
+  flex: 1 1 auto;
 }
 
-.ucal-toggle input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
+.ucal-legend .inbox-filter__check[data-source="overlap"]:has(input:checked) {
+  border-color: rgba(232, 146, 74, 0.32);
+  color: #8a5a28;
 }
 
-.ucal-toggle span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 999px;
-  background: var(--planner-bg);
-  border: 1px solid var(--planner-border);
+.ucal-legend .inbox-filter__check[data-source="overlap"]:has(input:checked) .inbox-filter__tick {
+  background: #e8924a;
+}
+
+/* Week / month — calendar card + agenda list below */
+.ucal-dot {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.75rem 0.75rem 1.1rem;
+}
+
+.ucal-dot__card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.85rem 0.7rem 0.8rem;
+  border-radius: var(--radius-lg, 20px);
+  border: 1px solid rgba(91, 124, 250, 0.12);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 255, 0.9)),
+    linear-gradient(135deg, rgba(91, 124, 250, 0.04), rgba(201, 184, 245, 0.06));
+  box-shadow: 0 10px 28px rgba(35, 43, 74, 0.06);
+}
+
+.ucal-dot__weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.15rem;
+  padding: 0 0.05rem;
+}
+
+.ucal-dot__weekdays span {
+  text-align: center;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
+  color: var(--planner-muted);
+}
+
+.ucal-dot__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.15rem;
+}
+
+.ucal-dot--week .ucal-dot__day {
+  min-height: 4.25rem;
+}
+
+.ucal-dot--month .ucal-dot__day {
+  min-height: 3.1rem;
+}
+
+.ucal-dot__day {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.3rem;
+  padding: 0.4rem 0.1rem 0.35rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--planner-text);
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    color 140ms ease;
+}
+
+.ucal-dot__day:hover {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.ucal-dot__day.is-outside {
+  opacity: 0.34;
+}
+
+.ucal-dot__day.is-today .ucal-dot__num {
+  background: rgba(91, 124, 250, 0.14);
+  color: #3a4fad;
+}
+
+.ucal-dot__day.is-selected {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(91, 124, 250, 0.28);
+  box-shadow: 0 4px 14px rgba(35, 43, 74, 0.06);
+}
+
+.ucal-dot__day.is-selected .ucal-dot__num {
+  background: linear-gradient(120deg, #5b7cfa, #8f7ad6);
+  color: #fff;
+}
+
+.ucal-dot__day.has-conflict {
+  background: rgba(232, 146, 74, 0.1);
+  border-color: rgba(232, 146, 74, 0.28);
+}
+
+.ucal-dot__day.has-conflict .ucal-dot__num {
+  background: rgba(232, 146, 74, 0.18);
+  color: #8a5a28;
+}
+
+.ucal-dot__day.has-conflict.is-selected {
+  border-color: rgba(232, 146, 74, 0.55);
+  box-shadow: 0 6px 16px rgba(232, 146, 74, 0.16);
+}
+
+.ucal-dot__day.has-conflict.is-selected .ucal-dot__num {
+  background: linear-gradient(120deg, #e8924a, #d9783a);
+  color: #fff;
+}
+
+.ucal-dot__overlap {
+  font-size: 0.52rem;
+  font-weight: 700;
   letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a5a28;
+  line-height: 1;
+  padding: 0.12rem 0.28rem;
+  border-radius: 999px;
+  background: rgba(232, 146, 74, 0.16);
+}
+
+.ucal-dot__num {
+  display: inline-grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.ucal-dot__dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.16rem;
+  min-height: 0.36rem;
+}
+
+.ucal-dot__mark {
+  width: 0.32rem;
+  height: 0.32rem;
+  border-radius: 999px;
+  background: rgba(91, 124, 250, 0.55);
+}
+
+.ucal-dot__mark--google {
+  background: #ea4335;
+}
+
+.ucal-dot__mark--microsoft {
+  background: #0078d4;
+}
+
+.ucal-dot__mark--conflict {
+  background: #e8924a;
+}
+
+.ucal-agenda {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.15rem 0.1rem 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.ucal-agenda__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0 0.15rem;
+}
+
+.ucal-agenda__head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.ucal-agenda__eyebrow {
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--planner-muted);
+}
+
+.ucal-agenda__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--planner-text);
+}
+
+.ucal-agenda__count {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--planner-muted);
+  padding-bottom: 0.15rem;
+}
+
+.ucal-agenda__empty {
+  margin: 0;
+  padding: 0.85rem 0.95rem;
+  border-radius: 14px;
+  border: 1px dashed rgba(91, 124, 250, 0.18);
+  background: rgba(255, 255, 255, 0.55);
+  font-size: 0.82rem;
+  line-height: 1.4;
   color: var(--planner-secondary);
 }
 
-.ucal-toggle span::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  box-sizing: border-box;
+.ucal-agenda__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
 }
 
-.ucal-toggle span[data-source="google"] {
-  background: var(--g-bg);
-  border-color: rgba(59, 130, 246, 0.28);
-  color: var(--g-text);
+.ucal-agenda__item {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  padding: 0.8rem 0.85rem 0.85rem;
+  border-radius: 14px;
+  border: 1px solid rgba(91, 124, 250, 0.12);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 14px rgba(35, 43, 74, 0.05);
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
 }
 
-.ucal-toggle span[data-source="google"]::before {
-  background: var(--g-border);
+.ucal-agenda__item:hover {
+  border-color: rgba(91, 124, 250, 0.28);
+  box-shadow: 0 8px 20px rgba(35, 43, 74, 0.08);
 }
 
-.ucal-toggle span[data-source="microsoft"] {
-  background: var(--m-bg);
-  border-color: rgba(249, 115, 22, 0.28);
-  color: var(--m-text);
+.ucal-agenda__item:active {
+  transform: scale(0.985);
 }
 
-.ucal-toggle span[data-source="microsoft"]::before {
-  background: var(--m-border);
+.ucal-agenda__item.is-conflict {
+  border-color: rgba(232, 146, 74, 0.32);
 }
 
-.ucal-toggle:has(input:not(:checked)) span {
-  opacity: 0.4;
-  filter: grayscale(0.4);
+.ucal-agenda__item.is-cancelled {
+  opacity: 0.55;
 }
 
-.ucal-legend-conflict {
-  margin-left: auto;
-  font-size: 0.625rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--planner-danger);
-  display: inline-flex;
+.ucal-agenda__item-top {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 999px;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.22);
 }
 
-.ucal-legend-conflict::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--planner-danger);
+.ucal-agenda__flag {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.16rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(232, 146, 74, 0.14);
+  color: #8a5a28;
+  border: 1px solid rgba(232, 146, 74, 0.22);
+}
+
+.ucal-agenda__flag.is-muted {
+  background: rgba(28, 35, 51, 0.06);
+  color: var(--planner-muted);
+  border-color: rgba(28, 35, 51, 0.08);
+}
+
+.ucal-agenda__item-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--planner-text);
+}
+
+.ucal-agenda__item-when {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--planner-secondary);
+}
+
+.ucal-agenda__item-meta {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--planner-muted);
 }
 
 .ucal-surface {
-  background: var(--planner-elevated);
+  background: transparent;
   touch-action: pan-y;
   min-width: 0;
 }
 
-/* Map Tenniseo planner tokens onto FullCalendar classic palette */
 .ucal-surface,
 .ucal-surface .fc {
   font-family: inherit;
-  --fc-border-color: var(--planner-border);
-  --fc-page-bg-color: var(--planner-elevated);
-  --fc-neutral-bg-color: var(--planner-bg);
-  --fc-today-bg-color: var(--planner-primary-muted);
-  --fc-now-indicator-color: var(--planner-danger);
+  --fc-border-color: rgba(91, 124, 250, 0.1);
+  --fc-page-bg-color: transparent;
+  --fc-neutral-bg-color: rgba(91, 124, 250, 0.04);
+  --fc-today-bg-color: rgba(91, 124, 250, 0.08);
+  --fc-now-indicator-color: #5b7cfa;
   --fc-event-border-color: transparent;
   --fc-small-font-size: 0.6875rem;
 
-  --fc-classic-background: var(--planner-elevated);
-  --fc-classic-faint: var(--planner-bg);
-  --fc-classic-muted: rgba(15, 23, 42, 0.035);
-  --fc-classic-strong: rgba(15, 23, 42, 0.06);
-  --fc-classic-border: var(--planner-border);
-  --fc-classic-strong-border: rgba(15, 23, 42, 0.14);
+  --fc-classic-background: transparent;
+  --fc-classic-faint: rgba(91, 124, 250, 0.035);
+  --fc-classic-muted: rgba(91, 124, 250, 0.04);
+  --fc-classic-strong: rgba(91, 124, 250, 0.07);
+  --fc-classic-border: rgba(91, 124, 250, 0.1);
+  --fc-classic-strong-border: rgba(91, 124, 250, 0.16);
   --fc-classic-foreground: var(--planner-text);
   --fc-classic-muted-foreground: var(--planner-secondary);
   --fc-classic-faint-foreground: var(--planner-muted);
-  --fc-classic-today: var(--planner-primary-muted);
-  --fc-classic-highlight: rgba(46, 204, 113, 0.1);
+  --fc-classic-today: rgba(91, 124, 250, 0.08);
+  --fc-classic-highlight: rgba(201, 184, 245, 0.18);
   --fc-classic-primary: var(--planner-primary);
   --fc-classic-primary-foreground: #fff;
-  --fc-classic-now: var(--planner-danger);
-  --fc-classic-event: var(--g-border);
-  --fc-classic-event-contrast: var(--g-text);
+  --fc-classic-now: #5b7cfa;
+  --fc-classic-event: #5b7cfa;
+  --fc-classic-event-contrast: #3a4fad;
 }
 
-/* —— Planner grid: column headers (sticky gray band) —— */
 .ucal-surface .ucal-col-header,
 .ucal-surface [role="columnheader"] {
-  background: var(--planner-bg) !important;
-  border-bottom: 1px solid var(--planner-border) !important;
-  border-right: 1px solid var(--planner-border) !important;
+  background: rgba(248, 250, 255, 0.92) !important;
+  border-bottom: 1px solid rgba(91, 124, 250, 0.1) !important;
+  border-right: 1px solid rgba(91, 124, 250, 0.08) !important;
   text-align: center;
 }
 
 .ucal-surface .ucal-col-header a,
 .ucal-surface [role="columnheader"] a,
 .ucal-surface [role="columnheader"] {
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 0.72rem;
+  font-weight: 600;
   line-height: 1.2;
-  color: var(--planner-text) !important;
+  color: var(--planner-secondary) !important;
   text-decoration: none !important;
   letter-spacing: 0.02em;
 }
@@ -264,67 +640,61 @@
   padding: 0.55rem 0.35rem !important;
 }
 
-/* Time axis labels */
 .ucal-surface [role="rowheader"],
 .ucal-surface [role="rowheader"] * {
-  font-size: 0.6875rem !important;
+  font-size: 0.68rem !important;
   font-weight: 600 !important;
   color: var(--planner-muted) !important;
   text-align: right;
 }
 
 .ucal-surface [role="rowheader"] {
-  background: var(--planner-elevated) !important;
-  border-right: 1px solid var(--planner-border) !important;
+  background: transparent !important;
+  border-right: 1px solid rgba(91, 124, 250, 0.1) !important;
   padding-right: 0.45rem !important;
 }
 
-/* —— Hour tracks (Tenniseo planner-column__track feel) —— */
 .ucal-surface .ucal-slot {
-  border-right: 1px solid var(--planner-border) !important;
+  border-right: 1px solid rgba(91, 124, 250, 0.08) !important;
   background-color: transparent !important;
 }
 
 .ucal-surface .ucal-slot--hour {
-  border-top: 1px solid var(--planner-border) !important;
-  /* Soft hour band like Tenniseo repeating gradient */
-  background-color: rgba(247, 248, 250, 0.45) !important;
+  border-top: 1px solid rgba(91, 124, 250, 0.1) !important;
+  background-color: rgba(91, 124, 250, 0.02) !important;
 }
 
 .ucal-surface .ucal-slot--half {
-  border-top: 1px dotted rgba(15, 23, 42, 0.07) !important;
+  border-top: 1px dotted rgba(91, 124, 250, 0.12) !important;
   background-color: transparent !important;
 }
 
-/* Fallback if classic theme marks minors with TN2 */
 .ucal-surface .ucal-slot.fc-classic-TN2 {
-  border-top: 1px dotted rgba(15, 23, 42, 0.07) !important;
+  border-top: 1px dotted rgba(91, 124, 250, 0.12) !important;
   background-color: transparent !important;
 }
 
-/* Today column / cell tint */
 .ucal-surface .ucal-day-cell--today {
-  background-color: rgba(46, 204, 113, 0.07) !important;
+  background-color: rgba(91, 124, 250, 0.06) !important;
 }
 
 .ucal-surface .ucal-col-header--today {
-  background: var(--planner-primary-muted) !important;
+  background: rgba(91, 124, 250, 0.12) !important;
 }
 
 .ucal-surface .ucal-col-header--today,
 .ucal-surface .ucal-col-header--today a {
-  color: var(--planner-primary-hover) !important;
+  color: #3a4fad !important;
 }
 
 .ucal-surface .ucal-day-cell--other {
   opacity: 0.55;
-  background: var(--planner-bg) !important;
+  background: rgba(248, 250, 255, 0.7) !important;
 }
 
-/* Day columns / month cells */
 .ucal-surface .ucal-day-cell,
 .ucal-surface [role="gridcell"] {
-  border-right: 1px solid var(--planner-border);
+  border-right: 1px solid rgba(91, 124, 250, 0.08);
 }
 
 .ucal-surface .ucal-day-cell {
@@ -332,13 +702,12 @@
 }
 
 .ucal-surface .ucal-day-cell--today {
-  box-shadow: inset 0 0 0 1.5px rgba(46, 204, 113, 0.28);
+  box-shadow: inset 0 0 0 1.5px rgba(91, 124, 250, 0.22);
 }
 
-/* FC v7 classic shell — neutralize, paint via .ucal-evt */
 .ucal-surface [style*="--fc-event-color"] {
   border: 0 !important;
-  border-radius: 8px !important;
+  border-radius: 12px !important;
   background: transparent !important;
   box-shadow: none !important;
   overflow: hidden;
@@ -356,32 +725,35 @@
 }
 
 .ucal-surface .fc-conflict {
-  box-shadow: 0 0 0 1px var(--planner-danger) !important;
+  box-shadow: 0 0 0 1px rgba(232, 146, 74, 0.45) !important;
 }
 
 .ucal-surface .fc-cancelled {
   opacity: 0.55;
 }
 
-/* —— Planner-block event content —— */
+/* Event blocks — soft cards like Today meetings list */
 .ucal-evt {
-  --evt-accent: var(--g-border);
-  --evt-bg: var(--g-bg);
-  --evt-text: var(--g-text);
+  --evt-accent: #5b7cfa;
+  --evt-bg: rgba(91, 124, 250, 0.14);
+  --evt-text: #3a4fad;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.125rem;
+  gap: 0.15rem;
   box-sizing: border-box;
   width: 100%;
   min-height: 100%;
-  padding: 0.375rem 0.5rem;
-  border-radius: 8px;
+  padding: 0.4rem 0.55rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--evt-accent) 28%, white);
   border-left: 3px solid var(--evt-accent);
-  background: var(--evt-bg);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55), transparent),
+    var(--evt-bg);
   color: var(--evt-text);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 4px 14px rgba(35, 43, 74, 0.06);
   overflow: hidden;
 }
 
@@ -399,7 +771,9 @@
 
 .ucal-evt--conflict {
   border-left-color: var(--planner-danger);
-  box-shadow: 0 0 0 1px var(--planner-danger), 0 1px 4px rgba(0, 0, 0, 0.06);
+  box-shadow:
+    0 0 0 1px rgba(232, 146, 74, 0.28),
+    0 4px 14px rgba(35, 43, 74, 0.06);
 }
 
 .ucal-evt--cancelled {
@@ -411,16 +785,17 @@
 }
 
 .ucal-evt__time {
-  font-size: 0.6875rem;
-  font-weight: 700;
+  font-size: 0.68rem;
+  font-weight: 600;
   line-height: 1.2;
+  opacity: 0.9;
 }
 
 .ucal-evt__title {
-  font-size: 0.75rem;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -428,8 +803,8 @@
 }
 
 .ucal-evt__meta {
-  font-size: 0.5625rem;
-  font-weight: 600;
+  font-size: 0.6rem;
+  font-weight: 500;
   line-height: 1.2;
   color: var(--planner-secondary);
   max-width: 100%;
@@ -440,13 +815,13 @@
 
 .ucal-evt__warn {
   position: absolute;
-  top: 0.25rem;
-  right: 0.25rem;
-  font-size: 0.75rem;
+  top: 0.3rem;
+  right: 0.3rem;
+  font-size: 0.7rem;
   line-height: 1;
+  color: #8a5a28;
 }
 
-/* Month: compact tinted chips inside day cells */
 .ucal-surface .ucal-day-cell--month {
   min-height: 4.75rem;
   vertical-align: top;
@@ -454,10 +829,12 @@
 }
 
 .ucal-surface .ucal-day-cell--month .ucal-evt {
-  padding: 0.12rem 0.35rem 0.12rem 0.3rem;
+  padding: 0.14rem 0.35rem 0.14rem 0.3rem;
   min-height: 0;
   gap: 0;
   margin: 1px 2px;
+  border-radius: 8px;
+  box-shadow: none;
 }
 
 .ucal-surface .ucal-day-cell--month .ucal-evt__time,
@@ -472,13 +849,12 @@
 .ucal-surface a[class*="more"],
 .ucal-surface .fc-more-link {
   font-size: 0.625rem;
-  font-weight: 700;
-  color: var(--planner-primary) !important;
+  font-weight: 600;
+  color: #3a4fad !important;
 }
 
-/* Soft planner padding inside the scrollable grid */
 .ucal-surface .ucal-view {
-  --fc-classic-border: var(--planner-border);
+  --fc-classic-border: rgba(91, 124, 250, 0.1);
 }
 
 .ucal-toast {
@@ -488,17 +864,16 @@
   transform: translateX(-50%);
   z-index: 60;
   padding: 0.7rem 1rem;
-  border-radius: 12px;
-  background: var(--planner-text);
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(28, 35, 51, 0.92);
   color: #fff;
   font-size: 0.82rem;
-  font-weight: 700;
+  font-weight: 500;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
   max-width: min(90vw, 360px);
   text-align: center;
 }
 
-/* Bottom sheet — elevated Tenniseo card */
 .evt-sheet-root {
   position: fixed;
   inset: 0;
@@ -511,7 +886,7 @@
   position: absolute;
   inset: 0;
   border: 0;
-  background: rgba(15, 23, 42, 0.4);
+  background: rgba(35, 43, 74, 0.35);
   cursor: pointer;
 }
 
@@ -522,10 +897,11 @@
   max-height: min(72vh, 560px);
   overflow: auto;
   padding: 0.75rem 1.1rem calc(1.25rem + var(--safe-bottom));
-  border-radius: 16px 16px 0 0;
-  background: var(--planner-elevated);
-  border: 1px solid var(--planner-border);
-  box-shadow: 0 8px 32px rgba(15, 23, 42, 0.12);
+  border-radius: 20px 20px 0 0;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 255, 0.96));
+  border: 1px solid rgba(91, 124, 250, 0.14);
+  box-shadow: 0 12px 36px rgba(35, 43, 74, 0.14);
   animation: chief-rise 280ms var(--motion-med) both;
 }
 
@@ -547,7 +923,7 @@
 .evt-sheet-head h2 {
   margin: 0;
   font-size: 1.05rem;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
   color: var(--planner-text);
@@ -558,7 +934,7 @@
   border: 0;
   background: transparent;
   font-size: 0.75rem;
-  font-weight: 700;
+  font-weight: 500;
   color: var(--planner-muted);
   min-height: 36px;
 }
@@ -573,13 +949,13 @@
 .evt-sheet-meta {
   margin: 0.2rem 0;
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--planner-secondary);
 }
 
 .evt-sheet-meta a {
-  color: var(--g-border);
-  font-weight: 700;
+  color: #3a4fad;
+  font-weight: 500;
 }
 
 .evt-sheet-chips {
@@ -589,25 +965,20 @@
   margin: 0.75rem 0;
 }
 
-.evt-sheet-chips .msg-chip[data-source="google"] {
-  background: var(--g-bg);
-  color: var(--g-text);
-}
-
-.evt-sheet-chips .msg-chip[data-source="microsoft"] {
-  background: var(--m-bg);
-  color: var(--m-text);
+.evt-sheet-chips .msg-card-source {
+  display: inline-flex;
+  align-items: center;
 }
 
 .evt-sheet-note {
   margin: 0.35rem 0;
   padding: 0.55rem 0.65rem;
-  border-radius: 8px;
-  background: rgba(239, 68, 68, 0.1);
+  border-radius: 12px;
+  background: rgba(232, 146, 74, 0.12);
   border-left: 3px solid var(--planner-danger);
   font-size: 0.78rem;
   font-weight: 600;
-  color: #b91c1c;
+  color: #8a5a28;
 }
 
 .evt-sheet-cta {
@@ -616,15 +987,15 @@
   margin-top: 0.85rem;
   min-height: 46px;
   border: 0;
-  border-radius: 12px;
-  background: var(--planner-primary);
+  border-radius: 14px;
+  background: linear-gradient(120deg, #5b7cfa, #8f7ad6);
   color: #fff;
   font-size: 0.875rem;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.01em;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 8px 20px rgba(91, 124, 250, 0.28);
 }
 
 .evt-sheet-cta:hover {
-  background: var(--planner-primary-hover);
+  filter: brightness(1.03);
 }

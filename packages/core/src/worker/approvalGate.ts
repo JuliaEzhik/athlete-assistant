@@ -40,6 +40,29 @@ const defaultExecutors: Partial<Record<ActionDoc["type"], ActionExecutor>> = {
       },
     };
   },
+  async update_event(action) {
+    const provider = String(action.payload.provider ?? "google");
+    const eventId = String(action.payload.eventId ?? "");
+    if (!eventId) return { ok: false, error: "update_event requires eventId" };
+    // Federation Microsoft calendars are often not writable from the athlete app.
+    if (provider === "microsoft" && action.payload.writable === false) {
+      return {
+        ok: false,
+        error: "Microsoft federation calendar is read-only — create a reminder instead",
+      };
+    }
+    return {
+      ok: true,
+      result: {
+        simulated: true,
+        provider,
+        eventId,
+        start: String(action.payload.start ?? ""),
+        end: String(action.payload.end ?? ""),
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  },
   async track_reply(action) {
     return {
       ok: true,

@@ -20,6 +20,17 @@ export interface ChatTurn {
   content: ChatMessageContent;
   actions: Record<string, { card: ActionCard; doc: ActionDoc }>;
   meetingIntake?: MeetingIntake;
+  /** Optional Iselle routing trace for Settings / in-chat debug. */
+  routeTrace?: Array<{
+    agent: string;
+    tool?: string;
+    ok: boolean;
+    latencyMs: number;
+    note?: string;
+    error?: string;
+  }>;
+  viaAgent?: string;
+  specialists?: string[];
 }
 
 export interface ChatSession {
@@ -45,6 +56,10 @@ interface ChatApi {
 
 const Ctx = createContext<ChatApi | null>(null);
 
+/** Keep chats short like Soarli — avoids huge local context growth. */
+export const MAX_MESSAGES_PER_CHAT = 40;
+export const MAX_CONVERSATIONS = 30;
+
 function storageKey(uid: string): string {
   return `chief.chats.${uid}`;
 }
@@ -68,6 +83,22 @@ function titleFromTurns(turns: ChatTurn[]): string {
   return t.length > 42 ? `${t.slice(0, 39)}…` : t;
 }
 
+function trimTurns(turns: ChatTurn[]): ChatTurn[] {
+  if (turns.length <= MAX_MESSAGES_PER_CHAT) return turns;
+  const kept = turns.slice(-MAX_MESSAGES_PER_CHAT).filter((t) => t.id !== "trimmed");
+  return [
+    {
+      id: "trimmed",
+      content: {
+        role: "assistant",
+        text: "Earlier messages in this chat were trimmed to keep context short.",
+      },
+      actions: {},
+    },
+    ...kept,
+  ];
+}
+
 function loadState(uid: string): { sessions: ChatSession[]; activeId: string } {
   try {
     const raw = localStorage.getItem(storageKey(uid));
@@ -76,7 +107,11 @@ function loadState(uid: string): { sessions: ChatSession[]; activeId: string } {
       return { sessions: [s], activeId: s.id };
     }
     const parsed = JSON.parse(raw) as { sessions?: ChatSession[]; activeId?: string };
-    const sessions = Array.isArray(parsed.sessions) && parsed.sessions.length ? parsed.sessions : [newSession()];
+    const sessions = (
+      Array.isArray(parsed.sessions) && parsed.sessions.length ? parsed.sessions : [newSession()]
+    )
+      .slice(0, MAX_CONVERSATIONS)
+      .map((s) => ({ ...s, turns: trimTurns(Array.isArray(s.turns) ? s.turns : []) }));
     const activeId =
       parsed.activeId && sessions.some((s) => s.id === parsed.activeId)
         ? parsed.activeId
@@ -106,7 +141,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(
         storageKey(effectiveUid),
-        JSON.stringify({ sessions, activeId }),
+        JSON.stringify({
+          sessions: sessions.slice(0, MAX_CONVERSATIONS).map((s) => ({
+            ...s,
+            turns: trimTurns(s.turns),
+          })),
+          activeId,
+        }),
       );
     } catch {
       /* ignore quota */
@@ -121,7 +162,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const newChat = useCallback(() => {
     const s = newSession();
-    setSessions((prev) => [s, ...prev].slice(0, 30));
+    setSessions((prev) => [s, ...prev].slice(0, MAX_CONVERSATIONS));
     setActiveIdState(s.id);
   }, []);
 
@@ -156,13 +197,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setSessions((prev) =>
         prev.map((s) => {
           if (s.id !== activeId) return s;
-          const turns = typeof updater === "function" ? updater(s.turns) : updater;
+          const next = typeof updater === "function" ? updater(s.turns) : updater;
+          const turns = trimTurns(next);
           return {
             ...s,
             turns,
             title: titleFromTurns(turns),
             updatedAt: new Date().toISOString(),
-            draft: typeof updater === "function" ? s.draft : s.draft,
           };
         }),
       );

@@ -1,3 +1,5 @@
+import "@fontsource/permanent-marker/400.css";
+
 export { AppShell } from "./components/AppShell.tsx";
 export { AuthGate } from "./components/auth/AuthGate.tsx";
 export { SignInView } from "./components/auth/SignInView.tsx";
@@ -35,4 +37,5 @@ export { AccountsProvider, useAccounts } from "./state/AccountsProvider.tsx";
 export { OnboardingView } from "./components/accounts/OnboardingView.tsx";
 export { AccountCard } from "./components/accounts/AccountCard.tsx";
 export { AssistantChat } from "./components/AssistantChat.tsx";
+export { IselleMascot, ISELLE_MASCOT_INPUTS, ISELLE_MASCOT_SRC } from "./components/IselleMascot.tsx";
 export { TEMP_MOCK_SOURCE, getTempMockDataset } from "./mock/TEMP_mockSource.ts";

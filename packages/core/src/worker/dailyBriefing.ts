@@ -36,6 +36,28 @@ function formatTime(iso: string): string {
   return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 }
 
+/** Keep deadline “when” chips short enough to read on a phone card. */
+export function shortDeadlineWhen(raw: string, max = 28): string {
+  let text = raw.replace(/\s+/g, " ").trim();
+  text = text.replace(/^(deadline:?\s*)/i, "");
+  // Drop trailing filler after a clear time/day cue
+  text = text.replace(/\s+or the slot goes to.*$/i, "");
+  text = text.replace(/\s+please\b.*$/i, "");
+  if (text.length <= max) return text || "Soon";
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 12 ? cut.slice(0, space) : cut).trim()}…`;
+}
+
+export function shortDeadlineTitle(raw: string, max = 72): string {
+  let text = raw.replace(/\s+/g, " ").trim();
+  text = text.replace(/^re:\s*/i, "");
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 24 ? cut.slice(0, space) : cut).trim()}…`;
+}
+
 function formatGap(startMs: number, endMs: number): string {
   const s = new Date(startMs).toLocaleTimeString("en-GB", {
     hour: "2-digit",
@@ -97,15 +119,22 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
     return t >= start.getTime() && t < end.getTime();
   });
 
+  const dayLabel = start.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
   const scheduleBits =
     todayOnly.length === 0
-      ? [`No fixed appointments today for ${profile.name.split(" ")[0]}.`]
+      ? [`No fixed appointments on ${dayLabel} for ${profile.name.split(" ")[0]}.`]
       : todayOnly.slice(0, 6).map((e) => `${formatTime(e.start)} ${e.title}`);
 
   const conflictNotes: BriefingConflict[] = input.conflicts
     .filter((c) => {
       const t = new Date(c.overlapStart).getTime();
-      return t >= start.getTime() && t < end.getTime() + 3 * 86400_000;
+      // Daily briefing only surfaces overlaps that start on this day.
+      return t >= start.getTime() && t < end.getTime();
     })
     .slice(0, 5)
     .map((c) => ({
@@ -126,17 +155,24 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
     summary: i.summary.length > 120 ? `${i.summary.slice(0, 117)}…` : i.summary,
   }));
 
-  const deadlines = [
-    ...new Set(
-      input.inbox
-        .flatMap((i) => i.deadlines.map((d) => `${d} · ${i.subject}`))
-        .concat(
-          input.inbox
-            .filter((i) => i.bucket === "needs_you" && /deadline|by friday|bis montag/i.test(i.summary))
-            .map((i) => i.summary),
-        ),
-    ),
-  ].slice(0, 5);
+  const fromExplicit = input.inbox.flatMap((i) =>
+    i.deadlines.map((d) => `${shortDeadlineWhen(d)} · ${shortDeadlineTitle(i.subject)}`),
+  );
+  const fromSummaryHint = input.inbox
+    .filter(
+      (i) =>
+        i.deadlines.length === 0 &&
+        i.bucket === "needs_you" &&
+        /deadline|by friday|bis montag/i.test(i.summary),
+    )
+    .map((i) => {
+      const whenMatch = i.summary.match(
+        /(?:deadline:?\s*)?(by\s+[^.,;]+|bis\s+[^.,;]+|until\s+[^.,;]+)/i,
+      );
+      const when = shortDeadlineWhen(whenMatch?.[1] ?? "Soon");
+      return `${when} · ${shortDeadlineTitle(i.subject)}`;
+    });
+  const deadlines = [...new Set([...fromExplicit, ...fromSummaryHint])].slice(0, 5);
 
   let restGaps = findRestGaps(input.events, input.date);
   if (restGaps.length === 0) {

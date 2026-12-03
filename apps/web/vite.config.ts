@@ -8,7 +8,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["icon.svg", "chaos/*.jpg"],
+      includeAssets: ["icon.svg", "chaos/*.jpg", "mascots/**/*.bexode"],
       manifest: {
         name: "Chief — AI Chief of Staff",
         short_name: "Chief",
@@ -28,11 +28,11 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,jpg,png,woff2}"],
+        globPatterns: ["**/*.{js,css,html,svg,jpg,png,woff2,bexode}"],
         navigateFallback: "/index.html",
       },
     }),
   ],
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
-  server: { port: 5173 },
+  server: { host: true, port: 5173 },
 });

@@ -213,6 +213,8 @@ export interface ActionCard {
   payload: Record<string, unknown>;
   status: ActionCardStatus;
   sources?: string[];
+  /** Multi-agent badge: which specialist produced this card. */
+  viaAgent?: "scheduler" | "mail" | "briefing";
 }
 
 /** Assistant chat turn (stored under chats/{id}/messages). */

@@ -40,9 +40,6 @@ export function EventBottomSheet({
 
   if (!event) return null;
 
-  const sourceLabel =
-    event.source === "microsoft" ? "Microsoft / federation" : event.source === "google" ? "Google" : event.source;
-
   return (
     <div className="evt-sheet-root" role="presentation">
       <button type="button" className="evt-sheet-backdrop" aria-label="Close" onClick={onClose} />
@@ -66,8 +63,8 @@ export function EventBottomSheet({
         )}
 
         <div className="evt-sheet-chips">
-          <span className="msg-chip" data-source={event.source}>
-            {sourceLabel}
+          <span className="msg-card-source" data-source={event.source}>
+            {event.source === "microsoft" ? "Microsoft" : "Google"}
           </span>
           {event.conflict && (
             <span className="msg-chip" data-tone="warn">

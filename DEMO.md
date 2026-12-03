@@ -32,6 +32,12 @@
 - Ask FAB / Iselle tab: “What’s urgent today?” Sources on the answer; action cards go through the gate.
 - Switch tabs and come back — chat history + composer draft stay. **Chats** / **New chat** for multiple threads.
 
+### ~30 s — Multi-agent + Teacher (pitch beat)
+
+1. Ask: **“Find a free slot tomorrow afternoon and draft an invite”** — Iselle hops once to **Scheduler + Mail**; reply composes both; action cards show **Iselle → Scheduler** / **Iselle → Mail** badges.
+2. **Reject** a card (or edit a draft) — Teacher writes `agentMemory` (“Iselle learned: …”). Settings → **What I've learned** shows the rule with **Delete**; next similar ask reflects the preference.
+3. Optional: Settings → **Show routing trace** to see `iselle → scheduler/mail` steps + latency.
+
 ## 4:10 — Waiting
 
 - Overdue card → follow-up draft still needs Approve.

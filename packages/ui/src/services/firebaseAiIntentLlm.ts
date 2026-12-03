@@ -1,5 +1,6 @@
 /**
  * Gemini intent router via Firebase AI Logic (function calling, mode AUTO).
+ * Exposes Iselle manager tools only (delegate_* / answer_directly).
  */
 import {
   FunctionCallingMode,
@@ -8,16 +9,13 @@ import {
   Schema,
   type FirebaseApp,
 } from "./firebaseAiShim.ts";
-import type { IntentLlm, IntentLlmDecision, ToolName } from "@chief/core";
+import type { IntentLlm, IntentLlmDecision } from "@chief/core";
 
-const TOOL_NAME_SET = new Set([
-  "find_free_slots",
-  "create_meeting",
-  "set_reminder",
-  "search_email",
-  "daily_briefing",
-  "track_reply",
-  "general_chat",
+const MANAGER_TOOL_NAME_SET = new Set([
+  "delegate_scheduler",
+  "delegate_mail",
+  "delegate_briefing",
+  "answer_directly",
 ]);
 
 function jsonSchemaToFirebaseSchema(parameters: {
@@ -75,14 +73,14 @@ export function createFirebaseIntentLlm(app: FirebaseApp, modelName = "gemini-2.
       if (calls.length > 0) {
         const call = calls[0]!;
         const name = String(call.name);
-        if (!TOOL_NAME_SET.has(name)) {
-          return { kind: "failed", error: `unknown_tool:${name}` };
+        if (!MANAGER_TOOL_NAME_SET.has(name)) {
+          return { kind: "failed", error: `unknown_manager_tool:${name}` };
         }
-        return {
-          kind: "tool_call",
-          name: name as ToolName,
-          args: (call.args ?? {}) as Record<string, unknown>,
-        };
+        const args =
+          call.args && typeof call.args === "object"
+            ? (call.args as Record<string, unknown>)
+            : {};
+        return { kind: "tool_call", name, args };
       }
       const text = result.response.text?.() ?? "";
       if (text.trim()) return { kind: "text", text: text.trim() };

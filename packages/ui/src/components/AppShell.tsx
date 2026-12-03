@@ -1,5 +1,6 @@
 import { APP_TABS, type TabId } from "@chief/core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAccounts } from "../state/AccountsProvider.tsx";
 import { useAsk } from "../state/AskContext.tsx";
 import { useChief } from "../state/ChiefProvider.tsx";
 import { TEMP_MOCK_SOURCE } from "../mock/TEMP_mockSource.ts";
@@ -23,16 +24,39 @@ const TAB_ICONS: Record<TabId, string> = {
 
 export function AppShell() {
   const chief = useChief();
-  const { screen, setScreen, contextRef, seedPrompt, openAsk, clearAsk } = useAsk();
+  const accountsApi = useAccounts();
+  const { screen, setScreen, contextRef, seedPrompt, askEmail, clearAsk } = useAsk();
   const [forceOnboarding, setForceOnboarding] = useState(false);
 
-  const showOnboarding = forceOnboarding || !chief.settings.onboardingComplete;
+  // If mail is already connected, never force the connect wizard again.
+  useEffect(() => {
+    if (!accountsApi.accountsReady) return;
+    if (accountsApi.accounts.length > 0 && !chief.settings.onboardingComplete) {
+      chief.setOnboardingComplete(true);
+    }
+  }, [
+    accountsApi.accountsReady,
+    accountsApi.accounts.length,
+    chief.settings.onboardingComplete,
+    chief.setOnboardingComplete,
+  ]);
+
+  const showOnboarding =
+    forceOnboarding ||
+    (accountsApi.accountsReady &&
+      !chief.settings.onboardingComplete &&
+      accountsApi.accounts.length === 0);
+
+  if (!accountsApi.accountsReady && !forceOnboarding) {
+    return <div className="chief-loading">Loading…</div>;
+  }
 
   if (showOnboarding) {
     return (
       <div className="chief-app">
         <OnboardingView
           onDone={() => {
+            chief.setOnboardingComplete(true);
             setForceOnboarding(false);
             setScreen("today");
           }}
@@ -44,7 +68,7 @@ export function AppShell() {
   const activeTab: TabId | null = screen === "settings" ? null : screen;
 
   return (
-    <div className="chief-app">
+    <div className={`chief-app${screen === "assistant" ? " is-assistant-screen" : ""}`}>
       <header className="chief-top">
         <div className="chief-brand">
           <strong>Chief</strong>
@@ -80,6 +104,7 @@ export function AppShell() {
           <AssistantView
             contextRef={contextRef}
             seedPrompt={seedPrompt}
+            askEmail={askEmail}
             onClearContext={clearAsk}
           />
         </div>
@@ -89,12 +114,6 @@ export function AppShell() {
           <SettingsView onOpenOnboarding={() => setForceOnboarding(true)} />
         )}
       </main>
-
-      {screen !== "assistant" && screen !== "settings" && (
-        <button type="button" className="chief-ask-fab" aria-label="Ask Iselle" onClick={() => openAsk()}>
-          Ask
-        </button>
-      )}
 
       <nav className="chief-tabs" role="tablist" aria-label="Main">
         {APP_TABS.map((t) => (

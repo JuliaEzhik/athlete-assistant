@@ -1,58 +1,81 @@
-/* Design tokens derived from thunder (weplayfront) first screens + ink-blot "colourful chaos".
-   See docs/design.md for observations and mapping. */
+/* Chief design tokens — soft, calm, premium.
+   Preserves the blot-canvas atmosphere and brand accents (yellow / pink / blue)
+   while making blue the dominant interactive primary. See docs/design.md. */
 
 :root {
-  /* Typography — thunder uses Montserrat; display stays heavy & tight */
+  /* Typography — Montserrat, light hierarchy (Apple-like weights) */
   --font-body: "Montserrat", "Segoe UI", sans-serif;
   --font-display: "Montserrat", "Segoe UI", sans-serif;
+  --font-marker: "Permanent Marker", "Comic Sans MS", cursive;
 
-  /* Radii — thunder hero uses ~22–38px soft glass */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Radii — soft, consistent */
   --radius-sm: 10px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
-  --radius-xl: 30px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
   --radius-pill: 999px;
 
-  /* Colour — from thunder hero gradient accents + blot imagery */
-  --ink: #111827;
-  --ink-soft: #384152;
-  --paper: #f7f8fc;
-  --glass: rgba(255, 255, 255, 0.78);
-  --glass-strong: rgba(255, 255, 255, 0.92);
-  --yellow: #ffb703;
-  --yellow-soft: #ffde59;
-  --pink: #ff3cac;
-  --magenta: #ec3896;
-  --blue: #5176f9;
-  --blue-bright: #1eb1ef;
-  --lavender: #c4b5fd;
-  --orange: #f97316;
-  --danger: #dc2626;
-  --success: #16a34a;
+  /* Brand accents (muted vs original thunder saturation) */
+  --yellow: #f0b429;
+  --yellow-soft: #f6e7a8;
+  --pink: #e85a9b;
+  --magenta: #d94f8c;
+  --blue: #5b7cfa;
+  --blue-bright: #6b9df0;
+  --lavender: #c9b8f5;
+  --orange: #e8924a;
+  --danger: #d45656;
+  --success: #3d9b6e;
 
-  /* Functional bucket colours (calm working screens) */
-  --bucket-needs-you: #ff3cac;
-  --bucket-needs-manager: #5176f9;
-  --bucket-quick-reply: #ffb703;
-  --bucket-no-action: #94a3b8;
-  --overdue: #f97316;
-  --conflict: #dc2626;
+  /* Dominant primary — Chief blue */
+  --primary: #5b7cfa;
+  --primary-soft: rgba(91, 124, 250, 0.12);
+  --primary-muted: rgba(91, 124, 250, 0.08);
+  --primary-strong: #4563d4;
+
+  /* Ink / paper — slightly softer than pure black */
+  --ink: #1c2333;
+  --ink-soft: #5c6578;
+  --paper: #f6f7fb;
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-strong: rgba(255, 255, 255, 0.88);
+
+  /* Functional bucket colours (tinted, not neon) */
+  --bucket-needs-you: #e85a9b;
+  --bucket-needs-manager: #5b7cfa;
+  --bucket-quick-reply: #f0b429;
+  --bucket-no-action: #9aa3b5;
+  --overdue: #e8924a;
+  --conflict: #d45656;
 
   --bg-canvas: var(--paper);
   --bg-elevated: var(--glass-strong);
   --bg-panel: #ffffff;
+  --bg-surface: rgba(255, 255, 255, 0.86);
   --text-primary: var(--ink);
   --text-secondary: var(--ink-soft);
-  --text-muted: #6b7280;
-  --border-subtle: rgba(17, 24, 39, 0.08);
-  --border-glass: rgba(255, 255, 255, 0.72);
+  --text-muted: #8b93a7;
+  --border-subtle: rgba(28, 35, 51, 0.07);
+  --border-glass: rgba(255, 255, 255, 0.65);
 
-  --shadow-soft: 0 12px 30px rgba(35, 43, 74, 0.08);
-  --shadow-panel: 0 28px 80px rgba(35, 43, 74, 0.14);
-  --shadow-tab: 0 10px 28px rgba(35, 43, 74, 0.12);
+  --shadow-soft: 0 8px 24px rgba(35, 43, 74, 0.06);
+  --shadow-panel: 0 20px 50px rgba(35, 43, 74, 0.08);
+  --shadow-tab: 0 8px 24px rgba(35, 43, 74, 0.08);
+  --shadow-button: 0 4px 14px rgba(91, 124, 250, 0.22);
 
   --motion-fast: 160ms ease;
   --motion-med: 240ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  --space-xs: 0.35rem;
+  --space-sm: 0.55rem;
+  --space-md: 0.9rem;
+  --space-lg: 1.35rem;
+  --space-xl: 1.85rem;
 
   --tab-bar-height: 72px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);

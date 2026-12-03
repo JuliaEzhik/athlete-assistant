@@ -9,6 +9,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -21,6 +22,7 @@ export interface ConnectedAccount extends AccountDoc {
 
 interface AccountsApi {
   accounts: ConnectedAccount[];
+  accountsReady: boolean;
   connectDemo: (provider: AdapterId, email: string) => ConnectedAccount;
   addAnother: (provider: AdapterId) => ConnectedAccount;
   setPaused: (id: string, paused: boolean) => void;
@@ -31,15 +33,57 @@ interface AccountsApi {
 
 const Ctx = createContext<AccountsApi | null>(null);
 
+function accountsStorageKey(uid: string): string {
+  return `chief.accounts.${uid}`;
+}
+
+function loadAccounts(uid: string): ConnectedAccount[] {
+  try {
+    const raw = localStorage.getItem(accountsStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ConnectedAccount[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAccounts(uid: string, accounts: ConnectedAccount[]): void {
+  try {
+    localStorage.setItem(accountsStorageKey(uid), JSON.stringify(accounts));
+  } catch {
+    /* ignore */
+  }
+}
+
 function demoEmail(provider: AdapterId, n: number): string {
   if (provider === "google") return n === 0 ? "ava@lindgren-sport.example" : `ava.alt${n}@gmail.example`;
-  if (provider === "microsoft") return n === 0 ? "ava.lindgren@federation-sport.example" : `ava.ms${n}@outlook.example`;
+  if (provider === "microsoft")
+    return n === 0 ? "ava.lindgren@federation-sport.example" : `ava.ms${n}@outlook.example`;
   return `invites+${n}@chief-forward.example`;
 }
 
 export function AccountsProvider({ children }: { children: ReactNode }) {
   const chief = useChief();
+  const uid = chief.uid;
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
+  const [accountsReady, setAccountsReady] = useState(false);
+
+  useEffect(() => {
+    if (!uid) {
+      setAccounts([]);
+      setAccountsReady(false);
+      return;
+    }
+    setAccountsReady(false);
+    setAccounts(loadAccounts(uid));
+    setAccountsReady(true);
+  }, [uid]);
+
+  useEffect(() => {
+    if (!uid || !accountsReady) return;
+    saveAccounts(uid, accounts);
+  }, [uid, accounts, accountsReady]);
 
   const connectDemo = useCallback(
     (provider: AdapterId, email: string) => {
@@ -47,7 +91,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       const doc = createAccountDraft({
         provider,
         email,
-        secretRef: `sm://users/${chief.uid ?? "demo"}/${provider}/${id}`,
+        secretRef: `sm://users/${uid ?? "demo"}/${provider}/${id}`,
       });
       const row: ConnectedAccount = { id, ...doc };
       setAccounts((prev) => [...prev, row]);
@@ -58,7 +102,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       });
       return row;
     },
-    [chief],
+    [chief, uid],
   );
 
   const addAnother = useCallback(
@@ -70,14 +114,22 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
   );
 
   const setPaused = useCallback((id: string, paused: boolean) => {
-    setAccounts((prev) => prev.map((a) => (a.id === id ? { ...a, paused, status: paused ? a.status : "connected" } : a)));
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, paused, status: paused ? a.status : "connected" } : a)),
+    );
   }, []);
 
   const reconnect = useCallback((id: string) => {
     setAccounts((prev) =>
       prev.map((a) =>
         a.id === id
-          ? { ...a, status: "connected", paused: false, lastError: undefined, lastSyncAt: new Date().toISOString() }
+          ? {
+              ...a,
+              status: "connected",
+              paused: false,
+              lastError: undefined,
+              lastSyncAt: new Date().toISOString(),
+            }
           : a,
       ),
     );
@@ -113,6 +165,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       accounts,
+      accountsReady,
       connectDemo,
       addAnother,
       setPaused,
@@ -120,7 +173,16 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       disconnect,
       setForwardFallback,
     }),
-    [accounts, connectDemo, addAnother, setPaused, reconnect, disconnect, setForwardFallback],
+    [
+      accounts,
+      accountsReady,
+      connectDemo,
+      addAnother,
+      setPaused,
+      reconnect,
+      disconnect,
+      setForwardFallback,
+    ],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -217,40 +217,49 @@ export function ChiefProvider({
   const [securityLog, setSecurityLog] = useState<SecurityEventDoc[]>([]);
   const [newDeviceBanner, setNewDeviceBanner] = useState<string | null>(null);
   const [profileTick, setProfileTick] = useState(0);
+  /** Prevents writing DEFAULT_SETTINGS over a saved profile before hydrate finishes. */
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
 
   const uid = user?.uid ?? demoUid;
   const authMode: AuthMode = user ? "firebase" : "demo";
 
   useEffect(() => {
-    if (!uid) return;
+    if (!uid) {
+      setPrefsHydrated(false);
+      return;
+    }
+    setPrefsHydrated(false);
     try {
       const raw = localStorage.getItem(`chief.settings.${uid}`);
       if (raw) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(raw) });
       else setSettings({ ...DEFAULT_SETTINGS });
       const logRaw = localStorage.getItem(`chief.securityLog.${uid}`);
       if (logRaw) setSecurityLog(JSON.parse(logRaw) as SecurityEventDoc[]);
+      else setSecurityLog([]);
     } catch {
       setSettings({ ...DEFAULT_SETTINGS });
+      setSecurityLog([]);
     }
+    setPrefsHydrated(true);
   }, [uid]);
 
   useEffect(() => {
-    if (!uid) return;
+    if (!uid || !prefsHydrated) return;
     try {
       localStorage.setItem(`chief.settings.${uid}`, JSON.stringify(settings));
     } catch {
       /* ignore */
     }
-  }, [uid, settings]);
+  }, [uid, settings, prefsHydrated]);
 
   useEffect(() => {
-    if (!uid) return;
+    if (!uid || !prefsHydrated) return;
     try {
       localStorage.setItem(`chief.securityLog.${uid}`, JSON.stringify(securityLog.slice(0, 100)));
     } catch {
       /* ignore */
     }
-  }, [uid, securityLog]);
+  }, [uid, securityLog, prefsHydrated]);
 
   const appendSecurityEvent = useCallback(
     (evt: Omit<SecurityEventDoc, "at"> & { at?: string }) => {

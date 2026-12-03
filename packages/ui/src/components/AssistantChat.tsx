@@ -1,11 +1,164 @@
 import { DEFAULT_ATHLETE_PROFILE, runAssistantTurn } from "@chief/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useChat, type ChatTurn } from "../state/ChatProvider.tsx";
 import { useChief } from "../state/ChiefProvider.tsx";
 import { useIntentLlm } from "../state/IntentLlmContext.tsx";
 import { useMockData } from "../state/MockDataProvider.tsx";
 import { ActionCardView } from "./ActionCardView.tsx";
 import { MeetingIntakeCard } from "./MeetingIntakeCard.tsx";
+
+const STRUCTURED_SECTIONS = new Set([
+  "Schedule",
+  "Conflicts",
+  "Needs attention",
+  "Deadlines",
+  "Protect",
+  "I can help with",
+  "Try asking",
+]);
+
+/** Render briefing + help-menu replies with clear visual hierarchy. */
+function AssistantMessageBody({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const looksStructured =
+    lines.some((l) => STRUCTURED_SECTIONS.has(l.trim())) ||
+    /^(Today|Tomorrow)\s·/i.test(lines[0]?.trim() ?? "") ||
+    / here$/i.test(lines[0]?.trim() ?? "");
+
+  if (!looksStructured) {
+    return <>{text}</>;
+  }
+
+  let sawTitle = false;
+  return (
+    <div className="assistant-brief">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <div key={i} className="assistant-brief__gap" aria-hidden="true" />;
+        }
+        if (!sawTitle) {
+          sawTitle = true;
+          return (
+            <p key={i} className="assistant-brief__title">
+              {trimmed}
+            </p>
+          );
+        }
+        if (STRUCTURED_SECTIONS.has(trimmed)) {
+          return (
+            <p key={i} className="assistant-brief__section">
+              {trimmed}
+            </p>
+          );
+        }
+        if (/^[•·]/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
+          const numbered = trimmed.match(/^(\d+)\.\s+(.*)$/);
+          return (
+            <p key={i} className="assistant-brief__item">
+              {numbered ? (
+                <>
+                  <span className="assistant-brief__num">{numbered[1]}</span>
+                  {numbered[2]}
+                </>
+              ) : (
+                trimmed.replace(/^[•·]\s*/, "")
+              )}
+            </p>
+          );
+        }
+        return (
+          <p key={i} className="assistant-brief__line">
+            {trimmed}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+const STARTERS: Array<{ label: string; hint: string; prompt: string }> = [
+  {
+    label: "What’s urgent today?",
+    hint: "Briefing from calendar + inbox",
+    prompt: "What's urgent today?",
+  },
+  {
+    label: "Any conflicts?",
+    hint: "Overlaps across Google + Microsoft",
+    prompt: "What calendar conflicts do I have?",
+  },
+  {
+    label: "Slot + invite",
+    hint: "Scheduler + Mail in one hop",
+    prompt: "Find a free slot tomorrow afternoon and draft an invite",
+  },
+  {
+    label: "Set a meeting",
+    hint: "Propose a slot with my manager",
+    prompt: "Set a meeting with my manager Tuesday afternoon",
+  },
+  {
+    label: "Track a reply",
+    hint: "Watch a sponsor thread",
+    prompt: "Track reply on the sponsor email",
+  },
+  {
+    label: "Next meeting brief",
+    hint: "Who, open points, goal",
+    prompt: "Brief me for my next meeting",
+  },
+];
+
+/** Only shown when Iselle was opened from an email topic (new chat). */
+const EMAIL_STARTERS: Array<{ label: string; hint: string; prompt: string }> = [
+  {
+    label: "Write a draft reply",
+    hint: "Mail agent · Approve before send",
+    prompt: "Write a draft reply to this email",
+  },
+  {
+    label: "Remind me later",
+    hint: "Answer tomorrow afternoon",
+    prompt: "Set a reminder to answer this email tomorrow afternoon",
+  },
+  {
+    label: "Custom reminder",
+    hint: "You pick the time",
+    prompt: "Set a custom reminder for this email — ask me when",
+  },
+  {
+    label: "What’s this about?",
+    hint: "Read the original thread",
+    prompt: "What was the original email about?",
+  },
+  {
+    label: "Brief my manager",
+    hint: "Short handoff summary",
+    prompt: "Summarize this email for my manager in a few bullets",
+  },
+  {
+    label: "Track their reply",
+    hint: "Watch the thread",
+    prompt: "Track reply on this email thread",
+  },
+];
+
+function senderLabel(from: string): string {
+  const local = from.split("@")[0] ?? from;
+  return local.replace(/[._]/g, " ");
+}
+
+const SUGGESTIONS_HIDDEN_KEY = "chief:iselle:suggestionsHidden";
+
+function loadSuggestionsHidden(): boolean {
+  try {
+    return localStorage.getItem(SUGGESTIONS_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 interface SpeechRecognitionLike {
   lang: string;
@@ -21,11 +174,27 @@ interface SpeechRecognitionLike {
 export function AssistantChat({
   contextRef,
   seedPrompt,
+  askEmail,
   onClearContext,
+  onComposeFocusChange,
+  focusMode = false,
+  onFocusModeChange,
 }: {
   contextRef?: string;
   seedPrompt?: string;
+  askEmail?: {
+    messageId: string;
+    subject: string;
+    from: string;
+    to?: string;
+    summary?: string;
+    bodyPreview?: string;
+  };
   onClearContext?: () => void;
+  /** ChatGPT-style: parent can shrink chrome while the keyboard/composer is active. */
+  onComposeFocusChange?: (focused: boolean) => void;
+  focusMode?: boolean;
+  onFocusModeChange?: (focused: boolean) => void;
 }) {
   const data = useMockData();
   const chief = useChief();
@@ -40,18 +209,55 @@ export function AssistantChat({
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [suggestionsHidden, setSuggestionsHidden] = useState(loadSuggestionsHidden);
+  const threadRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const historyTitleId = useId();
+
+  function setSuggestionsVisible(visible: boolean) {
+    setSuggestionsHidden(!visible);
+    try {
+      localStorage.setItem(SUGGESTIONS_HIDDEN_KEY, visible ? "0" : "1");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function scrollToLatest(behavior: ScrollBehavior = "smooth") {
+    const thread = threadRef.current;
+    if (thread) {
+      thread.scrollTo({ top: thread.scrollHeight, behavior });
+      return;
+    }
+    endRef.current?.scrollIntoView({ behavior, block: "end" });
+  }
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [turns, chat.activeId]);
+    // Always land on the latest message (same as Soarli / ChatGPT).
+    const id = window.requestAnimationFrame(() => scrollToLatest(turns.length <= 1 ? "auto" : "smooth"));
+    return () => window.cancelAnimationFrame(id);
+  }, [turns.length, chat.activeId, busy, focusMode]);
 
   useEffect(() => {
     return () => {
       recognitionRef.current?.stop();
     };
   }, []);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHistoryOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [historyOpen]);
 
   function toggleVoice() {
     const SR =
@@ -104,22 +310,52 @@ export function AssistantChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once per prompt/chat
   }, [seedPrompt, contextRef, chat.activeId]);
 
+  // Topic → Iselle: always surface email suggestions on a fresh chat.
+  useEffect(() => {
+    if (!askEmail) return;
+    setSuggestionsVisible(true);
+  }, [askEmail?.messageId, chat.activeId]);
+
+  function latestDraftBodyFor(messageId?: string): string | undefined {
+    if (!messageId) return undefined;
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const turn = turns[i]!;
+      for (const { card, doc } of Object.values(turn.actions)) {
+        if (card.type !== "send_email") continue;
+        const payload = doc.payload ?? card.payload;
+        if (String(payload.messageId ?? "") !== messageId) continue;
+        const body = String(payload.body ?? "");
+        if (body.trim()) return body;
+      }
+    }
+    return undefined;
+  }
+
   async function submit(text: string, ref?: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
     setBusy(true);
+    setSuggestionsVisible(false);
 
+    const pinnedRef = ref ?? askEmail?.messageId ?? contextRef;
     const userTurn: ChatTurn = {
       id: `u_${Date.now()}`,
-      content: { role: "user", text: trimmed, contextRef: ref },
+      content: { role: "user", text: trimmed, contextRef: pinnedRef },
       actions: {},
     };
     setTurns((prev) => [...prev, userTurn]);
     setInput("");
+    window.requestAnimationFrame(() => scrollToLatest());
 
     try {
       const displayName =
         chief.demoProfile?.displayName ?? chief.user?.displayName ?? undefined;
+      const recentTurns = turns.slice(-8).map((t) => ({
+        role: t.content.role,
+        text: t.content.text,
+        sources: t.content.sources,
+      }));
+      const emailId = askEmail?.messageId ?? pinnedRef;
       const result = await runAssistantTurn(
         trimmed,
         {
@@ -136,14 +372,21 @@ export function AssistantChat({
             from: i.message.from,
             receivedAt: i.message.receivedAt,
           })),
-          contextRef: ref,
+          contextRef: pinnedRef,
+          activeEmail: askEmail
+            ? {
+                ...askEmail,
+                draftBody: latestDraftBodyFor(askEmail.messageId),
+              }
+            : undefined,
           timeZone: "Europe/Berlin",
           profile: {
             ...DEFAULT_ATHLETE_PROFILE,
             name: displayName || DEFAULT_ATHLETE_PROFILE.name,
           },
+          agentMemory: data.agentMemory,
         },
-        { intentLlm },
+        { intentLlm, uid: data.uid, recentTurns },
       );
 
       const actions: ChatTurn["actions"] = {};
@@ -160,57 +403,184 @@ export function AssistantChat({
         content: { ...result.message, actionCards: result.actionCards },
         actions,
         meetingIntake: result.meetingIntake,
+        routeTrace: result.routeTrace,
+        viaAgent: result.viaAgent,
+        specialists: result.specialists,
       };
 
       setTurns((prev) => [...prev, assistantTurn]);
-      onClearContext?.();
+      // Keep topic email context for iterative drafting; only clear one-shot seeds.
+      if (!askEmail) onClearContext?.();
+      else if (seedPrompt) {
+        /* seed consumed; parent may keep askEmail */
+      }
     } finally {
       setBusy(false);
     }
   }
 
+  const suggestionSet = askEmail ? EMAIL_STARTERS : STARTERS;
+
+  const historySheet =
+    historyOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div className="iselle-history-root" role="presentation">
+            <button
+              type="button"
+              className="iselle-history-backdrop"
+              aria-label="Close chats"
+              onClick={() => setHistoryOpen(false)}
+            />
+            <div
+              id="iselle-history-sheet"
+              className="iselle-history-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={historyTitleId}
+            >
+              <div className="iselle-history-handle" aria-hidden="true" />
+              <header className="iselle-history-head">
+                <div>
+                  <p className="iselle-history-kicker">Chats</p>
+                  <h2 id={historyTitleId}>History</h2>
+                </div>
+                <div className="iselle-history-head-actions">
+                  <button
+                    type="button"
+                    className="iselle-history-new"
+                    onClick={() => {
+                      chat.newChat();
+                      setSuggestionsVisible(true);
+                      setHistoryOpen(false);
+                    }}
+                  >
+                    New chat
+                  </button>
+                  <button
+                    type="button"
+                    className="iselle-icon-btn"
+                    aria-label="Close chats"
+                    onClick={() => setHistoryOpen(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </header>
+              <ul className="iselle-history-list" aria-label="Chat history">
+                {chat.sessions.map((s) => (
+                  <li key={s.id} className={`iselle-history-item${s.id === chat.activeId ? " is-active" : ""}`}>
+                    <button
+                      type="button"
+                      className="iselle-history-row"
+                      onClick={() => {
+                        chat.setActiveId(s.id);
+                        setHistoryOpen(false);
+                      }}
+                    >
+                      <strong>{s.title || "New chat"}</strong>
+                      <span>
+                        {new Date(s.updatedAt).toLocaleString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}{" "}
+                        · {s.turns.length} msg{s.turns.length === 1 ? "" : "s"}
+                      </span>
+                    </button>
+                    {chat.sessions.length > 1 && (
+                      <button
+                        type="button"
+                        className="iselle-icon-btn iselle-history-delete"
+                        aria-label={`Delete ${s.title || "New chat"}`}
+                        title="Delete chat"
+                        onClick={() => chat.deleteChat(s.id)}
+                      >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                          <path
+                            d="M9 3h6l1 2h4v2H4V5h4l1-2zm1 6h2v9h-2V9zm4 0h2v9h-2V9zM7 9h2v9H7V9zm-1 12h12a1 1 0 0 0 1-1V7H5v13a1 1 0 0 0 1 1z"
+                            fill="currentColor"
+                          />
+                        </svg>
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
-    <div className="assistant-chat">
-      <div className="assistant-chat-toolbar">
-        <button type="button" className="msg-move" onClick={() => setHistoryOpen((o) => !o)}>
-          {historyOpen ? "Hide chats" : "Chats"}
-        </button>
-        <button type="button" className="msg-move" onClick={() => chat.newChat()}>
-          New chat
-        </button>
+    <div className={`assistant-chat${focusMode ? " is-focus" : ""}`}>
+      <div className="assistant-chat-top">
+        <div className="assistant-chat-top-copy">
+          <p className="assistant-chat-kicker">{focusMode ? "Iselle" : "Conversation"}</p>
+          <h3 className="assistant-chat-heading">{chat.active.title || "New chat"}</h3>
+        </div>
+        <div className="assistant-chat-top-actions">
+          <button
+            type="button"
+            className="iselle-icon-btn"
+            aria-expanded={historyOpen}
+            aria-controls="iselle-history-sheet"
+            aria-label={historyOpen ? "Close chats" : "Open chats"}
+            title="Chats"
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h16v2H4v-2z" fill="currentColor" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="iselle-icon-btn iselle-new-chat"
+            aria-label="New chat"
+            title="New chat"
+            onClick={() => {
+              chat.newChat();
+              setSuggestionsVisible(true);
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z" fill="currentColor" />
+            </svg>
+          </button>
+          {onFocusModeChange && (
+            <button
+              type="button"
+              className="iselle-icon-btn"
+              aria-pressed={focusMode}
+              aria-label={focusMode ? "Exit full screen" : "Open full screen"}
+              title={focusMode ? "Exit full screen (Esc)" : "Open full screen"}
+              onClick={() => onFocusModeChange(!focusMode)}
+            >
+              {focusMode ? (
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path
+                    d="M9 3v2H5.4L9 8.6 7.6 10 4 6.4V10H2V3h7zm6 0h7v7h-2V6.4L16.4 10 15 8.6 18.6 5H15V3zM7.6 14 9 15.4 5.4 19H9v2H2v-7h2v3.6L7.6 14zM15 15.4 16.4 14 20 17.6V14h2v7h-7v-2h3.6L15 15.4z"
+                    fill="currentColor"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path
+                    d="M3 3h7v2H5.4L9 8.6 7.6 10 4 6.4V10H2V3h1zm11 0h7v7h-2V6.4L15.4 10 14 8.6 17.6 5H14V3zm-7 11 1.4 1.4L4 19.6V16H2v7h7v-2H5.4L10 15.4 8.6 14 4.4 18.2zm9.4 0L17 14l4.2 4.2H17v2h7v-7h-2v3.6L16.4 14z"
+                    fill="currentColor"
+                  />
+                </svg>
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
-      {historyOpen && (
-        <ul className="assistant-chat-list" aria-label="Chat history">
-          {chat.sessions.map((s) => (
-            <li key={s.id}>
-              <button
-                type="button"
-                className={`assistant-chat-list-item${s.id === chat.activeId ? " is-active" : ""}`}
-                onClick={() => {
-                  chat.setActiveId(s.id);
-                  setHistoryOpen(false);
-                }}
-              >
-                <strong>{s.title}</strong>
-                <span>{new Date(s.updatedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
-              </button>
-              {chat.sessions.length > 1 && (
-                <button
-                  type="button"
-                  className="msg-move"
-                  aria-label={`Delete ${s.title}`}
-                  onClick={() => chat.deleteChat(s.id)}
-                >
-                  ✕
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      {historySheet}
 
-      {contextRef && (
+      <div className="assistant-chat-body">
+      {contextRef && !askEmail && (
         <div className="assistant-context" role="status">
           Context: <code>{contextRef}</code>
           {onClearContext && (
@@ -221,18 +591,32 @@ export function AssistantChat({
         </div>
       )}
 
-      <div className="assistant-thread" aria-live="polite">
+      <div className="assistant-thread" aria-live="polite" ref={threadRef}>
         {turns.length === 0 && (
           <p className="assistant-stub__bubble" data-role="assistant">
-            Hi — I&apos;m Iselle. Try: “What&apos;s urgent today?”, “Set a meeting with my manager
-            Tuesday afternoon”, or “Track reply on the sponsor email.”
+            {askEmail ? (
+              <>
+                Hi — I&apos;m Iselle. You opened{" "}
+                <strong>{askEmail.subject}</strong> from {senderLabel(askEmail.from)}. What do you
+                want to do? Pick a suggestion below, or tell me in your own words.
+              </>
+            ) : (
+              <>
+                Hi — I&apos;m Iselle. Pick a suggestion below, or type anything about today&apos;s
+                schedule, mail, or meetings.
+              </>
+            )}
           </p>
         )}
         {turns.map((t) => (
           <div key={t.id} className="assistant-turn" data-role={t.content.role}>
-            <p className="assistant-stub__bubble" data-role={t.content.role}>
-              {t.content.text}
-            </p>
+            <div className="assistant-stub__bubble" data-role={t.content.role}>
+              {t.content.role === "assistant" ? (
+                <AssistantMessageBody text={t.content.text} />
+              ) : (
+                t.content.text
+              )}
+            </div>
             {t.content.role === "assistant" && (
               <span className="model-badge" data-model="local" title="Hybrid AI routing">
                 LOCAL
@@ -247,6 +631,20 @@ export function AssistantChat({
                   </a>
                 ))}
               </p>
+            )}
+            {chief.settings.showRoutingTrace && t.routeTrace && t.routeTrace.length > 0 && (
+              <div className="routing-trace">
+                <strong>
+                  Route{t.viaAgent ? ` · ${t.viaAgent}` : ""}
+                  {t.specialists?.length ? ` (${t.specialists.join(" + ")})` : ""}
+                </strong>
+                {t.routeTrace
+                  .map(
+                    (s) =>
+                      `${s.agent}${s.tool ? `:${s.tool}` : ""} ${s.ok ? "ok" : "fail"} ${s.latencyMs}ms`,
+                  )
+                  .join("\n")}
+              </div>
             )}
             {t.meetingIntake && Object.keys(t.actions).length === 0 && (
               <MeetingIntakeCard
@@ -276,6 +674,15 @@ export function AssistantChat({
                 card={card}
                 action={doc}
                 onEdit={(payload) => {
+                  if (chief.settings.rememberDecisions) {
+                    data.recordFeedback({
+                      agent: card.viaAgent ?? "iselle",
+                      input: card.title,
+                      output: card.summary,
+                      correction: String(payload.body ?? payload.title ?? "edited"),
+                      kind: "edit",
+                    });
+                  }
                   const next = data.approvalGate.updatePayload(actionId, payload);
                   setTurns((prev) =>
                     prev.map((turn) =>
@@ -320,6 +727,18 @@ export function AssistantChat({
                   );
                 }}
                 onReject={() => {
+                  if (chief.settings.rememberDecisions) {
+                    data.recordFeedback({
+                      agent: card.viaAgent ?? "iselle",
+                      input: card.title,
+                      output: card.summary,
+                      correction:
+                        card.viaAgent === "scheduler"
+                          ? "Prefer afternoon slots instead"
+                          : "Prefer shorter replies",
+                      kind: card.viaAgent === "scheduler" ? "slot_reject" : "reject",
+                    });
+                  }
                   const next = data.approvalGate.transition(actionId, "rejected");
                   setTurns((prev) =>
                     prev.map((turn) =>
@@ -342,34 +761,110 @@ export function AssistantChat({
         <div ref={endRef} />
       </div>
 
+      {/* ChatGPT full-screen: starters only on empty chat; phone tab keeps them until dismissed */}
+      {(focusMode ? turns.length === 0 : !suggestionsHidden) ? (
+        <div className="iselle-suggestions">
+          <div className="iselle-suggestions-head">
+            <div className="iselle-suggestions-copy">
+              <span className="iselle-suggestions-label">
+                {askEmail ? "What do you want?" : "Try asking"}
+              </span>
+              <span className="iselle-suggestions-sub">
+                {askEmail
+                  ? "Draft, remind yourself, or dig into the thread"
+                  : "Tap a prompt — I’ll answer from your day"}
+              </span>
+            </div>
+            {!focusMode && (
+              <button
+                type="button"
+                className="iselle-suggestions-close"
+                aria-label="Hide suggestions"
+                onClick={() => setSuggestionsVisible(false)}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <div className="iselle-suggestions-list">
+            {suggestionSet.slice(0, 6).map((s) => (
+              <button
+                key={s.prompt}
+                type="button"
+                className="iselle-suggestion"
+                disabled={busy}
+                title={s.prompt}
+                onClick={() => void submit(s.prompt, askEmail?.messageId ?? contextRef)}
+              >
+                <span className="iselle-suggestion-label">{s.label}</span>
+                <span className="iselle-suggestion-hint">{s.hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : !focusMode ? (
+        <button
+          type="button"
+          className="iselle-suggestions-show"
+          onClick={() => setSuggestionsVisible(true)}
+        >
+          Show suggestions
+        </button>
+      ) : null}
+
       <form
         className="assistant-composer"
         onSubmit={(e) => {
           e.preventDefault();
-          submit(input, contextRef);
+          void submit(input, contextRef);
         }}
       >
-        <button
-          type="button"
-          className={`assistant-mic${listening ? " is-listening" : ""}`}
-          aria-label={listening ? "Stop listening" : "Voice input"}
-          aria-pressed={listening}
-          onClick={toggleVoice}
-        >
-          {listening ? "●" : "🎤"}
-        </button>
-        <input
+        <textarea
           className="assistant-input"
+          rows={3}
           value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask Iselle…"
+          onChange={(e) => {
+            setInput(e.target.value);
+            if (e.target.value.trim()) onComposeFocusChange?.(true);
+          }}
+          onFocus={() => onComposeFocusChange?.(true)}
+          onBlur={() => {
+            if (!input.trim()) onComposeFocusChange?.(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.shiftKey) return;
+            e.preventDefault();
+            if (!busy && input.trim()) void submit(input, contextRef);
+          }}
+          placeholder={
+            focusMode
+              ? "Message Iselle…"
+              : "Message Iselle… (Enter to send, Shift+Enter for a new line)"
+          }
           aria-label="Message to Iselle"
+          enterKeyHint="send"
+          autoComplete="off"
+          autoCorrect="on"
+          spellCheck
+          disabled={busy}
         />
-        <button type="submit" className="assistant-send" disabled={busy}>
-          {busy ? "…" : "Send"}
-        </button>
+        <div className="assistant-composer-foot">
+          <button
+            type="button"
+            className={`assistant-mic${listening ? " is-listening" : ""}`}
+            aria-label={listening ? "Stop listening" : "Voice input"}
+            aria-pressed={listening}
+            onClick={toggleVoice}
+          >
+            {listening ? "●" : "🎤"}
+          </button>
+          <button type="submit" className="assistant-send" disabled={busy || !input.trim()}>
+            {busy ? "…" : "Send"}
+          </button>
+        </div>
       </form>
       {voiceError && <p className="empty-hint">{voiceError}</p>}
+      </div>
     </div>
   );
 }

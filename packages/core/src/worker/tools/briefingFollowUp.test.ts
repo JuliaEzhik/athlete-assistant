@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import {
+  isBriefingDayFollowUp,
+  parseBriefingDateArg,
+  resolveBriefingFollowUp,
+  wasBriefingContext,
+} from "./briefingFollowUp.ts";
+
+const NOW = new Date("2026-12-03T12:00:00.000Z");
+
+describe("briefing follow-up from chat history", () => {
+  it("parses 5th of december and dotted dates", () => {
+    expect(parseBriefingDateArg("and for 5th of december", NOW)).toBe("2026-12-05");
+    expect(parseBriefingDateArg("what about December 5?", NOW)).toBe("2026-12-05");
+    expect(parseBriefingDateArg("for 5.12", NOW)).toBe("2026-12-05");
+    expect(parseBriefingDateArg("tomorrow", NOW)).toBe("tomorrow");
+  });
+
+  it("detects day follow-ups", () => {
+    expect(isBriefingDayFollowUp("and for 5th of december")).toBe(true);
+    expect(isBriefingDayFollowUp("what about monday")).toBe(true);
+    expect(isBriefingDayFollowUp("remind me tomorrow")).toBe(false);
+  });
+
+  it("continues briefing when prior assistant reply was a day plan", () => {
+    const recent = [
+      { role: "user", text: "what i have tomorrow" },
+      {
+        role: "assistant",
+        text: "Tomorrow · Thu 4 Dec\n\nSchedule\n• 09:00 Physio\n\nProtect\n• 11:00–13:00",
+      },
+    ];
+    expect(wasBriefingContext(recent)).toBe(true);
+    const route = resolveBriefingFollowUp("and for 5th of december", recent, NOW);
+    expect(route).toEqual({ tool: "daily_briefing", args: { date: "2026-12-05" } });
+  });
+
+  it("does not continue when there was no briefing", () => {
+    const recent = [
+      { role: "user", text: "hi" },
+      { role: "assistant", text: "Iselle here\n\nI can help with\n• Brief today" },
+    ];
+    expect(resolveBriefingFollowUp("and for 5th of december", recent, NOW)).toBeNull();
+  });
+});

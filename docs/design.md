@@ -5,22 +5,22 @@
 First screens (home hero + main header):
 
 - **Glass panels** on a soft multi-radial background (yellow / blue / pink blobs), not flat colour.
-- **Typography:** Montserrat, very heavy display titles (`font-weight: 900`), tight tracking (`letter-spacing: -0.06em` to `-0.08em`).
-- **Accent:** gradient text `#ffb703 → #ff3cac → #5176f9` on the brand/title highlight.
-- **Shapes:** large radii (~22–38px), pill eyebrows, soft panel shadows (`0 28px 80px rgba(35,43,74,0.14)`).
-- **Colourful chaos imagery:** ink-in-water blot photos (`pink_blot`, `blue_blot`, `purple_blot`) — organic magenta / lavender / peach clouds on white. Used as personality, not as chrome on working lists.
+- **Typography:** Montserrat, originally very heavy display titles.
+- **Accent:** gradient text yellow → pink → blue on the brand/title highlight.
+- **Shapes:** large radii, soft panel shadows.
+- **Colourful chaos imagery:** ink-in-water blot photos — organic clouds on white. Used as personality, not as chrome on working lists.
 
-## How it is applied here
+## Refined Chief system (premium / calm)
 
-| Thunder | Chief |
+| Principle | Application |
 |---|---|
-| Montserrat hero | `--font-display` / `--font-body` = Montserrat |
-| Yellow / pink / blue accents | `--yellow`, `--pink`, `--blue` tokens |
-| Glass hero card | `.chief-panel` for empty / onboarding states |
-| Ink blot photos | `/chaos/*.jpg` on Today / Inbox / Calendar empty states |
-| Calm content areas | `.chief-calm-list` rows for functional placeholders |
-| Phone-first later screens | Bottom tab bar, 360–430px shell, large tap targets |
+| Keep atmosphere | Soft yellow / blue / pink radial canvas + blot imagery on empty states |
+| One primary | `--primary` / Chief blue for buttons, selected tabs, links, calendar chrome |
+| Brand accents | Muted yellow / pink / blue for buckets, chips, gradient brand wordmark |
+| Typography | Montserrat 400 / 500 / 600; bold only for true emphasis |
+| Surfaces | Soft white panels, hairline borders, light shadows — not heavy glass chrome |
+| Spacing | More padding between sections, cards, and form fields |
 
-Working screens (inbox, calendar) stay calmer: white rows, functional bucket colours, no blot overlays on list items. Chaos stays in hero / empty states.
+Working screens (inbox, calendar, settings) stay calm: white rows, soft bucket tints, no blot overlays on list items. Chaos stays in hero / empty states.
 
 Tokens live in `packages/ui/src/styles/tokens.css`.
