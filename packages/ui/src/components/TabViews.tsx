@@ -1884,6 +1884,29 @@ export function SettingsView({ onOpenOnboarding }: { onOpenOnboarding?: () => vo
         </label>
         <TeacherLearningRow />
         <RoutingTraceSettingsRow />
+        <div className="settings-row settings-row--stack">
+          <strong>Lessons</strong>
+          <span>{data.lessons.length} saved</span>
+        </div>
+        {data.lessons.length > 0 && (
+          <ul className="settings-lesson-list">
+            {data.lessons.slice(0, 12).map((lesson) => (
+              <li key={lesson.id} className="settings-lesson-item">
+                <div>
+                  <strong>{lesson.utterance.slice(0, 72) || lesson.note || lesson.id}</strong>
+                  {lesson.note ? <span className="screen-sub">{lesson.note.slice(0, 100)}</span> : null}
+                </div>
+                <button
+                  type="button"
+                  className="action-btn action-btn--reject"
+                  onClick={() => data.deleteLesson(lesson.id)}
+                >
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <RemindersPreviewRow />
         <div className="settings-row">
           <strong>Briefing channel</strong>

@@ -1,12 +1,12 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-03T23:39:17.311Z
+Generated: 2026-12-04T00:30:03.363Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 
 ## Summary
 
-**Pass rate: 39/39 (100.0%)**
+**Pass rate: 73/73 (100.0%)**
 
 Pass = expected tool (and Berlin date when relevant), not help-menu, not greeting fallback.
 Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 pass = short reply without help menu.
@@ -129,3 +129,57 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "thanks!" | short friendly reply | general_chat | — |  |  | ✓ | ok |
 | "cool" | short friendly reply | general_chat | — |  |  | ✓ | ok |
 | "danke!" | short friendly reply | general_chat | — |  |  | ✓ | ok |
+
+### Group 17 — 14/14 pass
+
+| Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
+|---|---|---|---|---|---|---|---|
+| "and day after" | daily_briefing | daily_briefing | 2026-12-05 |  |  | ✓ | ok |
+| "and the day after" | daily_briefing | daily_briefing | 2026-12-05 |  |  | ✓ | ok |
+| "und am Tag danach" | daily_briefing | daily_briefing | 2026-12-05 |  |  | ✓ | ok |
+| "and the day before" | daily_briefing | daily_briefing | 2026-12-03 |  |  | ✓ | ok |
+| "und der Tag davor" | daily_briefing | daily_briefing | 2026-12-03 |  |  | ✓ | ok |
+| "übermorgen" | daily_briefing | daily_briefing | 2026-12-05 |  |  | ✓ | ok |
+| "in 2 days" | daily_briefing | daily_briefing | 2026-12-05 |  |  | ✓ | ok |
+| "in zwei Tagen" | daily_briefing | daily_briefing | 2026-12-05 |  |  | ✓ | ok |
+| "in 1 week" | daily_briefing | daily_briefing | 2026-12-10 |  |  | ✓ | ok |
+| "in einer Woche" | daily_briefing | daily_briefing | 2026-12-10 |  |  | ✓ | ok |
+| "next Monday" | daily_briefing | daily_briefing | 2026-12-07 |  |  | ✓ | ok |
+| "nächsten Montag" | daily_briefing | daily_briefing | 2026-12-07 |  |  | ✓ | ok |
+| "vorgestern" | daily_briefing | daily_briefing | 2026-12-01 |  |  | ✓ | ok |
+| "what about Friday then" | daily_briefing | daily_briefing | 2026-12-04 |  |  | ✓ | ok |
+
+### Group 18 — 9/9 pass
+
+| Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
+|---|---|---|---|---|---|---|---|
+| "move it" | ask_clarification|move_meeting | ask_clarification | — |  |  | ✓ | ok |
+| "verschieb das auf Montag" | ask_clarification|move_meeting | ask_clarification | — |  |  | ✓ | ok |
+| "reply to him" | ask_clarification|draft_reply | ask_clarification | — |  |  | ✓ | ok |
+| "antworte Anna kurz" | draft_reply|ask_clarification | draft_reply | — |  |  | ✓ | ok |
+| "book something with Anna" | find_free_slots|create_meeting | find_free_slots | 2026-12-04 |  |  | ✓ | ok |
+| "what's on Friday" | daily_briefing | daily_briefing | 2026-12-04 |  |  | ✓ | ok |
+| "hmm" | ask_clarification|general_chat | general_chat | — |  |  | ✓ | ok |
+| "what can you do" | general_chat | general_chat | — | Y |  | ✓ | help menu; ok |
+| "was kannst du" | general_chat | general_chat | — | Y |  | ✓ | help menu; ok |
+
+### Group 19 — 6/6 pass
+
+| Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
+|---|---|---|---|---|---|---|---|
+| "did I miss anything yesterday" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+| "hab ich gestern was verpasst?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+| "catch me up" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+| "what happened last week" | recap | recap | 2026-11-26 |  |  | ✓ | ok |
+| "was war am Montag los?" | recap | recap | 2026-11-30 |  |  | ✓ | ok |
+| "anything important?" | recap|ask_clarification|daily_briefing | recap | 2026-12-02 |  |  | ✓ | ok |
+
+### Group 20 — 5/5 pass
+
+| Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
+|---|---|---|---|---|---|---|---|
+| "did I miss anything yesterday" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+| "does there any open deadlines from yesterday?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+| "any open deadlines?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+| "gibt es offene Fristen von gestern?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+| "was ist fällig?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |

@@ -18,7 +18,15 @@ import {
 } from "./context/buildTurnContext.ts";
 import type { LessonDoc } from "./lessons.ts";
 import { clarifyingQuestion, runToolHandler } from "./tools/handlers.ts";
-import { resolveBriefingFollowUp, parseBriefingDateArg } from "./tools/briefingFollowUp.ts";
+import {
+  parseBriefingDateArg,
+  resolveBriefingFollowUp,
+  resolveRelativeDayFollowUp,
+} from "./tools/briefingFollowUp.ts";
+import { resolvePendingClarification } from "./tools/resolvePendingClarification.ts";
+import type { PendingClarification } from "./context/clarifyTypes.ts";
+import { retrieveLessons } from "./lessons.ts";
+import { makeAskClarification } from "./context/buildClarifyOptions.ts";
 import { resolveContextRoute } from "./tools/contextRoute.ts";
 import { logIntentRoute } from "./tools/intentLog.ts";
 import { toModelHistory } from "./conversationState.ts";
@@ -36,6 +44,7 @@ import {
   briefingDateFromText,
   normalizeIntentText,
   regexRouteIntent,
+  resolveRecapArgs,
   wantsDailyBriefing,
 } from "./tools/regexFallback.ts";
 import { isToolName, toGeminiFunctionDeclarations, type ToolName } from "./tools/registry.ts";
@@ -268,6 +277,7 @@ async function executeLlmDomainCalls(input: {
     sources: string[];
     actionCards: SpecialistResult["actionCards"];
     meetingIntake?: SpecialistResult["meetingIntake"];
+    briefingDate?: string;
   }> = [];
   const specialistArgs: Record<string, unknown>[] = [];
   let firstTool: ToolName | null = null;
@@ -285,14 +295,77 @@ async function executeLlmDomainCalls(input: {
       continue;
     }
     const tool = call.name;
-    const validated = validateToolArgs(tool, call.args ?? {});
+    let callArgs = { ...(call.args ?? {}) } as Record<string, unknown>;
+    // ask_clarification must always carry best_guess + 2–3 real options.
+    if (tool === "ask_clarification") {
+      const opts = Array.isArray(callArgs.options) ? callArgs.options : [];
+      if (opts.length < 2 || !callArgs.best_guess) {
+        const built = makeAskClarification({
+          question: String(callArgs.question ?? "Which one did you mean?"),
+          slot: String(callArgs.missing_slot ?? "intent"),
+          ctx,
+          forTool: callArgs.for_tool ? String(callArgs.for_tool) : undefined,
+          bestGuess: callArgs.best_guess ? String(callArgs.best_guess) : undefined,
+          utterance: text,
+        });
+        if (built.options.length >= 2) {
+          callArgs = {
+            question: built.question,
+            options: built.options,
+            best_guess: built.best_guess,
+            missing_slot: built.missing_slot,
+            for_tool: built.for_tool,
+          };
+        } else {
+          // Still empty → most likely read-only fallback
+          callArgs = { from: "yesterday" };
+          const fallback = runToolHandler("recap", callArgs, ctx, text);
+          return finalizeTurn(
+            {
+              ...fallback,
+              toolUsed: "recap",
+              viaAgent: "briefing",
+              routeSource: "orchestrator",
+              routeTrace: [
+                ...trace,
+                {
+                  agent: "iselle",
+                  tool: "ask_clarification_fallback_recap",
+                  ok: true,
+                  latencyMs: 0,
+                },
+              ],
+            },
+            turnCtx,
+            turnCtxMs,
+            uid,
+          );
+        }
+      }
+    }
+    const validated = validateToolArgs(tool === "ask_clarification" ? "ask_clarification" : tool, callArgs);
     if (!validated.ok) {
+      if (calls.length === 1 && tool === "ask_clarification") {
+        const fallback = runToolHandler("recap", { from: "yesterday" }, ctx, text);
+        return finalizeTurn(
+          {
+            ...fallback,
+            toolUsed: "recap",
+            viaAgent: "briefing",
+            routeSource: "orchestrator",
+            routeTrace: trace,
+          },
+          turnCtx,
+          turnCtxMs,
+          uid,
+        );
+      }
       if (calls.length === 1) {
         const q = clarifyingQuestion(tool, validated.missing);
         logIntentRoute({
           userText: text,
           tool,
-          args: call.args ?? {},
+          args: callArgs,
           source: "clarify",
           clarifyQuestion: q,
         });
@@ -354,6 +427,7 @@ async function executeLlmDomainCalls(input: {
         sources: direct.message.sources ?? [],
         actionCards: direct.actionCards,
         meetingIntake: direct.meetingIntake,
+        briefingDate: direct.briefingDate,
       });
       continue;
     }
@@ -448,6 +522,9 @@ async function executeLlmDomainCalls(input: {
   }
 
   const specialists = [...new Set(results.map((r) => r.agent))];
+  const briefingDate =
+    results.find((r) => r.briefingDate)?.briefingDate ??
+    directParts.find((p) => p.briefingDate)?.briefingDate;
   return finalizeTurn(
     {
       message: {
@@ -464,6 +541,7 @@ async function executeLlmDomainCalls(input: {
       specialists: specialists.length ? specialists : undefined,
       routeSource: "llm",
       routeTrace: trace,
+      briefingDate,
     },
     turnCtx,
     turnCtxMs,
@@ -592,6 +670,12 @@ function finishPlan(input: {
   }
 
   const composed = composeIselleReply(results, ctx);
+  const briefingDate = results.find((r) => r.briefingDate)?.briefingDate;
+  const pending = results.find((r) => r.pendingClarification)?.pendingClarification;
+  const clarifyOptions =
+    results.find((r) => r.clarifyOptions?.length)?.clarifyOptions ??
+    pending?.options;
+  const resolvedTool = results[0]?.tool ?? specialistPlan.tool;
   return finalizeTurn(
     {
       message: {
@@ -600,14 +684,17 @@ function finishPlan(input: {
         sources: composed.sources,
         actionCards: composed.actionCards,
         contextRef: ctx.contextRef,
+        clarifyOptions,
       },
       actionCards: composed.actionCards,
       meetingIntake: composed.meetingIntake,
-      toolUsed: specialistPlan.tool,
+      toolUsed: resolvedTool,
       viaAgent: specialistPlan.agent,
       specialists: [specialistPlan.agent],
-      routeSource,
+      routeSource: pending ? "clarify" : routeSource,
       routeTrace: [...trace],
+      briefingDate,
+      pendingClarification: pending,
     },
     turnCtx,
     turnCtxMs,
@@ -671,6 +758,197 @@ function runMulti(
   );
 }
 
+function pendingFromFocus(
+  focus: OrchestrateOptions["focus"],
+): PendingClarification | undefined {
+  const p = focus?.pendingClarification;
+  if (!p || typeof p === "string") return undefined;
+  return p;
+}
+
+function bestGuessReadOnlyRoute(
+  text: string,
+  now: Date,
+): { tool: ToolName; args: Record<string, unknown> } {
+  const lower = normalizeIntentText(text);
+  const wantsPast =
+    /\b(yesterday|gestern|miss|missed|verpasst|deadline|frist|fällig|due|recap|catch me up|what happened)\b/i.test(
+      lower,
+    );
+  if (wantsPast) {
+    return {
+      tool: "recap",
+      args: {
+        ...resolveRecapArgs(lower, now),
+        focus: /\bdeadline|frist|fällig|due\b/i.test(lower) ? "deadlines" : undefined,
+      },
+    };
+  }
+  return { tool: "daily_briefing", args: { date: "today" } };
+}
+
+function tryPendingRoute(
+  text: string,
+  ctx: AssistantContext,
+  opts: OrchestrateOptions | Omit<OrchestrateOptions, "intentLlm"> | undefined,
+  turnCtx: TurnContext,
+  turnCtxMs: number,
+): OrchestratorResult | null {
+  const pending = pendingFromFocus(opts?.focus);
+  if (!pending) return null;
+  const resolved = resolvePendingClarification(text, pending);
+  if (!resolved) return null;
+  // Rephrase / topic change: clear pending and act on best guess (never re-ask).
+  if (resolved.kind === "clear" || resolved.kind === "rephrase") {
+    const now = ctx.now ?? new Date();
+    const route = bestGuessReadOnlyRoute(text, now);
+    const agent = specialistForTool(route.tool, text) ?? "iselle";
+    return finishPlan({
+      text,
+      ctx: { ...ctx, focus: { ...(opts?.focus ?? {}), pendingClarification: undefined } },
+      uid: opts?.uid,
+      specialistPlan: {
+        agent,
+        tool: route.tool,
+        args: route.args,
+        source: "orchestrator",
+      },
+      trace: [
+        {
+          agent: "iselle",
+          tool: "pending_rephrase_best_guess",
+          ok: true,
+          latencyMs: 0,
+          note: `${route.tool}:${JSON.stringify(route.args)}`,
+        },
+      ],
+      turnCtx,
+      turnCtxMs,
+      runRetry: runSpecialistWithRetrySync,
+    });
+  }
+  if (resolved.kind === "intent_shortcut") {
+    const route =
+      resolved.intent === "recap_yesterday"
+        ? ({ tool: "recap" as const, args: { from: "yesterday" } })
+        : resolved.intent === "brief_today"
+          ? ({ tool: "daily_briefing" as const, args: { date: "today" } })
+          : resolved.intent === "check_mail"
+            ? ({ tool: "search_email" as const, args: { query: "needs you" } })
+            : ({ tool: "find_free_slots" as const, args: { date: "tomorrow" } });
+    const agent = specialistForTool(route.tool, text) ?? "iselle";
+    return finishPlan({
+      text,
+      ctx,
+      uid: opts?.uid,
+      specialistPlan: { agent, tool: route.tool, args: route.args, source: "orchestrator" },
+      trace: [
+        {
+          agent: "iselle",
+          tool: "pending_resolve",
+          ok: true,
+          latencyMs: 0,
+          note: resolved.intent,
+        },
+      ],
+      turnCtx,
+      turnCtxMs,
+      runRetry: runSpecialistWithRetrySync,
+    });
+  }
+  const agent = specialistForTool(resolved.route.tool, text) ?? "iselle";
+  const out = finishPlan({
+    text,
+    ctx,
+    uid: opts?.uid,
+    specialistPlan: {
+      agent,
+      tool: resolved.route.tool,
+      args: resolved.route.args,
+      source: "orchestrator",
+    },
+    trace: [
+      {
+        agent: "iselle",
+        tool: "pending_resolve",
+        ok: true,
+        latencyMs: 0,
+        note: `${resolved.route.tool}`,
+      },
+    ],
+    turnCtx,
+    turnCtxMs,
+    runRetry: runSpecialistWithRetrySync,
+  });
+  if (resolved.lessonUtterance) {
+    return {
+      ...out,
+      lessonToRecord: {
+        utterance: resolved.lessonUtterance,
+        wrongOrAmbiguous: "ambiguous",
+        resolvedTool: resolved.route.tool,
+        resolvedArgs: resolved.filled,
+        kind: "clarify",
+        note: `Resolved via clarification → ${resolved.route.tool}`,
+      },
+    };
+  }
+  return out;
+}
+
+function tryLessonShortcut(
+  text: string,
+  ctx: AssistantContext,
+  opts: OrchestrateOptions | Omit<OrchestrateOptions, "intentLlm"> | undefined,
+  turnCtx: TurnContext,
+  turnCtxMs: number,
+): OrchestratorResult | null {
+  const store = opts?.lessonStore;
+  if (!store?.length) return null;
+  const exact = store.find(
+    (l) =>
+      l.utterance.trim().toLowerCase() === text.toLowerCase() &&
+      l.rightTool &&
+      isToolName(l.rightTool) &&
+      l.rightTool !== "ask_clarification",
+  );
+  const hit =
+    exact ??
+    retrieveLessons(store, text, { limit: 1 }).find(
+      (l) =>
+        l.rightTool &&
+        isToolName(l.rightTool) &&
+        l.rightTool !== "ask_clarification" &&
+        l.kind === "clarify" &&
+        l.utterance.trim().toLowerCase() === text.toLowerCase(),
+    );
+  if (!hit?.rightTool || !isToolName(hit.rightTool)) return null;
+  const agent = specialistForTool(hit.rightTool, text) ?? "iselle";
+  return finishPlan({
+    text,
+    ctx,
+    uid: opts?.uid,
+    specialistPlan: {
+      agent,
+      tool: hit.rightTool,
+      args: (hit.rightArgs as Record<string, unknown>) ?? {},
+      source: "orchestrator",
+    },
+    trace: [
+      {
+        agent: "iselle",
+        tool: "lesson_shortcut",
+        ok: true,
+        latencyMs: 0,
+        note: hit.id,
+      },
+    ],
+    turnCtx,
+    turnCtxMs,
+    runRetry: runSpecialistWithRetrySync,
+  });
+}
+
 /** Sync orchestrator (regex only). */
 export function orchestrateAssistantTurnSync(
   userText: string,
@@ -679,18 +957,30 @@ export function orchestrateAssistantTurnSync(
 ): OrchestratorResult {
   const text = userText.trim();
   const { turnCtx, buildMs: turnCtxMs } = makeTurnContext(text, ctx, opts);
+  const ctxFocused: AssistantContext = opts?.focus ? { ...ctx, focus: opts.focus } : ctx;
+
+  const pendingHit = tryPendingRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
+  if (pendingHit) return pendingHit;
+
+  const lessonHit = tryLessonShortcut(text, ctxFocused, opts, turnCtx, turnCtxMs);
+  if (lessonHit) return lessonHit;
+
   const multi = detectMultiDelegate(text);
   if (multi) {
-    return runMulti(text, ctx, opts?.uid, multi, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
+    return runMulti(text, ctxFocused, opts?.uid, multi, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
   }
 
   const focusRef = opts?.focus?.focusedMessageId || ctx.activeEmail?.messageId || ctx.contextRef;
-  const ctxWithFocus: AssistantContext =
-    focusRef && !ctx.contextRef ? { ...ctx, contextRef: focusRef } : ctx;
+  const ctxWithFocus: AssistantContext = {
+    ...ctxFocused,
+    ...(focusRef && !ctx.contextRef ? { contextRef: focusRef } : {}),
+  };
 
   const routeStarted = Date.now();
+  const now = ctx.now ?? new Date();
   const contextual =
-    resolveBriefingFollowUp(text, opts?.recentTurns, ctx.now ?? new Date()) ??
+    resolveRelativeDayFollowUp(text, opts?.recentTurns, opts?.focus?.lastDate, now) ??
+    resolveBriefingFollowUp(text, opts?.recentTurns, now) ??
     resolveContextRoute(text, ctxWithFocus, opts?.recentTurns);
   const lower = normalizeIntentText(text);
   const dayPlan =
@@ -698,14 +988,12 @@ export function orchestrateAssistantTurnSync(
       ? ({
           tool: "daily_briefing" as const,
           args: {
-            date:
-              parseBriefingDateArg(lower, ctx.now ?? new Date()) ??
-              briefingDateFromText(lower),
+            date: parseBriefingDateArg(lower, now) ?? briefingDateFromText(lower),
           },
         } satisfies ReturnType<typeof regexRouteIntent>)
       : null;
   const fallback =
-    contextual ?? dayPlan ?? regexRouteIntent(text, { contextRef: focusRef });
+    contextual ?? dayPlan ?? regexRouteIntent(text, { contextRef: focusRef, now });
   const agent = specialistForTool(fallback.tool, text) ?? "iselle";
   return finishPlan({
     text,
@@ -720,7 +1008,16 @@ export function orchestrateAssistantTurnSync(
     trace: [
       {
         agent: "iselle",
-        tool: contextual ? "context_route" : dayPlan ? "day_plan_route" : "regex_route",
+        tool:
+          fallback.tool === "recap"
+            ? "offline_recap"
+            : contextual
+              ? contextual.tool === "daily_briefing"
+                ? "relative_day"
+                : "context_route"
+              : dayPlan
+                ? "day_plan_route"
+                : "regex_route",
         ok: true,
         latencyMs: Date.now() - routeStarted,
         note: `${agent}:${fallback.tool}`,
@@ -743,8 +1040,28 @@ export async function orchestrateAssistantTurn(
 ): Promise<OrchestratorResult> {
   const text = userText.trim();
   const { turnCtx, buildMs: turnCtxMs } = makeTurnContext(text, ctx, opts);
+
+  // Merge focus into ctx so handlers see clarifyCount / pending.
+  const ctxFocused: AssistantContext = opts?.focus ? { ...ctx, focus: opts.focus } : ctx;
+
+  const pendingHit = tryPendingRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
+  if (pendingHit) return pendingHit;
+
+  const lessonHit = tryLessonShortcut(text, ctxFocused, opts, turnCtx, turnCtxMs);
+  if (lessonHit) return lessonHit;
+
   const routeStarted = Date.now();
   const llm = opts?.intentLlm;
+  const baseTrace: AgentTraceStep[] = [];
+  if (!llm) {
+    baseTrace.push({
+      agent: "iselle",
+      tool: "llm_available",
+      ok: false,
+      latencyMs: 0,
+      note: "false",
+    });
+  }
 
   const chatHistory = toModelHistory(opts?.recentTurns, 16);
 
@@ -759,13 +1076,21 @@ export async function orchestrateAssistantTurn(
         tools: toGeminiFunctionDeclarations(),
         history: chatHistory,
       });
+      baseTrace.push({
+        agent: "iselle",
+        tool: "llm_route",
+        ok: decision.kind !== "failed",
+        latencyMs: Date.now() - routeStarted,
+        note: decision.kind === "failed" ? decision.error : decision.kind,
+      });
 
       if (decision.kind === "text") {
-        const blurb = /i can brief|here — i can|what should we tackle|try:|i can help with/i.test(
-          decision.text,
-        );
+        const blurb =
+          /i can brief|here — i can|what should we tackle|try:|i can help with|what would you like to do\??$/i.test(
+            decision.text.trim(),
+          );
         if (!blurb) {
-          const composed = composeIselleReply([], ctx, { directText: decision.text });
+          const composed = composeIselleReply([], ctxFocused, { directText: decision.text });
           return finalizeTurn(
             {
               message: {
@@ -779,6 +1104,7 @@ export async function orchestrateAssistantTurn(
               viaAgent: "iselle",
               routeSource: "llm",
               routeTrace: [
+                ...baseTrace,
                 {
                   agent: "iselle",
                   tool: "llm_text",
@@ -797,7 +1123,7 @@ export async function orchestrateAssistantTurn(
         if (calls && calls.length > 0) {
           return executeLlmDomainCalls({
             text,
-            ctx,
+            ctx: ctxFocused,
             uid: opts?.uid,
             llm,
             calls,
@@ -809,51 +1135,63 @@ export async function orchestrateAssistantTurn(
           });
         }
       }
-    } catch {
-      // Fall through to offline regex path.
+    } catch (e) {
+      baseTrace.push({
+        agent: "iselle",
+        tool: "llm_failed_fallback",
+        ok: false,
+        latencyMs: Date.now() - routeStarted,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
   // Offline / LLM-fail path: multi-delegate, briefing follow-up, context, day-plan, regex.
   const multi = detectMultiDelegate(text);
   if (multi) {
-    return runMulti(text, ctx, opts?.uid, multi, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
+    return runMulti(text, ctxFocused, opts?.uid, multi, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
   }
 
   const focusRef = opts?.focus?.focusedMessageId || ctx.activeEmail?.messageId || ctx.contextRef;
-  const ctxWithFocus: AssistantContext =
-    focusRef && !ctx.contextRef ? { ...ctx, contextRef: focusRef } : ctx;
+  const ctxWithFocus: AssistantContext = {
+    ...ctxFocused,
+    ...(focusRef && !ctx.contextRef ? { contextRef: focusRef } : {}),
+  };
 
-  const trace: AgentTraceStep[] = [];
+  const trace: AgentTraceStep[] = [...baseTrace];
   const lower = normalizeIntentText(text);
+  const now = ctx.now ?? new Date();
   const contextual =
-    resolveBriefingFollowUp(text, opts?.recentTurns, ctx.now ?? new Date()) ??
+    resolveRelativeDayFollowUp(text, opts?.recentTurns, opts?.focus?.lastDate, now) ??
+    resolveBriefingFollowUp(text, opts?.recentTurns, now) ??
     resolveContextRoute(text, ctxWithFocus, opts?.recentTurns);
   const dayPlan =
     !contextual && wantsDailyBriefing(lower)
       ? ({
           tool: "daily_briefing" as const,
           args: {
-            date:
-              parseBriefingDateArg(lower, ctx.now ?? new Date()) ??
-              briefingDateFromText(lower),
+            date: parseBriefingDateArg(lower, now) ?? briefingDateFromText(lower),
           },
         } satisfies ReturnType<typeof regexRouteIntent>)
       : null;
   const fallback =
     contextual ??
     dayPlan ??
-    regexRouteIntent(text, { contextRef: focusRef });
+    regexRouteIntent(text, { contextRef: focusRef, now });
   const agent = specialistForTool(fallback.tool, text) ?? "iselle";
+  const routeTool =
+    fallback.tool === "recap"
+      ? "offline_recap"
+      : contextual
+        ? contextual.tool === "daily_briefing"
+          ? "relative_day"
+          : "context_route"
+        : dayPlan
+          ? "day_plan_route"
+          : "regex_route";
   trace.push({
     agent: "iselle",
-    tool: contextual
-      ? contextual.tool === "daily_briefing"
-        ? "briefing_followup"
-        : "context_route"
-      : dayPlan
-        ? "day_plan_route"
-        : "regex_route",
+    tool: routeTool,
     ok: true,
     latencyMs: Date.now() - routeStarted,
     note: `${agent}:${fallback.tool}`,

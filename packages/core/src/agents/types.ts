@@ -25,6 +25,10 @@ export interface SpecialistResult {
   sources: string[];
   actionCards: ActionCard[];
   meetingIntake?: AssistantTurnResult["meetingIntake"];
+  /** ISO day covered by daily_briefing. */
+  briefingDate?: string;
+  pendingClarification?: AssistantTurnResult["pendingClarification"];
+  clarifyOptions?: AssistantTurnResult["message"]["clarifyOptions"];
   /** Extra structured bits for Iselle to compose. */
   meta?: Record<string, unknown>;
 }

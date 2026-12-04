@@ -21,6 +21,11 @@ describe("llmTurn", () => {
     expect(prompt).toContain("approve to send/save");
     expect(prompt).toContain("Never show a generic");
     expect(prompt).toContain("Never reply in Russian");
+    expect(prompt).toContain("last day discussed");
+    expect(prompt).toContain("ask_clarification");
+    expect(prompt).toContain("Never answer with a generic capability list");
+    expect(prompt).toContain('Never reply with only "What would you like to do?"');
+    expect(prompt).toContain("use recap");
     expect(prompt).toContain("## Now");
   });
 

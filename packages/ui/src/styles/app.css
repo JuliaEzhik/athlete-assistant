@@ -804,6 +804,61 @@ body.iselle-focus-open {
   margin-right: auto;
 }
 
+.clarify-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.35rem 0 0.2rem;
+  max-width: 92%;
+}
+
+.clarify-option-btn {
+  appearance: none;
+  border: 1px solid rgba(28, 35, 51, 0.14);
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--text-primary);
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.clarify-option-btn:hover:not(:disabled) {
+  border-color: rgba(28, 35, 51, 0.28);
+  background: #fff;
+}
+
+.clarify-option-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.settings-lesson-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.settings-lesson-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(28, 35, 51, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.settings-lesson-item .screen-sub {
+  display: block;
+  margin-top: 0.15rem;
+}
+
 .assistant-brief {
   display: flex;
   flex-direction: column;

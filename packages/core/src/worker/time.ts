@@ -122,3 +122,12 @@ export function nextWeekdayIso(now: Date, targetDow: number, tz: string = DEFAUL
   if (delta === 0) delta = 7;
   return addDaysToIsoDate(todayIso, delta);
 }
+
+/** Most recent occurrence of weekday (0=Sun…6=Sat) strictly before today in `tz`. */
+export function previousWeekdayIso(now: Date, targetDow: number, tz: string = DEFAULT_TZ): string {
+  const todayIso = localDateInTz(now, tz);
+  const todayDow = weekdayInTz(now, tz);
+  let delta = (todayDow - targetDow + 7) % 7;
+  if (delta === 0) delta = 7;
+  return addDaysToIsoDate(todayIso, -delta);
+}

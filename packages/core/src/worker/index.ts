@@ -131,6 +131,7 @@ export {
   addDaysToIsoDate,
   weekdayInTz,
   nextWeekdayIso,
+  previousWeekdayIso,
 } from "./time.ts";
 export {
   buildTurnContext,
@@ -138,10 +139,17 @@ export {
   buildDateTable,
   type BuildTurnContextInput,
   type ConversationFocus,
+  type PendingClarification,
+  type ClarifyOption,
   type TurnContext,
   type TurnContextContact,
   type TurnContextLesson,
 } from "./context/buildTurnContext.ts";
+export {
+  buildClarifyOptions,
+  makeAskClarification,
+  upcomingEvents,
+} from "./context/buildClarifyOptions.ts";
 export {
   buildIselleSystemPrompt,
   buildWriteReplyUserMessage,

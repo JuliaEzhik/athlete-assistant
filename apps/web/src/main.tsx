@@ -6,6 +6,7 @@ import {
   ChatProvider,
   ChiefProvider,
   IntentLlmProvider,
+  createFirebaseIntentLlm,
   initFirebase,
   MockDataProvider,
 } from "@chief/ui";
@@ -27,6 +28,25 @@ const services = initFirebase({
       : undefined,
   appCheckDebugToken: hasRealFirebaseConfig ? debugToken : undefined,
 });
+
+if (import.meta.env.DEV) {
+  let intentLlmProbe: unknown = null;
+  if (hasRealFirebaseConfig && services?.app) {
+    try {
+      intentLlmProbe = createFirebaseIntentLlm(services.app);
+    } catch (e) {
+      intentLlmProbe = e instanceof Error ? e.message : e;
+    }
+  }
+  console.log(
+    "[firebase] hasRealFirebaseConfig=",
+    hasRealFirebaseConfig,
+    "projectId=",
+    firebaseConfig.projectId,
+    "intentLlm=",
+    intentLlmProbe && typeof intentLlmProbe === "object" ? "ready (not null)" : intentLlmProbe,
+  );
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

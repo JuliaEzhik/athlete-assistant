@@ -3,7 +3,7 @@
  */
 
 import type { AssistantTurnResult } from "./assistantTypes.ts";
-import type { ConversationFocus } from "./context/buildTurnContext.ts";
+import type { ConversationFocus, PendingClarification } from "./context/buildTurnContext.ts";
 import type { ToolName } from "./tools/registry.ts";
 
 export type ConversationState = ConversationFocus;
@@ -32,11 +32,15 @@ export function toModelHistory(
  */
 export function nextConversationState(
   prev: ConversationState | undefined,
-  result: Pick<AssistantTurnResult, "toolUsed" | "routeSource" | "message">,
+  result: Pick<
+    AssistantTurnResult,
+    "toolUsed" | "routeSource" | "message" | "briefingDate" | "pendingClarification"
+  >,
   opts?: {
     pinnedMessageId?: string;
     activeEmailId?: string;
     focusedEventId?: string;
+    lastDate?: string;
   },
 ): ConversationState {
   const sources = result.message.sources ?? [];
@@ -51,13 +55,46 @@ export function nextConversationState(
     fromMailTool ||
     prev?.focusedMessageId;
 
-  const pendingClarification =
-    result.routeSource === "clarify" ? result.message.text.slice(0, 280) : undefined;
+  const fromEventSource = sources.find((s) => /(?:^|_)evt|_event/i.test(s));
+  const focusedEventId = opts?.focusedEventId || fromEventSource || prev?.focusedEventId;
+
+  let pendingClarification: PendingClarification | string | undefined;
+  let clarifyCount = prev?.clarifyCount ?? 0;
+  let lastClarifyQuestion = prev?.lastClarifyQuestion;
+
+  if (result.pendingClarification || tool === "ask_clarification") {
+    pendingClarification =
+      result.pendingClarification ??
+      ({
+        question: result.message.text.slice(0, 280),
+        options: result.message.clarifyOptions ?? [],
+      } satisfies PendingClarification);
+    const q =
+      typeof pendingClarification === "string"
+        ? pendingClarification
+        : pendingClarification.question;
+    if (q && q !== lastClarifyQuestion) {
+      clarifyCount = (prev?.clarifyCount ?? 0) + 1;
+      lastClarifyQuestion = q;
+    } else {
+      clarifyCount = (prev?.clarifyCount ?? 0) + 1;
+    }
+  } else {
+    // Cleared after any non-clarify turn (including resolved follow-up).
+    pendingClarification = undefined;
+    clarifyCount = 0;
+    lastClarifyQuestion = undefined;
+  }
+
+  const lastDate = opts?.lastDate ?? result.briefingDate ?? prev?.lastDate;
 
   return {
     focusedMessageId,
-    focusedEventId: opts?.focusedEventId ?? prev?.focusedEventId,
+    focusedEventId,
     lastTool: tool ?? prev?.lastTool,
     pendingClarification,
+    lastDate,
+    clarifyCount,
+    lastClarifyQuestion,
   };
 }

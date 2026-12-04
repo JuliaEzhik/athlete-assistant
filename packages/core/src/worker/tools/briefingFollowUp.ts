@@ -1,4 +1,10 @@
-import { DEFAULT_TZ, localPartsInTz, nextWeekdayIso } from "../time.ts";
+import {
+  DEFAULT_TZ,
+  addDaysToIsoDate,
+  localDateInTz,
+  localPartsInTz,
+  nextWeekdayIso,
+} from "../time.ts";
 import { lastAssistantText, type RecentTurn } from "./contextRoute.ts";
 import { normalizeIntentText, type RegexRoute, wantsDailyBriefing } from "./regexFallback.ts";
 
@@ -170,4 +176,172 @@ export function resolveBriefingFollowUp(
   const date = parseBriefingDateArg(userText, now);
   if (!date) return null;
   return { tool: "daily_briefing", args: { date } };
+}
+
+const WORD_N: Record<string, number> = {
+  a: 1,
+  one: 1,
+  einem: 1,
+  einer: 1,
+  two: 2,
+  zwei: 2,
+  three: 3,
+  drei: 3,
+  four: 4,
+  vier: 4,
+  five: 5,
+  funf: 5,
+  fünf: 5,
+};
+
+const WEEKDAYS: Array<[RegExp, number]> = [
+  [/\b(sunday|sun|sonntag)\b/, 0],
+  [/\b(monday|mon|montag)\b/, 1],
+  [/\b(tuesday|tue|dienstag)\b/, 2],
+  [/\b(wednesday|wed|mittwoch)\b/, 3],
+  [/\b(thursday|thu|donnerstag)\b/, 4],
+  [/\b(friday|fri|freitag)\b/, 5],
+  [/\b(saturday|sat|samstag)\b/, 6],
+];
+
+/** Infer last briefing ISO date from the prior assistant heading when focus.lastDate is missing. */
+export function inferLastBriefingDate(
+  recentTurns: RecentTurn[] | undefined,
+  now: Date,
+  tz = DEFAULT_TZ,
+): string | undefined {
+  const last = lastAssistantText(recentTurns);
+  if (!last) return undefined;
+  const first = last.split("\n")[0]?.trim() ?? "";
+  const today = localDateInTz(now, tz);
+  if (/^Tomorrow\b/i.test(first)) return addDaysToIsoDate(today, 1);
+  if (/^Today\b/i.test(first)) return today;
+  const iso = first.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  // "Fri 4 Dec" / "Sat 5 Dec"
+  const labeled = first.match(/^([A-Z][a-z]{2})\s+(\d{1,2})\s+([A-Z][a-z]{2})\b/);
+  if (labeled) {
+    const day = Number(labeled[2]);
+    const monthName = labeled[3]!.toLowerCase();
+    const month = MONTH_INDEX[monthName];
+    if (month !== undefined && day >= 1 && day <= 31) {
+      return formatYmd(localPartsInTz(now, tz).year, month, day);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Offline-only general relative-day resolver.
+ * Follow-ups ("day after/before") count from lastDate; absolute relatives count from today.
+ * Always returns YYYY-MM-DD.
+ */
+export function resolveRelativeDay(
+  userText: string,
+  now: Date,
+  lastDate: string | undefined,
+  tz = DEFAULT_TZ,
+): RegexRoute | null {
+  const t = normalizeIntentText(userText);
+  if (!t || t.length > 120) return null;
+  if (
+    /\b(remind|draft|reply|free slot|meeting with|track|move|reschedule|verschieb)\b/.test(t)
+  ) {
+    return null;
+  }
+
+  const today = localDateInTz(now, tz);
+  const briefing = (date: string): RegexRoute => ({
+    tool: "daily_briefing",
+    args: { date },
+  });
+
+  // Fixed offsets from today (check before bare "day after").
+  // No leading \b before umlauts — JS \b is ASCII-only and misses "übermorgen".
+  if (/(?:^|[^a-z0-9])(übermorgen|uebermorgen)(?:[^a-z0-9]|$)/i.test(t) ||
+    /\bday\s+after\s+tomorrow\b/.test(t)) {
+    return briefing(addDaysToIsoDate(today, 2));
+  }
+  if (/(?:^|[^a-z0-9])vorgestern(?:[^a-z0-9]|$)/i.test(t) ||
+    /\bday\s+before\s+yesterday\b/.test(t)) {
+    return briefing(addDaysToIsoDate(today, -2));
+  }
+  if (
+    /\b(yesterday|gestern)\b/.test(t) &&
+    !/\bday\s+before\b|\btag\s+davor\b|\bvortag\b/.test(t)
+  ) {
+    if (
+      /^(and|also|what about|how about|und|auch|was|wie|yesterday|gestern)\b/.test(t) ||
+      t === "yesterday" ||
+      t === "gestern"
+    ) {
+      return briefing(addDaysToIsoDate(today, -1));
+    }
+  }
+
+  const inN = t.match(
+    /\bin\s+(\d+|one|two|a|einem|einer|zwei|three|drei|four|vier|five|fünf|funf)\s+(days?|tagen?|weeks?|wochen?)\b/i,
+  );
+  if (inN) {
+    const raw = inN[1]!.toLowerCase();
+    const n = /^\d+$/.test(raw) ? Number(raw) : (WORD_N[raw] ?? NaN);
+    if (Number.isFinite(n) && n > 0) {
+      const unit = inN[2]!.toLowerCase();
+      const mult = /week|woch/.test(unit) ? 7 : 1;
+      return briefing(addDaysToIsoDate(today, n * mult));
+    }
+  }
+
+  // Relative to last discussed day (or today if unknown)
+  if (
+    /\b((the\s+)?day\s+before(\s+that)?|tag\s+davor|vortag|der\s+tag\s+davor)\b/.test(t)
+  ) {
+    const base = lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate) ? lastDate : today;
+    return briefing(addDaysToIsoDate(base, -1));
+  }
+  if (
+    /\b((the\s+)?day\s+after(\s+that)?|next\s+day|following\s+day|tag\s+danach|n(ä|ae)chsten?\s+tag|am\s+tag\s+danach)\b/.test(
+      t,
+    )
+  ) {
+    const base = lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate) ? lastDate : today;
+    return briefing(addDaysToIsoDate(base, 1));
+  }
+
+  // "next Monday" / "nächsten Montag"
+  const nextWd = t.match(
+    /\b(?:next|n(?:ä|ae)chsten?)\s+(sunday|sun|sonntag|monday|mon|montag|tuesday|tue|dienstag|wednesday|wed|mittwoch|thursday|thu|donnerstag|friday|fri|freitag|saturday|sat|samstag)\b/i,
+  );
+  if (nextWd?.[1]) {
+    for (const [re, dow] of WEEKDAYS) {
+      if (re.test(nextWd[1])) {
+        return briefing(nextWeekdayIso(now, dow, tz));
+      }
+    }
+  }
+
+  // Follow-up weekday: "what about Friday then", "und Montag?"
+  if (
+    /^(and|also|what about|how about|same for|same on|und|auch|was ist mit|wie sieht)\b/.test(t)
+  ) {
+    for (const [re, dow] of WEEKDAYS) {
+      if (re.test(t)) return briefing(nextWeekdayIso(now, dow, tz));
+    }
+  }
+
+  return null;
+}
+
+/** Offline entry: relative day first, using focus.lastDate or inferred briefing heading. */
+export function resolveRelativeDayFollowUp(
+  userText: string,
+  recentTurns: RecentTurn[] | undefined,
+  lastDate: string | undefined,
+  now: Date = new Date(),
+  tz = DEFAULT_TZ,
+): RegexRoute | null {
+  const base =
+    (lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate) ? lastDate : undefined) ??
+    inferLastBriefingDate(recentTurns, now, tz);
+  return resolveRelativeDay(userText, now, base, tz);
 }

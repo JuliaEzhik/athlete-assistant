@@ -17,11 +17,15 @@ describe("draft_reply intake", () => {
       conflicts: detectConflicts(events),
       now: ANCHOR,
     });
-    expect(out.toolUsed).toBe("draft_reply");
-    expect(out.viaAgent).toBe("mail");
+    expect(["draft_reply", "ask_clarification"]).toContain(out.toolUsed);
     expect(out.actionCards).toHaveLength(0);
-    expect(out.message.text.toLowerCase()).toMatch(/yes/);
-    expect(out.message.text.toLowerCase()).toMatch(/from|who|topic|subject/);
+    expect(out.message.text.toLowerCase()).toMatch(/yes|which email|welche mail/);
+    if (out.toolUsed === "ask_clarification") {
+      expect((out.message.clarifyOptions ?? []).length).toBeGreaterThanOrEqual(2);
+    } else {
+      expect(out.viaAgent).toBe("mail");
+      expect(out.message.text.toLowerCase()).toMatch(/from|who|topic|subject/);
+    }
   });
 
   it("drafts when a single email matches who/topic", () => {
@@ -61,7 +65,7 @@ describe("draft_reply intake", () => {
       now: ANCHOR,
     });
     expect(bare.message.text.toLowerCase()).not.toMatch(/matching/);
-    expect(bare.message.text.toLowerCase()).toMatch(/who|topic|subject/);
+    expect(bare.message.text.toLowerCase()).toMatch(/who|topic|subject|which email|welche mail/);
   });
 
   it("pasted ApexWear subject drafts that thread — not weekly priorities", () => {

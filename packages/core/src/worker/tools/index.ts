@@ -19,8 +19,10 @@ export {
   TrackReplyArgs,
   GeneralChatArgs,
 } from "./zodSchemas.ts";
-export { runToolHandler, clarifyingQuestion } from "./handlers.ts";
+export { runToolHandler, clarifyingQuestion, formatHelpMenu } from "./handlers.ts";
 export { regexRouteIntent, type RegexRoute } from "./regexFallback.ts";
+export { resolvePendingClarification } from "./resolvePendingClarification.ts";
+export { missingSlotsForTool, questionForSlot, TOOL_REQUIRED_SLOTS } from "./requiredSlots.ts";
 export {
   logIntentRoute,
   markIntentCorrected,

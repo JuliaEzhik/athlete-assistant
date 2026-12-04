@@ -28,11 +28,22 @@ import {
   localPartsInTz,
 } from "../time.ts";
 
+import type { PendingClarification } from "./clarifyTypes.ts";
+
+export type { PendingClarification, ClarifyOption } from "./clarifyTypes.ts";
+
 export interface ConversationFocus {
   focusedMessageId?: string;
   focusedEventId?: string;
   lastTool?: string;
-  pendingClarification?: string;
+  /** Structured pending ask_clarification (or legacy string). */
+  pendingClarification?: PendingClarification | string;
+  /** ISO YYYY-MM-DD (Europe/Berlin) of the day the last briefing/slot answer covered. */
+  lastDate?: string;
+  /** How many clarify questions asked for the current request (avoid loops). */
+  clarifyCount?: number;
+  /** Last clarify question text (for loop detection). */
+  lastClarifyQuestion?: string;
 }
 
 export interface TurnContextContact {
@@ -109,18 +120,21 @@ function weekdayShortForIso(isoDate: string, tz: string): string {
   return localPartsInTz(new Date(Date.UTC(y!, m! - 1, d!, 12, 0, 0)), tz).weekday;
 }
 
-/** 14-day date table so the model never computes dates itself. */
+/** Date table today−2 … +7 so the model never computes dates itself. */
 export function buildDateTable(now: Date, tz: string = DEFAULT_TZ): string[] {
   const todayIso = localDateInTz(now, tz);
   const lines: string[] = [];
-  for (let i = 0; i < 14; i++) {
+  for (let i = -2; i <= 7; i++) {
     const iso = addDaysToIsoDate(todayIso, i);
     const wd = weekdayShortForIso(iso, tz);
     const label = formatDayLabel(iso, wd);
     let tag = "";
-    if (i === 0) tag = " = today";
-    else if (i === 1) tag = " = tomorrow";
-    else if (i === 7) tag = " = next week (same weekday)";
+    if (i === -2) tag = " = vorgestern / day before yesterday";
+    else if (i === -1) tag = " = gestern / yesterday";
+    else if (i === 0) tag = " = today / heute";
+    else if (i === 1) tag = " = tomorrow / morgen";
+    else if (i === 2) tag = " = day after tomorrow / übermorgen";
+    else tag = ` = ${wd}`;
     lines.push(`${label} (${iso})${tag}`);
   }
   return lines;
@@ -277,12 +291,29 @@ function buildFocusLines(
     lines.push("Focused event: none");
   }
 
-  lines.push(
-    focus.pendingClarification
-      ? `Pending question: ${focus.pendingClarification}`
-      : "Pending question: none",
-  );
+  if (focus.pendingClarification) {
+    if (typeof focus.pendingClarification === "string") {
+      lines.push(`Pending question: ${focus.pendingClarification}`);
+    } else {
+      const p = focus.pendingClarification;
+      const optLine = p.options.map((o) => `${o.label} [${o.value}]`).join("; ");
+      lines.push(
+        `Pending question: ${p.question}${p.missingSlot ? ` (slot=${p.missingSlot})` : ""}${p.forTool ? ` → ${p.forTool}` : ""}`,
+      );
+      if (optLine) lines.push(`Pending options: ${optLine}`);
+    }
+  } else {
+    lines.push("Pending question: none");
+  }
   lines.push(focus.lastTool ? `Last action: ${focus.lastTool}` : "Last action: none");
+  if (focus.lastDate && /^\d{4}-\d{2}-\d{2}$/.test(focus.lastDate)) {
+    const wd = weekdayShortForIso(focus.lastDate, input.timeZone ?? DEFAULT_TZ);
+    lines.push(
+      `Last day discussed: ${formatDayLabel(focus.lastDate, wd)} (${focus.lastDate})`,
+    );
+  } else {
+    lines.push("Last day discussed: none");
+  }
   return lines;
 }
 

@@ -78,6 +78,7 @@ describe("tool registry", () => {
     const names = TOOL_REGISTRY.map((t) => t.name).sort();
     expect(names).toEqual(
       [
+        "ask_clarification",
         "create_meeting",
         "daily_briefing",
         "draft_reply",
@@ -85,7 +86,9 @@ describe("tool registry", () => {
         "find_free_slots",
         "general_chat",
         "list_conflicts",
+        "move_meeting",
         "read_email",
+        "recap",
         "search_email",
         "set_reminder",
         "track_reply",

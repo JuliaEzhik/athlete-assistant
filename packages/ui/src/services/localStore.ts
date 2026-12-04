@@ -231,6 +231,11 @@ export class LocalInboxStore {
     return [...this.lessons];
   }
 
+  deleteLesson(id: string): void {
+    this.lessons = this.lessons.filter((l) => l.id !== id);
+    this.emit();
+  }
+
   retrieveLessonsFor(query: string, limit = 5): LessonDoc[] {
     return retrieveLessons(this.lessons, query, { limit });
   }

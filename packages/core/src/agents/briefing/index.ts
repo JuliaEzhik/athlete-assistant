@@ -6,7 +6,7 @@ import type { SpecialistResult } from "../types.ts";
 
 export const BRIEFING_SYSTEM_PROMPT = [
   "You are Iselle's Briefing specialist.",
-  "You may only use: daily_briefing and meeting prep (general_chat with meeting-brief intent).",
+  "You may only use: daily_briefing, recap, and meeting prep (general_chat with meeting-brief intent).",
   "Never schedule meetings or send mail.",
 ].join(" ");
 
@@ -25,11 +25,14 @@ export function runBriefingSpecialist(
   const out = runToolHandler(tool, args, ctx, effectiveText);
   return {
     agent: "briefing",
-    tool,
+    tool: out.toolUsed ?? tool,
     text: out.message.text,
     sources: out.message.sources ?? [],
     actionCards: stampCards(out.actionCards, "briefing"),
     meetingIntake: out.meetingIntake,
+    briefingDate: out.briefingDate,
+    pendingClarification: out.pendingClarification,
+    clarifyOptions: out.message.clarifyOptions,
   };
 }
 

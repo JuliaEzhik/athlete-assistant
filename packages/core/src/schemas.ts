@@ -217,6 +217,12 @@ export interface ActionCard {
   viaAgent?: "scheduler" | "mail" | "briefing";
 }
 
+/** Tappable clarification choice in chat. */
+export interface ClarifyOption {
+  label: string;
+  value: string;
+}
+
 /** Assistant chat turn (stored under chats/{id}/messages). */
 export interface ChatMessageContent {
   role: ChatRole;
@@ -227,4 +233,6 @@ export interface ChatMessageContent {
   actionCards?: ActionCard[];
   /** Optional context the Ask button attached (message/event/follow-up id). */
   contextRef?: string;
+  /** ask_clarification options rendered as tappable buttons. */
+  clarifyOptions?: ClarifyOption[];
 }

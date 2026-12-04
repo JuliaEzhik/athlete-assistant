@@ -37,6 +37,10 @@ export interface AssistantContext {
   timeZone?: string;
   /** Per-specialist rules from Teacher (users/{uid}/agentMemory). */
   agentMemory?: AgentMemoryMap | null;
+  /** Optional conversation focus (clarifyCount, pending, lastDate). */
+  focus?: import("./context/buildTurnContext.ts").ConversationFocus;
+  /** Optional open tasks for recap Deadlines (users/{uid}/tasks). */
+  tasks?: Array<{ id: string; title: string; due?: string; done?: boolean }>;
 }
 
 export interface AssistantTurnResult {
@@ -67,4 +71,17 @@ export interface AssistantTurnResult {
    * Built every turn for the route trace / future LLM system prompt — does not change routing yet.
    */
   turnContext?: string;
+  /** ISO YYYY-MM-DD covered by a successful daily_briefing (for conversation lastDate). */
+  briefingDate?: string;
+  /** Structured pending clarification to persist in conversation state. */
+  pendingClarification?: import("./context/clarifyTypes.ts").PendingClarification;
+  /** Lesson to record after a resolved clarification (UI / localStore). */
+  lessonToRecord?: {
+    utterance: string;
+    wrongOrAmbiguous?: string;
+    resolvedTool?: string;
+    resolvedArgs?: Record<string, unknown>;
+    note?: string;
+    kind?: "routing" | "clarify" | "reject" | "edit" | "style";
+  };
 }

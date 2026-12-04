@@ -3,7 +3,7 @@
  * Shape mirrors users/{uid}/lessons/{id}. Retrieval is cheap token overlap.
  */
 
-export type LessonKind = "routing" | "style" | "edit" | "reject";
+export type LessonKind = "routing" | "style" | "edit" | "reject" | "clarify";
 
 export interface LessonDoc {
   id: string;

@@ -186,7 +186,10 @@ export async function routeAndRunAssistantTurn(
   }
 
   // Offline regex fallback
-  const fallback = regexRouteIntent(text, { contextRef: ctx.contextRef });
+  const fallback = regexRouteIntent(text, {
+    contextRef: ctx.contextRef,
+    now: ctx.now,
+  });
   const validated = validateToolArgs(fallback.tool, fallback.args);
   if (!validated.ok) {
     const q = clarifyingQuestion(fallback.tool, validated.missing);

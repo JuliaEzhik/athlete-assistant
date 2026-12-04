@@ -6,11 +6,12 @@ export const SPECIALIST_ALLOWLIST: Record<SpecialistId, readonly ToolName[]> = {
   scheduler: [
     "find_free_slots",
     "create_meeting",
+    "move_meeting",
     "list_conflicts",
     "set_reminder",
   ],
   mail: ["search_email", "draft_reply", "read_email", "track_reply", "find_contact"],
-  briefing: ["daily_briefing", "general_chat"],
+  briefing: ["daily_briefing", "recap", "general_chat"],
 } as const;
 
 /**

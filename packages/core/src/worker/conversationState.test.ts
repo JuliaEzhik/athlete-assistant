@@ -26,7 +26,13 @@ describe("conversationState", () => {
 
   it("updates focus from mail tools and clears pending clarify after success", () => {
     const next = nextConversationState(
-      { pendingClarification: "Which email?" },
+      {
+        pendingClarification: {
+          question: "Which email?",
+          options: [{ label: "Apex", value: APEX }],
+        },
+        lastDate: "2026-12-04",
+      },
       {
         toolUsed: "read_email",
         routeSource: "regex",
@@ -36,6 +42,21 @@ describe("conversationState", () => {
     expect(next.focusedMessageId).toBe(APEX);
     expect(next.lastTool).toBe("read_email");
     expect(next.pendingClarification).toBeUndefined();
+    expect(next.lastDate).toBe("2026-12-04");
+  });
+
+  it("stores briefingDate as lastDate", () => {
+    const next = nextConversationState(
+      undefined,
+      {
+        toolUsed: "daily_briefing",
+        routeSource: "regex",
+        message: { role: "assistant", text: "Tomorrow · Fri 4 Dec\n\nSchedule", sources: [] },
+        briefingDate: "2026-12-04",
+      },
+    );
+    expect(next.lastTool).toBe("daily_briefing");
+    expect(next.lastDate).toBe("2026-12-04");
   });
 
   it("routes focused follow-ups to read_email (eval group 12)", () => {

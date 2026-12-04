@@ -44,6 +44,13 @@ export const DailyBriefingArgs = z.object({
   date: z.string().optional(),
 });
 
+export const RecapArgs = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
+  /** Optional focus: "deadlines" puts Deadlines first. */
+  focus: z.string().optional(),
+});
+
 export const ListConflictsArgs = z.object({
   range: z.string().optional(),
 });
@@ -63,17 +70,42 @@ export const FindContactArgs = z.object({
   query: z.string().min(1),
 });
 
+export const MoveMeetingArgs = z.object({
+  eventId: z.string().optional(),
+  newTime: z.string().optional(),
+  titleHint: z.string().optional(),
+});
+
+export const AskClarificationArgs = z.object({
+  question: z.string().min(1),
+  options: z
+    .array(
+      z.object({
+        label: z.string().min(1),
+        value: z.string().min(1),
+      }),
+    )
+    .min(2)
+    .max(3),
+  best_guess: z.string().optional(),
+  missing_slot: z.string().optional(),
+  for_tool: z.string().optional(),
+});
+
 export const TOOL_ZOD: Record<ToolName, z.ZodTypeAny> = {
   find_free_slots: FindFreeSlotsArgs,
   create_meeting: CreateMeetingArgs,
+  move_meeting: MoveMeetingArgs,
   set_reminder: SetReminderArgs,
   search_email: SearchEmailArgs,
   draft_reply: DraftReplyArgs,
   read_email: ReadEmailArgs,
   daily_briefing: DailyBriefingArgs,
+  recap: RecapArgs,
   list_conflicts: ListConflictsArgs,
   track_reply: TrackReplyArgs,
   find_contact: FindContactArgs,
+  ask_clarification: AskClarificationArgs,
   general_chat: GeneralChatArgs,
 };
 
@@ -84,9 +116,12 @@ export type SearchEmailArgsT = z.infer<typeof SearchEmailArgs>;
 export type DraftReplyArgsT = z.infer<typeof DraftReplyArgs>;
 export type ReadEmailArgsT = z.infer<typeof ReadEmailArgs>;
 export type DailyBriefingArgsT = z.infer<typeof DailyBriefingArgs>;
+export type RecapArgsT = z.infer<typeof RecapArgs>;
 export type ListConflictsArgsT = z.infer<typeof ListConflictsArgs>;
 export type TrackReplyArgsT = z.infer<typeof TrackReplyArgs>;
 export type FindContactArgsT = z.infer<typeof FindContactArgs>;
+export type MoveMeetingArgsT = z.infer<typeof MoveMeetingArgs>;
+export type AskClarificationArgsT = z.infer<typeof AskClarificationArgs>;
 export type GeneralChatArgsT = z.infer<typeof GeneralChatArgs>;
 
 export function validateToolArgs(

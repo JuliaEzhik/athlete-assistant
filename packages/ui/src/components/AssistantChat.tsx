@@ -509,11 +509,23 @@ export function AssistantChat({
         specialists: result.specialists,
       };
 
+      if (result.lessonToRecord) {
+        data.recordLesson({
+          utterance: result.lessonToRecord.utterance,
+          wrongTool: result.lessonToRecord.wrongOrAmbiguous,
+          rightTool: result.lessonToRecord.resolvedTool,
+          rightArgs: result.lessonToRecord.resolvedArgs,
+          note: result.lessonToRecord.note,
+          kind: result.lessonToRecord.kind === "clarify" ? "clarify" : "routing",
+        });
+      }
+
       setTurns((prev) => [...prev, assistantTurn]);
       chat.setConversationState((prev) =>
         nextConversationState(prev, result, {
           pinnedMessageId: pinnedRef,
           activeEmailId: askEmail?.messageId,
+          lastDate: result.briefingDate,
         }),
       );
       // Keep topic email context for iterative drafting; only clear one-shot seeds.
@@ -724,6 +736,25 @@ export function AssistantChat({
                 t.content.text
               )}
             </div>
+            {t.content.role === "assistant" &&
+              t.content.clarifyOptions &&
+              t.content.clarifyOptions.length > 0 && (
+                <div className="clarify-options" role="group" aria-label="Choices">
+                  {t.content.clarifyOptions.map((opt) => (
+                    <button
+                      key={`${opt.value}-${opt.label}`}
+                      type="button"
+                      className="clarify-option-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        void submit(opt.value);
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             {t.content.role === "assistant" && (
               <span className="model-badge" data-model="local" title="Hybrid AI routing">
                 LOCAL

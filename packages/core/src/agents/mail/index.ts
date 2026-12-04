@@ -25,11 +25,13 @@ export function runMailSpecialist(
   const out = runToolHandler(tool, args, ctx, userText);
   return {
     agent: "mail",
-    tool,
+    tool: out.toolUsed ?? tool,
     text: out.message.text,
     sources: out.message.sources ?? [],
     actionCards: stampCards(out.actionCards, "mail"),
     meetingIntake: out.meetingIntake,
+    pendingClarification: out.pendingClarification,
+    clarifyOptions: out.message.clarifyOptions,
   };
 }
 

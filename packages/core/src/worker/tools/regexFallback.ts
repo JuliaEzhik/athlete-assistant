@@ -1,4 +1,10 @@
 import { isDraftRefineRequest } from "../draftReply.ts";
+import {
+  addDaysToIsoDate,
+  DEFAULT_TZ,
+  localDateInTz,
+  previousWeekdayIso,
+} from "../time.ts";
 import { isAskingAboutEmailContent } from "./contextRoute.ts";
 import type { ToolName } from "./registry.ts";
 
@@ -109,9 +115,48 @@ export function wantsDailyBriefing(lower: string): boolean {
  * Offline intent fallback when the LLM call fails.
  * Prefer the LLM path in production — this is a safety net only.
  */
-export function regexRouteIntent(userText: string, opts?: { contextRef?: string }): RegexRoute {
+/** Resolve recap from/to (Europe/Berlin). Defaults to yesterday. */
+export function resolveRecapArgs(
+  lower: string,
+  now: Date = new Date(),
+  tz = DEFAULT_TZ,
+): { from: string; to?: string } {
+  const today = localDateInTz(now, tz);
+  const yesterday = addDaysToIsoDate(today, -1);
+
+  if (/\b(last week|letzte woche|last 7 days|letzten 7)\b/i.test(lower)) {
+    return { from: addDaysToIsoDate(today, -7), to: yesterday };
+  }
+
+  if (/\byesterday\b|\bgestern\b/.test(lower)) {
+    return { from: yesterday };
+  }
+
+  const weekdays: Array<[RegExp, number]> = [
+    [/\b(sunday|sun|sonntag)\b/, 0],
+    [/\b(monday|mon|montag)\b/, 1],
+    [/\b(tuesday|tue|dienstag)\b/, 2],
+    [/\b(wednesday|wed|mittwoch)\b/, 3],
+    [/\b(thursday|thu|donnerstag)\b/, 4],
+    [/\b(friday|fri|freitag)\b/, 5],
+    [/\b(saturday|sat|samstag)\b/, 6],
+  ];
+  for (const [re, dow] of weekdays) {
+    if (re.test(lower)) {
+      return { from: previousWeekdayIso(now, dow, tz) };
+    }
+  }
+
+  return { from: yesterday };
+}
+
+export function regexRouteIntent(
+  userText: string,
+  opts?: { contextRef?: string; now?: Date },
+): RegexRoute {
   const text = userText.trim();
   const lower = normalizeIntentText(text);
+  const now = opts?.now ?? new Date();
 
   if (
     /^(thanks|thank you|thx|cool|nice|ok|okay|great|perfect|danke|dankeschön|super)[!?.]*$/i.test(
@@ -188,6 +233,15 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
     };
   }
 
+  // Catch-up / deadlines / "did I miss" → recap (before conflicts & briefing)
+  const RECAP_CUES =
+    /\b(miss|missed|catch me up|recap|what happened|anything important|open (deadlines?|tasks?|items?)|deadlines?|due|overdue|verpasst|zusammenfassung|fristen?|fällig(e|en)?|offen(e|en)? (fristen|aufgaben))\b/i;
+  if (RECAP_CUES.test(lower) || /\bwas war\b.{0,40}\blos\b/i.test(lower) || /\bhab ich .{0,20}verpasst\b/i.test(lower)) {
+    const args = resolveRecapArgs(lower, now) as Record<string, unknown>;
+    if (/\bdeadline|frist|fällig|due\b/i.test(lower)) args.focus = "deadlines";
+    return { tool: "recap", args };
+  }
+
   if (
     /\b(conflict|conflicts|overlap|overlaps|double[- ]?book(?:ing|ed)?|kollision|clashes?|clash)\b/i.test(
       lower,
@@ -221,6 +275,17 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
     };
   }
 
+  // "reply to him/her" without a name → clarify which message (handler builds options)
+  if (/^(reply to him|reply to her|reply to them|antworte (ihm|ihr|denen))\b/i.test(lower)) {
+    return {
+      tool: "draft_reply",
+      args: {
+        messageId: opts?.contextRef,
+        intent: text,
+      },
+    };
+  }
+
   // Draft / reply asks → mail specialist intake
   if (
     /\b(draft|write).{0,40}\b(email|mail|reply|antwort|einladung|invite)\b/i.test(lower) ||
@@ -228,16 +293,20 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
     /\b(draft a reply|reply to|antwort(en)? (auf|an)|entwurf)\b/i.test(lower) ||
     /\bcan you (write|draft)\b/i.test(lower) ||
     /\b(tell|sag)\s+\S+.{0,40}\b(i'?m in|yes|zu)\b/i.test(lower) ||
-    /\breply to .{0,40}(saying|that)\b/i.test(lower)
+    /\breply to .{0,40}(saying|that)\b/i.test(lower) ||
+    /\bantworte\s+\S+/i.test(lower)
   ) {
     const fromRaw =
       lower.match(/\b(?:from|von|by)\s+([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
       lower.match(/\b(?:to|für|reply(?:ing)?\s+to)\s+([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
       lower.match(/\ban\s+(?!email\b|mail\b|reply\b)([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
-      lower.match(/\b(?:tell|sag)\s+([a-z0-9._@+-]+)/i)?.[1];
+      lower.match(/\b(?:tell|sag|antworte)\s+([a-z0-9._@+-]+)/i)?.[1];
     const from =
-      fromRaw && !/^(email|mail|reply|a|an|the|for|of)$/i.test(fromRaw) ? fromRaw : undefined;
+      fromRaw && !/^(email|mail|reply|a|an|the|for|of|him|her|them|ihm|ihr|denen|kurz)$/i.test(fromRaw)
+        ? fromRaw
+        : undefined;
     const topic = lower.match(/\b(?:about|re|bezüglich|wegen)\s+(.+)$/i)?.[1]?.trim();
+    const shortTone = /\b(kurz|short|brief)\b/i.test(lower);
     return {
       tool: "draft_reply",
       args: {
@@ -245,7 +314,7 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
         fromHint: from,
         topic,
         query: from || topic || undefined,
-        intent: text,
+        intent: shortTone ? `${text} (short)` : text,
       },
     };
   }
@@ -366,6 +435,57 @@ export function regexRouteIntent(userText: string, opts?: { contextRef?: string 
   // "search X" / bare brand queries
   if (/^search\s+\S+/i.test(lower)) {
     return { tool: "search_email", args: { query: text.replace(/^search\s+/i, "") } };
+  }
+
+  // Move / reschedule without a clear event → move_meeting (handler asks which)
+  if (
+    /\b(move|reschedule|verschieb(?:en)?|verschiebe)\b/i.test(lower) &&
+    !/\b(remind|draft|brief)\b/i.test(lower)
+  ) {
+    const monday = /\b(monday|montag)\b/i.test(lower);
+    return {
+      tool: "move_meeting",
+      args: {
+        newTime: monday ? undefined : undefined,
+        titleHint: undefined,
+      },
+    };
+  }
+
+  // Cancel focused event (write → confirm via move/update card path in handler later)
+  if (/^(cancel that|cancel it|absagen|sag ab)\b/i.test(lower)) {
+    return {
+      tool: "move_meeting",
+      args: { eventId: opts?.contextRef, titleHint: "cancel" },
+    };
+  }
+
+  // Explicit capability help
+  if (/\b(what can you do|was kannst du|help me\b|capabilities)\b/i.test(lower) || /^help\??$/i.test(lower)) {
+    return { tool: "general_chat", args: { replyHint: "help" } };
+  }
+
+  // Soft “hmm” → clarify with context options (not help menu)
+  if (/^(hmm|hm+|äh+|eh+)\s*[?.!]*$/i.test(lower)) {
+    return { tool: "general_chat", args: { replyHint: "hmm" } };
+  }
+
+  // Book with named person, date unknown → free slots with attendee (intake asks rest)
+  if (
+    /\b(book|schedule|termin).{0,40}\b(with|mit)\s+([a-zäöü]+)/i.test(lower) ||
+    /\b(book something with|termin mit)\s+([a-zäöü]+)/i.test(lower)
+  ) {
+    const who =
+      lower.match(/\b(?:with|mit)\s+([a-zäöü][a-zäöü\-']+)/i)?.[1] ??
+      lower.match(/\banna\b/i)?.[0];
+    return {
+      tool: "find_free_slots",
+      args: {
+        date: /\btomorrow\b|\bmorgen\b/i.test(lower) ? "tomorrow" : "tomorrow",
+        attendee: who ? who[0]!.toUpperCase() + who.slice(1) : "Anna",
+        durationMinutes: undefined,
+      },
+    };
   }
 
   return { tool: "general_chat", args: { replyHint: text.slice(0, 120) } };

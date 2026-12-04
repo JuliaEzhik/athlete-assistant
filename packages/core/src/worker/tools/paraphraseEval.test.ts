@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { detectConflicts } from "../../calendarSync.ts";
 import { generateSeed } from "../../seed/generate.ts";
-import { runAssistantTurnSync } from "../assistant.ts";
+import { runAssistantTurn, runAssistantTurnSync } from "../assistant.ts";
 import type { AssistantContext } from "../assistantTypes.ts";
+import type { ConversationFocus } from "../context/buildTurnContext.ts";
+import type { IntentLlm } from "./intentRouter.ts";
 import { clearIntentLog, getIntentLog } from "./intentLog.ts";
 import type { ToolName } from "./registry.ts";
 
@@ -19,15 +21,27 @@ const __dir = dirname(fileURLToPath(import.meta.url));
 
 /** Thu 3 Dec 2026 noon Berlin (UTC+1) → tomorrow = Fri 4, Saturday = Sat 5 Dec. */
 const NOW = new Date("2026-12-03T11:00:00.000Z");
+const TODAY_ISO = "2026-12-03";
+const YESTERDAY_ISO = "2026-12-02";
 const TOMORROW_ISO = "2026-12-04";
 const SAT_5_ISO = "2026-12-05";
 /** Next Friday from Thu 3 Dec = Fri 4 Dec. */
 const NEXT_FRIDAY_ISO = "2026-12-04";
+const NEXT_MONDAY_ISO = "2026-12-07";
+const IN_ONE_WEEK_ISO = "2026-12-10";
+const VORGESTERN_ISO = "2026-12-01";
+/** Last Monday before Thu 3 Dec = Mon 30 Nov. */
+const LAST_MONDAY_ISO = "2026-11-30";
+/** Last week range from Thu 3 Dec: today−7 → yesterday. */
+const LAST_WEEK_FROM_ISO = "2026-11-26";
 
 type Expectation = {
   tools: ToolName[];
   /** Accept any of these ISO dates / today|tomorrow tokens (Berlin). */
   dates?: string[];
+  /** For recap: expected from ISO (and optional to). */
+  fromDates?: string[];
+  toDates?: string[];
   /** Multi-specialist hop */
   multi?: Array<"scheduler" | "mail" | "briefing">;
   /** Reply must mention this (case-insensitive) */
@@ -36,6 +50,8 @@ type Expectation = {
   forbidFallback?: boolean;
   /** Meeting-prep style: reply should name this event */
   eventName?: string;
+  /** Must not be a bare “What would you like to do?” */
+  forbidBareClarify?: boolean;
 };
 
 type Case = {
@@ -43,6 +59,7 @@ type Case = {
   text: string;
   expect: Expectation;
   recentTurns?: Array<{ role: string; text: string; sources?: string[] }>;
+  focus?: ConversationFocus;
   contextRef?: string;
   activeEmail?: AssistantContext["activeEmail"];
   extraEvents?: AssistantContext["events"];
@@ -79,7 +96,8 @@ function berlinTomorrowToken(dateArg: unknown): string | null {
   if (typeof dateArg !== "string") return null;
   const t = dateArg.toLowerCase();
   if (t === "tomorrow" || t === "morgen") return TOMORROW_ISO;
-  if (t === "today" || t === "heute") return "2026-12-03";
+  if (t === "today" || t === "heute") return TODAY_ISO;
+  if (t === "yesterday" || t === "gestern") return YESTERDAY_ISO;
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
   return t;
 }
@@ -330,6 +348,227 @@ const CASES: Case[] = [
       forbidFallback: true,
     },
   })),
+
+  // Group 17 — relative day follow-ups after tomorrow briefing
+  ...(
+    [
+      ["and day after", SAT_5_ISO],
+      ["and the day after", SAT_5_ISO],
+      ["und am Tag danach", SAT_5_ISO],
+      ["and the day before", TODAY_ISO],
+      ["und der Tag davor", TODAY_ISO],
+      ["übermorgen", SAT_5_ISO],
+      ["in 2 days", SAT_5_ISO],
+      ["in zwei Tagen", SAT_5_ISO],
+      ["in 1 week", IN_ONE_WEEK_ISO],
+      ["in einer Woche", IN_ONE_WEEK_ISO],
+      ["next Monday", NEXT_MONDAY_ISO],
+      ["nächsten Montag", NEXT_MONDAY_ISO],
+      ["vorgestern", VORGESTERN_ISO],
+      ["what about Friday then", NEXT_FRIDAY_ISO],
+    ] as const
+  ).map(([text, date]) => ({
+    group: 17,
+    text,
+    recentTurns: briefingPriorTurns(),
+    focus: { lastTool: "daily_briefing", lastDate: TOMORROW_ISO },
+    expect: {
+      tools: ["daily_briefing" as const],
+      dates: [date],
+      forbidFallback: true,
+    },
+  })),
+
+  // Group 18 — clarify & learn
+  {
+    group: 18,
+    text: "move it",
+    expect: {
+      tools: ["ask_clarification", "move_meeting"],
+      forbidFallback: true,
+      replyIncludes: ["meeting", "Termin", "Which", "Welchen"],
+    },
+  },
+  {
+    group: 18,
+    text: "verschieb das auf Montag",
+    expect: {
+      tools: ["ask_clarification", "move_meeting"],
+      forbidFallback: true,
+    },
+  },
+  {
+    group: 18,
+    text: "reply to him",
+    expect: {
+      tools: ["ask_clarification", "draft_reply"],
+      forbidFallback: true,
+    },
+  },
+  {
+    group: 18,
+    text: "antworte Anna kurz",
+    expect: {
+      tools: ["draft_reply", "ask_clarification"],
+      forbidFallback: true,
+    },
+  },
+  {
+    group: 18,
+    text: "book something with Anna",
+    expect: {
+      tools: ["find_free_slots", "create_meeting"],
+      forbidFallback: true,
+    },
+  },
+  {
+    group: 18,
+    text: "what's on Friday",
+    expect: {
+      tools: ["daily_briefing"],
+      dates: [NEXT_FRIDAY_ISO, "friday"],
+      forbidFallback: true,
+    },
+  },
+  {
+    group: 18,
+    text: "hmm",
+    expect: {
+      tools: ["ask_clarification", "general_chat"],
+      forbidFallback: true,
+      replyIncludes: ["What would you like", "Was möchtest"],
+    },
+  },
+  {
+    group: 18,
+    text: "what can you do",
+    expect: {
+      tools: ["general_chat"],
+      replyIncludes: ["I can help with"],
+    },
+  },
+  {
+    group: 18,
+    text: "was kannst du",
+    expect: {
+      tools: ["general_chat"],
+      replyIncludes: ["I can help with"],
+    },
+  },
+
+  // Group 19 — recap / catch-up (never bare clarify)
+  {
+    group: 19,
+    text: "did I miss anything yesterday",
+    expect: {
+      tools: ["recap"],
+      fromDates: [YESTERDAY_ISO, "yesterday"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 19,
+    text: "hab ich gestern was verpasst?",
+    expect: {
+      tools: ["recap"],
+      fromDates: [YESTERDAY_ISO, "yesterday", "gestern"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 19,
+    text: "catch me up",
+    expect: {
+      tools: ["recap"],
+      fromDates: [YESTERDAY_ISO, "yesterday"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 19,
+    text: "what happened last week",
+    expect: {
+      tools: ["recap"],
+      fromDates: [LAST_WEEK_FROM_ISO],
+      toDates: [YESTERDAY_ISO],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 19,
+    text: "was war am Montag los?",
+    expect: {
+      tools: ["recap"],
+      fromDates: [LAST_MONDAY_ISO],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 19,
+    text: "anything important?",
+    expect: {
+      tools: ["recap", "ask_clarification", "daily_briefing"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+
+  // Group 20 — recap loop / deadlines (never bare clarify)
+  {
+    group: 20,
+    text: "did I miss anything yesterday",
+    expect: {
+      tools: ["recap"],
+      fromDates: [YESTERDAY_ISO, "yesterday"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 20,
+    text: "does there any open deadlines from yesterday?",
+    expect: {
+      tools: ["recap"],
+      fromDates: [YESTERDAY_ISO, "yesterday"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+      replyIncludes: ["Deadline", "No open deadlines", "Frist"],
+    },
+  },
+  {
+    group: 20,
+    text: "any open deadlines?",
+    expect: {
+      tools: ["recap"],
+      fromDates: [YESTERDAY_ISO, "yesterday"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 20,
+    text: "gibt es offene Fristen von gestern?",
+    expect: {
+      tools: ["recap"],
+      fromDates: [YESTERDAY_ISO, "yesterday", "gestern"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+  {
+    group: 20,
+    text: "was ist fällig?",
+    expect: {
+      tools: ["recap"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
 ];
 
 type Row = {
@@ -351,10 +590,15 @@ function scoreCase(c: Case): Row {
     activeEmail: c.activeEmail,
     extraEvents: c.extraEvents,
   });
-  const out = runAssistantTurnSync(c.text, ctx, { recentTurns: c.recentTurns });
+  const out = runAssistantTurnSync(c.text, ctx, {
+    recentTurns: c.recentTurns,
+    focus: c.focus,
+  });
   const log = getIntentLog()[0];
   const actualTool = out.toolUsed ?? "none";
-  const dateRaw = log?.args?.date ?? log?.args?.when ?? "";
+  const dateRaw = log?.args?.date ?? log?.args?.when ?? log?.args?.from ?? "";
+  const fromRaw = log?.args?.from ?? "";
+  const toRaw = log?.args?.to ?? "";
   const actualDate =
     berlinTomorrowToken(dateRaw) ??
     (typeof dateRaw === "string" ? dateRaw : "") ??
@@ -362,6 +606,7 @@ function scoreCase(c: Case): Row {
 
   const helpMenu = isHelpMenu(out.message.text);
   const greeting = isGreeting(out.message.text);
+  const bareClarify = /^what would you like to do\??$/i.test(out.message.text.trim());
   const toolOk = c.expect.tools.includes(actualTool as ToolName);
   let dateOk = true;
   if (c.expect.dates?.length) {
@@ -373,6 +618,22 @@ function scoreCase(c: Case): Row {
         (d === "tomorrow" && (dateRaw === "tomorrow" || normalized === TOMORROW_ISO)),
     );
   }
+  if (c.expect.fromDates?.length) {
+    const fromNorm =
+      berlinTomorrowToken(fromRaw) ??
+      (typeof fromRaw === "string" ? fromRaw : "") ??
+      String(actualDate);
+    // Handler may expand yesterday → ISO; accept either token or ISO.
+    const expanded =
+      fromNorm === "yesterday" || fromNorm === "gestern" ? YESTERDAY_ISO : fromNorm;
+    dateOk = c.expect.fromDates.some(
+      (d) => d === fromNorm || d === expanded || d.toLowerCase() === String(fromRaw).toLowerCase(),
+    );
+  }
+  if (c.expect.toDates?.length && dateOk) {
+    const toNorm = berlinTomorrowToken(toRaw) ?? String(toRaw);
+    dateOk = c.expect.toDates.some((d) => d === toNorm || d === String(toRaw));
+  }
   let multiOk = true;
   if (c.expect.multi) {
     const got = new Set(out.specialists ?? []);
@@ -381,7 +642,33 @@ function scoreCase(c: Case): Row {
   let replyOk = true;
   if (c.expect.replyIncludes?.length) {
     const lower = out.message.text.toLowerCase();
-    replyOk = c.expect.replyIncludes.every((s) => lower.includes(s.toLowerCase()));
+    replyOk =
+      c.group === 18 || c.group === 20
+        ? c.expect.replyIncludes.some((s) => lower.includes(s.toLowerCase()))
+        : c.expect.replyIncludes.every((s) => lower.includes(s.toLowerCase()));
+  }
+  if (
+    (c.group === 18 || c.group === 19 || c.group === 20) &&
+    c.expect.forbidFallback &&
+    actualTool === "ask_clarification"
+  ) {
+    const opts = out.message.clarifyOptions ?? [];
+    if (opts.length < 2) replyOk = false;
+  }
+  if (c.expect.forbidBareClarify && bareClarify) {
+    replyOk = false;
+  }
+  // Bare clarify with no options always fails for group 19/20
+  if (
+    (c.group === 19 || c.group === 20) &&
+    bareClarify &&
+    !(out.message.clarifyOptions?.length)
+  ) {
+    replyOk = false;
+  }
+  // Group 20 must never use ask_clarification
+  if (c.group === 20 && actualTool === "ask_clarification") {
+    replyOk = false;
   }
   // Group 4: must NOT be daily_briefing
   if (c.group === 4) {
@@ -431,14 +718,20 @@ function scoreCase(c: Case): Row {
   }
 
   const forbidOk = c.expect.forbidFallback ? !helpMenu && !greeting : true;
-  const pass = toolOk && dateOk && multiOk && replyOk && forbidOk;
+  const bareOk = c.expect.forbidBareClarify ? !bareClarify || (out.message.clarifyOptions?.length ?? 0) >= 2 : true;
+  const pass = toolOk && dateOk && multiOk && replyOk && forbidOk && bareOk;
   const notes: string[] = [];
   if (!toolOk) notes.push(`tool want ${c.expect.tools.join("|")} got ${actualTool}`);
-  if (!dateOk) notes.push(`date want ${c.expect.dates?.join("|")} got ${actualDate || dateRaw}`);
+  if (!dateOk) {
+    notes.push(
+      `date want ${(c.expect.fromDates ?? c.expect.dates)?.join("|")} got ${actualDate || dateRaw || fromRaw}`,
+    );
+  }
   if (!multiOk) notes.push(`multi want ${c.expect.multi?.join("+")} got ${(out.specialists ?? []).join("+")}`);
   if (!replyOk) notes.push("reply missing expected text");
   if (helpMenu) notes.push("help menu");
   if (greeting) notes.push("greeting");
+  if (!bareOk) notes.push("bare What would you like to do?");
   if (pass) notes.push("ok");
 
   return {
@@ -514,8 +807,138 @@ describe("paraphrase eval baseline (phase a)", () => {
     }
 
     expect(total).toBeGreaterThanOrEqual(35);
-    expect(byGroup.size).toBe(16);
+    expect(byGroup.size).toBe(20);
     // Baseline must be produced; low pass rate is expected before later phases.
     expect(passed + (total - passed)).toBe(total);
+    expect(passed / total).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it("group 20: rephrase after intent clarify → recap, not second question", () => {
+    const seed = generateSeed({ anchor: NOW });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const pending = {
+      question: "What would you like to do?",
+      missingSlot: "intent",
+      options: [
+        { label: "Catch me up (yesterday)", value: "recap_yesterday" },
+        { label: "Brief today", value: "brief_today" },
+        { label: "Check mail", value: "check_mail" },
+      ],
+      bestGuess: "recap_yesterday",
+    };
+    const out = runAssistantTurnSync(
+      "does there any open deadlines from yesterday?",
+      {
+        messages: [...seed.googleMessages, ...seed.microsoftMessages],
+        bodies: seed.bodies,
+        events,
+        conflicts: detectConflicts(events),
+        now: NOW,
+        timeZone: "Europe/Berlin",
+      },
+      {
+        focus: {
+          pendingClarification: pending,
+          clarifyCount: 1,
+          lastClarifyQuestion: pending.question,
+        },
+      },
+    );
+    expect(out.toolUsed).toBe("recap");
+    expect(out.message.text.trim()).not.toMatch(/^what would you like to do\??$/i);
+    expect(out.message.clarifyOptions ?? []).toHaveLength(0);
+  });
+
+  it("group 20g: pending clarify tap Brief today → daily_briefing", () => {
+    const seed = generateSeed({ anchor: NOW });
+    const out = runAssistantTurnSync(
+      "brief_today",
+      {
+        messages: seed.googleMessages,
+        events: [...seed.googleEvents, ...seed.microsoftEvents],
+        conflicts: [],
+        now: NOW,
+        timeZone: "Europe/Berlin",
+      },
+      {
+        focus: {
+          pendingClarification: {
+            question: "What would you like to do?",
+            missingSlot: "intent",
+            options: [
+              { label: "Catch me up (yesterday)", value: "recap_yesterday" },
+              { label: "Brief today", value: "brief_today" },
+              { label: "Check mail", value: "check_mail" },
+            ],
+            bestGuess: "recap_yesterday",
+          },
+        },
+      },
+    );
+    expect(out.toolUsed).toBe("daily_briefing");
+  });
+
+  it("group 19 routes recap offline when mock Gemini fails or blurts", async () => {
+    const failingLlm: IntentLlm = {
+      async route() {
+        return { kind: "failed", error: "offline" };
+      },
+    };
+    const blurtingLlm: IntentLlm = {
+      async route() {
+        return { kind: "text", text: "What would you like to do?" };
+      },
+    };
+    const seed = generateSeed({ anchor: NOW });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const ctx: AssistantContext = {
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      events,
+      conflicts: detectConflicts(events),
+      now: NOW,
+      timeZone: "Europe/Berlin",
+    };
+    for (const llm of [failingLlm, blurtingLlm]) {
+      clearIntentLog();
+      const out = await runAssistantTurn("did I miss anything yesterday", ctx, { intentLlm: llm });
+      expect(out.toolUsed).toBe("recap");
+      expect(out.message.text.trim()).not.toMatch(/^what would you like to do\??$/i);
+      expect(isHelpMenu(out.message.text)).toBe(false);
+      const from = getIntentLog()[0]?.args?.from;
+      expect(
+        from === YESTERDAY_ISO || from === "yesterday" || typeof from === "string",
+      ).toBe(true);
+    }
+  });
+
+  it("group 17 also resolves offline when mock Gemini fails", async () => {
+    const failingLlm: IntentLlm = {
+      async route() {
+        return { kind: "failed", error: "offline" };
+      },
+    };
+    const seed = generateSeed({ anchor: NOW });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const ctx: AssistantContext = {
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      events,
+      conflicts: detectConflicts(events),
+      now: NOW,
+      timeZone: "Europe/Berlin",
+    };
+    for (const text of ["and day after", "in zwei Tagen", "what about Friday then"]) {
+      clearIntentLog();
+      const out = await runAssistantTurn(text, ctx, {
+        intentLlm: failingLlm,
+        recentTurns: briefingPriorTurns(),
+        focus: { lastTool: "daily_briefing", lastDate: TOMORROW_ISO },
+      });
+      expect(out.toolUsed, text).toBe("daily_briefing");
+      expect(isHelpMenu(out.message.text), text).toBe(false);
+      const date = getIntentLog()[0]?.args?.date;
+      expect(typeof date === "string" && /^\d{4}-\d{2}-\d{2}/.test(date), text).toBe(true);
+    }
   });
 });

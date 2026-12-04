@@ -57,6 +57,7 @@ export interface MockDataApi extends MockDataset {
     kind: AgentFeedbackKind;
   }) => AgentFeedbackDoc;
   recordLesson: (input: NewLessonInput) => LessonDoc;
+  deleteLesson: (id: string) => void;
   recordStyleEdit: (input: { before: string; after: string; note?: string }) => void;
   deleteLearnedRule: (
     opts: { kind: "memory"; ruleId: string } | { kind: "agent"; agent: AgentMemoryAgent; ruleId: string },
@@ -123,6 +124,8 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
     [store],
   );
 
+  const deleteLesson = useCallback((id: string) => store.deleteLesson(id), [store]);
+
   const recordStyleEdit = useCallback(
     (input: { before: string; after: string; note?: string }) => store.recordStyleEdit(input),
     [store],
@@ -174,6 +177,7 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
       runTeacherPass,
       recordFeedback,
       recordLesson,
+      deleteLesson,
       recordStyleEdit,
       deleteLearnedRule,
       rescheduleEvent,
@@ -195,6 +199,7 @@ export function MockDataProvider({ children }: { children: ReactNode }) {
       runTeacherPass,
       recordFeedback,
       recordLesson,
+      deleteLesson,
       recordStyleEdit,
       deleteLearnedRule,
       rescheduleEvent,

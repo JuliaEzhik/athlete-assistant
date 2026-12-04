@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { IntentLlm } from "@chief/core";
 import { useChief } from "./ChiefProvider.tsx";
 import { createFirebaseIntentLlm } from "../services/firebaseAiIntentLlm.ts";
@@ -30,6 +30,15 @@ export function IntentLlmProvider({
       return null;
     }
   }, [services, authMode, enabled]);
+
+  const logged = useRef(false);
+  useEffect(() => {
+    if (logged.current) return;
+    logged.current = true;
+    if (import.meta.env?.DEV) {
+      console.log("[firebase] intentLlm=", llm ? "ready (not null)" : null, "enabled=", enabled);
+    }
+  }, [llm, enabled]);
 
   return <Ctx.Provider value={llm}>{children}</Ctx.Provider>;
 }

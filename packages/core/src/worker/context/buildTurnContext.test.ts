@@ -13,12 +13,14 @@ import { runAssistantTurnSync } from "../assistant.ts";
 const ANCHOR = new Date("2026-12-03T11:00:00.000Z"); // Thu 12:00 Berlin (CET)
 
 describe("buildTurnContext", () => {
-  it("builds a 14-day Berlin date table with today/tomorrow tags", () => {
+  it("builds a Berlin date table from vorgestern through +7 with relative tags", () => {
     const lines = buildDateTable(ANCHOR, "Europe/Berlin");
-    expect(lines).toHaveLength(14);
-    expect(lines[0]).toMatch(/Thu 3 Dec \(2026-12-03\) = today/);
-    expect(lines[1]).toMatch(/Fri 4 Dec \(2026-12-04\) = tomorrow/);
-    expect(lines[2]).toMatch(/Sat 5 Dec \(2026-12-05\)/);
+    expect(lines).toHaveLength(10);
+    expect(lines[0]).toMatch(/Tue 1 Dec \(2026-12-01\) = vorgestern/);
+    expect(lines[1]).toMatch(/Wed 2 Dec \(2026-12-02\) = gestern/);
+    expect(lines[2]).toMatch(/Thu 3 Dec \(2026-12-03\) = today/);
+    expect(lines[3]).toMatch(/Fri 4 Dec \(2026-12-04\) = tomorrow/);
+    expect(lines[4]).toMatch(/Sat 5 Dec \(2026-12-05\) = day after tomorrow/);
   });
 
   it("includes profile, calendar window, inbox, and focus", () => {
@@ -46,7 +48,11 @@ describe("buildTurnContext", () => {
         subject: seed.googleMessages[0]!.subject,
         from: seed.googleMessages[0]!.from,
       },
-      focus: { lastTool: "daily_briefing", pendingClarification: undefined },
+      focus: {
+        lastTool: "daily_briefing",
+        pendingClarification: undefined,
+        lastDate: "2026-12-04",
+      },
       people: [
         {
           names: ["Anna"],
@@ -82,10 +88,11 @@ describe("buildTurnContext", () => {
     expect(prompt).toMatch(/needs_you/);
     expect(prompt).toContain("Focused email:");
     expect(prompt).toContain("Last action: daily_briefing");
+    expect(prompt).toContain("Last day discussed: Fri 4 Dec (2026-12-04)");
     expect(prompt).toContain("Anna");
     expect(prompt).toContain("anna@example.com");
     expect(prompt).toContain("Prefer afternoon slots");
-    expect(ctx.dateTableLines).toHaveLength(14);
+    expect(ctx.dateTableLines).toHaveLength(10);
   });
 
   it("buildTurnContextFromAssistant mirrors AssistantContext fields", () => {

@@ -1,6 +1,4 @@
-import { ASSISTANT_NAME, DEFAULT_ATHLETE_PROFILE } from "../../worker/profile.ts";
 import type { AssistantContext } from "../../worker/assistantTypes.ts";
-import { formatHelpMenu } from "../../worker/tools/handlers.ts";
 import { AGENT_LABEL, type SpecialistResult } from "../types.ts";
 
 /** Combine specialist outputs into one Iselle-voice reply. */
@@ -9,20 +7,22 @@ export function composeIselleReply(
   ctx: AssistantContext,
   opts?: { directText?: string },
 ): { text: string; sources: string[]; actionCards: SpecialistResult["actionCards"]; meetingIntake?: SpecialistResult["meetingIntake"] } {
-  const profile = ctx.profile ?? DEFAULT_ATHLETE_PROFILE;
-  const name = profile.assistantName ?? ASSISTANT_NAME;
-
+  void ctx;
   if (opts?.directText) {
-    // Capability blurbs from the model → same structured help menu
-    if (/i can brief|here — i can|what should we tackle/i.test(opts.directText)) {
-      return { text: formatHelpMenu(name), sources: [], actionCards: [] };
+    // Capability blurbs only when the model dumps a menu unprompted — keep short ask instead
+    if (/i can brief|here — i can|what should we tackle|i can help with/i.test(opts.directText)) {
+      return {
+        text: "What would you like to do?",
+        sources: [],
+        actionCards: [],
+      };
     }
     return { text: opts.directText, sources: [], actionCards: [] };
   }
 
   if (results.length === 0) {
     return {
-      text: formatHelpMenu(name),
+      text: "What would you like to do?",
       sources: [],
       actionCards: [],
     };
