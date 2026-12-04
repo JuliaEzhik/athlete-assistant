@@ -8,12 +8,14 @@ import { useMemo, useState } from "react";
 
 function formatSlot(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-GB", {
+    timeZone: "Europe/Berlin",
     weekday: "short",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
   });
 }
 

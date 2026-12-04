@@ -1,12 +1,12 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-04T00:30:03.363Z
+Generated: 2026-12-04T12:57:54.561Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 
 ## Summary
 
-**Pass rate: 73/73 (100.0%)**
+**Pass rate: 85/86 (98.8%)**
 
 Pass = expected tool (and Berlin date when relevant), not help-menu, not greeting fallback.
 Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 pass = short reply without help menu.
@@ -40,7 +40,7 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "can we move the sponsor call to Monday?" | not daily_briefing (move/intake) | find_free_slots | next week |  |  | ✓ | ok not briefing |
+| "can we move the sponsor call to Monday?" | not daily_briefing (move/intake) | ask_clarification | — |  |  | ✓ | ok not briefing |
 
 ### Group 5 — 1/1 pass
 
@@ -116,11 +116,11 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 |---|---|---|---|---|---|---|---|
 | "prep me for the MjamJam interview" | general_chat | general_chat | — |  |  | ✓ | ok |
 
-### Group 15 — 1/1 pass
+### Group 15 — 0/1 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "find a slot with Anna tomorrow and draft her an invite" | find_free_slots|draft_reply | find_free_slots | — |  |  | ✓ | ok |
+| "find a slot with Anna tomorrow and draft her an invite" | find_free_slots|draft_reply | draft_reply | — |  |  | ✗ | multi want scheduler+mail got mail |
 
 ### Group 16 — 3/3 pass
 
@@ -183,3 +183,31 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "any open deadlines?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
 | "gibt es offene Fristen von gestern?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
 | "was ist fällig?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
+
+### Group 21 — 4/4 pass
+
+| Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
+|---|---|---|---|---|---|---|---|
+| "which emails are most important" | prioritize_emails | prioritize_emails | — |  |  | ✓ | ok |
+| "welche Mail ist am wichtigsten" | prioritize_emails | prioritize_emails | — |  |  | ✓ | ok |
+| "and the second one?" | prioritize_emails|read_email | prioritize_emails | — |  |  | ✓ | ok |
+| "reply to the first" | draft_reply | draft_reply | — |  |  | ✓ | ok |
+
+### Group 22 — 6/6 pass
+
+| Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
+|---|---|---|---|---|---|---|---|
+| "can you schedule a meeting for today" | find_free_slots|create_meeting|ask_clarification | find_free_slots | 2026-12-03 |  |  | ✓ | ok |
+| "schedule a meeting for today" | find_free_slots|create_meeting|ask_clarification | find_free_slots | 2026-12-03 |  |  | ✓ | ok |
+| "set up a meeting today at 15:00 called sync" | create_meeting|ask_clarification|find_free_slots | ask_clarification | 2026-12-03 |  |  | ✓ | ok |
+| "Termin für heute anlegen" | find_free_slots|create_meeting|ask_clarification | find_free_slots | 2026-12-03 |  |  | ✓ | ok |
+| "Meeting heute planen" | find_free_slots|create_meeting|ask_clarification | find_free_slots | 2026-12-03 |  |  | ✓ | ok |
+| "book a meeting for today" | find_free_slots|create_meeting|ask_clarification | find_free_slots | 2026-12-03 |  |  | ✓ | ok |
+
+### Group 23 — 3/3 pass
+
+| Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
+|---|---|---|---|---|---|---|---|
+| "can you schedule a meeting?" | ask_clarification|create_meeting|find_free_slots | ask_clarification | — |  |  | ✓ | ok |
+| "Kannst du ein Meeting planen?" | ask_clarification|create_meeting|find_free_slots | ask_clarification | — |  |  | ✓ | ok |
+| "draft an email to Anna" | draft_reply|ask_clarification|search_email | draft_reply | — |  |  | ✓ | ok |

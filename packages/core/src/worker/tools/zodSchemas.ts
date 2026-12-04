@@ -12,7 +12,7 @@ export const FindFreeSlotsArgs = z.object({
 export const CreateMeetingArgs = z.object({
   title: z.string().min(1),
   start: z.string().min(1),
-  durationMinutes: z.number().positive().max(480),
+  durationMinutes: z.number().positive().max(480).optional(),
   attendees: z.string().optional(),
   location: z.string().optional(),
   conferenceLink: z.string().optional(),
@@ -70,10 +70,22 @@ export const FindContactArgs = z.object({
   query: z.string().min(1),
 });
 
+export const PrioritizeEmailsArgs = z.object({
+  ordinal: z.number().int().positive().max(20).optional(),
+  focus: z.string().optional(),
+});
+
 export const MoveMeetingArgs = z.object({
   eventId: z.string().optional(),
   newTime: z.string().optional(),
   titleHint: z.string().optional(),
+});
+
+export const CheckAttendeeAvailabilityArgs = z.object({
+  email: z.string().min(1),
+  date: z.string().min(1),
+  start: z.string().optional(),
+  durationMinutes: z.number().positive().max(480).optional(),
 });
 
 export const AskClarificationArgs = z.object({
@@ -97,6 +109,7 @@ export const TOOL_ZOD: Record<ToolName, z.ZodTypeAny> = {
   create_meeting: CreateMeetingArgs,
   move_meeting: MoveMeetingArgs,
   set_reminder: SetReminderArgs,
+  check_attendee_availability: CheckAttendeeAvailabilityArgs,
   search_email: SearchEmailArgs,
   draft_reply: DraftReplyArgs,
   read_email: ReadEmailArgs,
@@ -105,6 +118,7 @@ export const TOOL_ZOD: Record<ToolName, z.ZodTypeAny> = {
   list_conflicts: ListConflictsArgs,
   track_reply: TrackReplyArgs,
   find_contact: FindContactArgs,
+  prioritize_emails: PrioritizeEmailsArgs,
   ask_clarification: AskClarificationArgs,
   general_chat: GeneralChatArgs,
 };
@@ -120,7 +134,9 @@ export type RecapArgsT = z.infer<typeof RecapArgs>;
 export type ListConflictsArgsT = z.infer<typeof ListConflictsArgs>;
 export type TrackReplyArgsT = z.infer<typeof TrackReplyArgs>;
 export type FindContactArgsT = z.infer<typeof FindContactArgs>;
+export type PrioritizeEmailsArgsT = z.infer<typeof PrioritizeEmailsArgs>;
 export type MoveMeetingArgsT = z.infer<typeof MoveMeetingArgs>;
+export type CheckAttendeeAvailabilityArgsT = z.infer<typeof CheckAttendeeAvailabilityArgs>;
 export type AskClarificationArgsT = z.infer<typeof AskClarificationArgs>;
 export type GeneralChatArgsT = z.infer<typeof GeneralChatArgs>;
 

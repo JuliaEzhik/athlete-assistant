@@ -27,6 +27,7 @@ export interface SpecialistResult {
   meetingIntake?: AssistantTurnResult["meetingIntake"];
   /** ISO day covered by daily_briefing. */
   briefingDate?: string;
+  lastResult?: AssistantTurnResult["lastResult"];
   pendingClarification?: AssistantTurnResult["pendingClarification"];
   clarifyOptions?: AssistantTurnResult["message"]["clarifyOptions"];
   /** Extra structured bits for Iselle to compose. */

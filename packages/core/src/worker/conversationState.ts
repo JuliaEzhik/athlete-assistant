@@ -34,7 +34,13 @@ export function nextConversationState(
   prev: ConversationState | undefined,
   result: Pick<
     AssistantTurnResult,
-    "toolUsed" | "routeSource" | "message" | "briefingDate" | "pendingClarification"
+    | "toolUsed"
+    | "routeSource"
+    | "message"
+    | "briefingDate"
+    | "pendingClarification"
+    | "lastResult"
+    | "meetingDraft"
   >,
   opts?: {
     pinnedMessageId?: string;
@@ -44,15 +50,31 @@ export function nextConversationState(
   },
 ): ConversationState {
   const sources = result.message.sources ?? [];
-  const mailFocusTools: ToolName[] = ["read_email", "draft_reply", "search_email", "track_reply"];
+  const mailFocusTools: ToolName[] = [
+    "read_email",
+    "draft_reply",
+    "search_email",
+    "track_reply",
+    "prioritize_emails",
+  ];
+  const listTools: ToolName[] = [
+    "daily_briefing",
+    "recap",
+    "search_email",
+    "prioritize_emails",
+  ];
   const tool = result.toolUsed ?? undefined;
   const fromMailTool =
     tool && mailFocusTools.includes(tool) && sources[0] ? sources[0] : undefined;
+  const fromLastResult =
+    result.lastResult?.emails[0]?.id ??
+    (tool && listTools.includes(tool) ? sources[0] : undefined);
 
   const focusedMessageId =
     opts?.activeEmailId ||
     opts?.pinnedMessageId ||
     fromMailTool ||
+    fromLastResult ||
     prev?.focusedMessageId;
 
   const fromEventSource = sources.find((s) => /(?:^|_)evt|_event/i.test(s));
@@ -88,6 +110,13 @@ export function nextConversationState(
 
   const lastDate = opts?.lastDate ?? result.briefingDate ?? prev?.lastDate;
 
+  const meetingDraft =
+    result.meetingDraft === null
+      ? undefined
+      : result.meetingDraft !== undefined
+        ? result.meetingDraft
+        : prev?.meetingDraft;
+
   return {
     focusedMessageId,
     focusedEventId,
@@ -96,5 +125,7 @@ export function nextConversationState(
     lastDate,
     clarifyCount,
     lastClarifyQuestion,
+    lastResult: result.lastResult ?? prev?.lastResult,
+    ...(meetingDraft !== undefined ? { meetingDraft } : { meetingDraft: undefined }),
   };
 }

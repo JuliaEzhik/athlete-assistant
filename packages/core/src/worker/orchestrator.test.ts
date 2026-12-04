@@ -37,7 +37,7 @@ describe("orchestrator", () => {
 
   it("detects multi-delegate slot+draft asks", () => {
     const jobs = detectMultiDelegate(
-      "find a slot with Anna tomorrow and draft her an invite",
+      "find a slot with Anna tomorrow and draft her an email",
     );
     expect(jobs).toBeTruthy();
     expect(jobs!.map((j) => j.agent).sort()).toEqual(["mail", "scheduler"]);
@@ -45,7 +45,7 @@ describe("orchestrator", () => {
 
   it("runs multi-delegate in one hop", () => {
     const out = orchestrateAssistantTurnSync(
-      "find a free slot tomorrow afternoon and draft an invite",
+      "find a free slot tomorrow afternoon and draft an email",
       ctx(),
     );
     expect(out.specialists?.sort()).toEqual(["mail", "scheduler"]);

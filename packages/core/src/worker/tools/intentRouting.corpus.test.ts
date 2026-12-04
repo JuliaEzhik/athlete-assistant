@@ -8,6 +8,7 @@ import type { IntentLlm } from "./intentRouter.ts";
 import type { ToolName } from "./registry.ts";
 import { TOOL_REGISTRY, validateToolArgs } from "./index.ts";
 import { specialistForTool } from "../../agents/allowlists.ts";
+import { isMeetingBookingIntent } from "../meetingFlow.ts";
 
 const ANCHOR = new Date("2026-12-02T12:00:00.000Z");
 
@@ -79,6 +80,7 @@ describe("tool registry", () => {
     expect(names).toEqual(
       [
         "ask_clarification",
+        "check_attendee_availability",
         "create_meeting",
         "daily_briefing",
         "draft_reply",
@@ -87,6 +89,7 @@ describe("tool registry", () => {
         "general_chat",
         "list_conflicts",
         "move_meeting",
+        "prioritize_emails",
         "read_email",
         "recap",
         "search_email",
@@ -138,6 +141,20 @@ describe("intent corpus (phrasings)", () => {
         },
       };
       const out = await runAssistantTurn(row.text, ctx, { intentLlm: llm });
+      const bareBooking =
+        isMeetingBookingIntent(row.text) &&
+        !/\b(today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|\d{1,2}[:.]\d{2})\b/i.test(
+          row.text,
+        );
+      if (bareBooking) {
+        // Guided Scheduler flow (day question) — never mail
+        expect(["ask_clarification", "find_free_slots", "create_meeting"], row.text).toContain(
+          out.toolUsed,
+        );
+        expect(out.viaAgent, row.text).toBe("scheduler");
+        expect(out.message.text).not.toMatch(/Draft ready/i);
+        continue;
+      }
       expect(out.toolUsed, row.text).toBe(row.tool);
       expect(out.routeSource, row.text).toBe("llm");
       const agent = specialistForTool(row.tool, row.text);

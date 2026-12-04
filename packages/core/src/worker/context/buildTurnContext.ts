@@ -29,8 +29,13 @@ import {
 } from "../time.ts";
 
 import type { PendingClarification } from "./clarifyTypes.ts";
+import {
+  buildLastResultPromptLines,
+  type LastResult,
+} from "./lastResult.ts";
 
 export type { PendingClarification, ClarifyOption } from "./clarifyTypes.ts";
+export type { LastResult, LastResultEmail, LastResultEvent } from "./lastResult.ts";
 
 export interface ConversationFocus {
   focusedMessageId?: string;
@@ -44,6 +49,10 @@ export interface ConversationFocus {
   clarifyCount?: number;
   /** Last clarify question text (for loop detection). */
   lastClarifyQuestion?: string;
+  /** Structured emails/events from the last read-only list (briefing/recap/search). */
+  lastResult?: LastResult;
+  /** Guided Scheduler meeting-booking draft (one question per turn). */
+  meetingDraft?: import("../meetingFlow.ts").MeetingDraft | null;
 }
 
 export interface TurnContextContact {
@@ -87,6 +96,7 @@ export interface TurnContext {
   profileLines: string[];
   calendarLines: string[];
   inboxLines: string[];
+  lastResultLines: string[];
   focusLines: string[];
   contactLines: string[];
   lessonLines: string[];
@@ -317,6 +327,10 @@ function buildFocusLines(
   return lines;
 }
 
+function buildLastResultLines(focus: ConversationFocus | undefined): string[] {
+  return buildLastResultPromptLines(focus?.lastResult);
+}
+
 function matchContacts(
   people: PersonDoc[] | undefined,
   userText: string | undefined,
@@ -383,6 +397,7 @@ export function buildTurnContext(input: BuildTurnContextInput): TurnContext {
     profileLines: buildProfileLines(profile),
     calendarLines: buildCalendarLines(input.events, input.conflicts, now, tz),
     inboxLines: buildInboxLines(input.inbox, input.messages),
+    lastResultLines: buildLastResultLines(input.focus),
     focusLines: buildFocusLines(input, input.messages),
     contactLines: buildContactLines(contacts),
     lessonLines: buildLessonLines(
@@ -407,6 +422,9 @@ export function buildTurnContext(input: BuildTurnContextInput): TurnContext {
         ``,
         `## Inbox (most relevant, top 15)`,
         ...this.inboxLines,
+        ``,
+        `## Last result (from the previous assistant turn — use this for follow-ups)`,
+        ...this.lastResultLines,
         ``,
         `## Focus in this conversation`,
         ...this.focusLines,

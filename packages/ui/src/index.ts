@@ -26,7 +26,7 @@ export {
   getLocalInboxStore,
   resetLocalInboxStore,
 } from "./services/localStore.ts";
-export type { ChiefContext, AuthMode } from "./state/ChiefProvider.tsx";
+export type { AuthMode } from "./state/ChiefProvider.tsx";
 export { ChiefProvider, useChief, type ChiefContext } from "./state/ChiefProvider.tsx";
 export { MockDataProvider, useMockData } from "./state/MockDataProvider.tsx";
 export { AskProvider, useAsk } from "./state/AskContext.tsx";

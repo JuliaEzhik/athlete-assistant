@@ -5,6 +5,7 @@ export const TOOL_NAMES = [
   "create_meeting",
   "move_meeting",
   "set_reminder",
+  "check_attendee_availability",
   "search_email",
   "draft_reply",
   "read_email",
@@ -13,6 +14,7 @@ export const TOOL_NAMES = [
   "list_conflicts",
   "track_reply",
   "find_contact",
+  "prioritize_emails",
   "ask_clarification",
   "general_chat",
 ] as const;
@@ -41,7 +43,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "find_free_slots",
     description:
-      "Use when: find open calendar times / gaps / availability (EN: free slot, when am I free; DE: freie Termine, wann hab ich Zeit). Not for: day agendas (use daily_briefing), creating the event (use create_meeting), or email. Pass date as YYYY-MM-DD in Europe/Berlin when known.",
+      "Use when: list free times on a day inside the meeting-booking flow (including today). EN: free slot, when am I free; DE: freie Termine. Not for: day agendas (daily_briefing) or email. Pass date as YYYY-MM-DD Europe/Berlin. Default durationMinutes 30.",
     requiresApproval: false,
     requiredSlots: ["date"],
     parameters: {
@@ -57,7 +59,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         },
         durationMinutes: {
           type: "number",
-          description: "Meeting length in minutes if known.",
+          description: "Meeting length in minutes (default 30).",
         },
         partOfDay: {
           type: "string",
@@ -75,9 +77,9 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "create_meeting",
     description:
-      "Use when: she wants to book / create a calendar event with a clear title and time (EN: schedule a meeting; DE: Termin anlegen). Not for: only checking availability (find_free_slots) or day plans. Always needs Approve. Prefer start as YYYY-MM-DDTHH:MM Europe/Berlin.",
+      "Use when: schedule/plan/book/set up/add a meeting, Termin anlegen/eintragen/planen/machen, Meeting planen — even if day, time, title or attendees are missing (start the guided Scheduler flow). Never draft email / draft_reply for calendar invites. Calendar invites use attendees on the event. Never daily_briefing. Prefer start as YYYY-MM-DDTHH:MM Europe/Berlin. Default duration 30 min if omitted. Attendees optional.",
     requiresApproval: true,
-    requiredSlots: ["participants", "date", "duration"],
+    requiredSlots: ["title", "start"],
     parameters: {
       type: "object",
       properties: {
@@ -86,15 +88,43 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
           type: "string",
           description: "Start as YYYY-MM-DDTHH:MM (Europe/Berlin) when known.",
         },
-        durationMinutes: { type: "number", description: "Length in minutes." },
+        durationMinutes: {
+          type: "number",
+          description: "Length in minutes (optional; default 30).",
+        },
         attendees: {
           type: "string",
-          description: "Comma-separated names or emails if known.",
+          description: "Optional comma-separated names or emails.",
         },
         location: { type: "string", description: "Room or address if known." },
         conferenceLink: { type: "string", description: "Video link if known." },
       },
-      required: ["title", "start", "durationMinutes"],
+      required: ["title", "start"],
+    },
+  },
+  {
+    name: "check_attendee_availability",
+    description:
+      "Use when: in the meeting flow, check whether a named attendee's email is free on a day/time. Args: email, date (YYYY-MM-DD), optional start HH:MM, durationMinutes. Returns available yes/no/unknown — never invent their calendar. Not for email drafts.",
+    requiresApproval: false,
+    parameters: {
+      type: "object",
+      properties: {
+        email: { type: "string", description: "Attendee email to check." },
+        date: {
+          type: "string",
+          description: "Day as YYYY-MM-DD (Europe/Berlin).",
+        },
+        start: {
+          type: "string",
+          description: "Optional start HH:MM Europe/Berlin.",
+        },
+        durationMinutes: {
+          type: "number",
+          description: "Meeting length in minutes (default 30).",
+        },
+      },
+      required: ["email", "date"],
     },
   },
   {
@@ -142,7 +172,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "search_email",
     description:
-      "Use when: find / search mail by person, brand, or topic (EN: what's up with the Nike contract; DE: was sagte Nike). Not for: day agendas, or reading one focused email (read_email). Not daily_briefing.",
+      "Use when: find / search mail by person, brand, or topic (EN: what's up with the Nike contract; DE: was sagte Nike). Not for: day agendas, or reading one focused email (read_email). Not daily_briefing. Not 'which email is most important' (prioritize_emails).",
     requiresApproval: false,
     parameters: {
       type: "object",
@@ -153,9 +183,28 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
     },
   },
   {
+    name: "prioritize_emails",
+    description:
+      "Use when: which email is most important / most urgent, welche Mail ist am wichtigsten, what's the priority, 'and the second one?' after a briefing or email list. Rank from ## Last result emails (or inbox). Not for: searching by brand (search_email) or drafting a reply (draft_reply).",
+    requiresApproval: false,
+    parameters: {
+      type: "object",
+      properties: {
+        ordinal: {
+          type: "number",
+          description: "1-based item from the last list (e.g. 2 for 'the second one'). Omit to rank by importance.",
+        },
+        focus: {
+          type: "string",
+          description: 'Optional focus, e.g. "emails".',
+        },
+      },
+    },
+  },
+  {
     name: "draft_reply",
     description:
-      "Use when: write / draft a reply or invite (EN: reply saying yes; DE: Antwort schreiben, sag zu). Also for tone refine (shorter, softer, kürzer). Not for: only reading mail. Always needs Approve to send.",
+      "Use when: she asks to write or reply to an email (EN: reply saying yes, draft an email; DE: Antwort schreiben, schreib eine Mail). Also for tone refine (shorter, softer, kürzer). Not for: scheduling a meeting, calendar invite, or Termin anlegen — those are create_meeting / the Scheduler meeting flow. Always needs Approve to send.",
     requiresApproval: true,
     requiredSlots: ["message"],
     parameters: {
@@ -206,7 +255,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "daily_briefing",
     description:
-      "Use when: day plan / agenda / schedule overview (EN: what's on tomorrow, walk me through today; DE: was steht morgen an, was hab ich heute). Not for: 'what's up with the Nike contract' (search_email), free-slot search, or thanks/greetings. Pass date as YYYY-MM-DD Europe/Berlin.",
+      "Use when: day plan / agenda / overview (EN: what's on tomorrow, walk me through today; DE: was steht morgen an, was hab ich heute). Not for: schedule/plan/book/set up/add a meeting, Termin anlegen/eintragen, Meeting planen (those are create_meeting or find_free_slots — today/heute is then the event date). Not for free-slot search, mail search, or thanks/greetings. Pass date as YYYY-MM-DD Europe/Berlin.",
     requiresApproval: false,
     requiredSlots: ["date"],
     parameters: {

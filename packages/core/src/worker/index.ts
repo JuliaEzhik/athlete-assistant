@@ -139,6 +139,7 @@ export {
   buildDateTable,
   type BuildTurnContextInput,
   type ConversationFocus,
+  type LastResult,
   type PendingClarification,
   type ClarifyOption,
   type TurnContext,
@@ -150,6 +151,17 @@ export {
   makeAskClarification,
   upcomingEvents,
 } from "./context/buildClarifyOptions.ts";
+export {
+  formatSections,
+  formatReplyOrProse,
+  formatDayLabel,
+  formatClock24,
+  detectReplyLang,
+  sectionLabel,
+  sanitizeAssistantMarkdown,
+  type FormatLang,
+  type FormatSection,
+} from "./formatSections.ts";
 export {
   buildIselleSystemPrompt,
   buildWriteReplyUserMessage,

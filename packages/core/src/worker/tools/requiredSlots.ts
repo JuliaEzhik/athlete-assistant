@@ -23,7 +23,7 @@ export type SlotName =
 export const TOOL_REQUIRED_SLOTS: Partial<Record<ToolName, SlotName[]>> = {
   // daily_briefing date defaults to today when omitted (read-only assume).
   find_free_slots: ["date"],
-  create_meeting: ["participants", "date", "duration"],
+  create_meeting: ["title", "start"],
   move_meeting: ["event", "new_time"],
   draft_reply: ["message"],
   set_reminder: ["what", "when"],
@@ -117,6 +117,10 @@ export function questionForSlot(slot: SlotName, langHint?: string): string {
       return de ? "Wie lange?" : "How long should it be?";
     case "participants":
       return de ? "Mit wem?" : "Who should I book with?";
+    case "title":
+      return de ? "Wie soll der Termin heißen?" : "What's the meeting called?";
+    case "start":
+      return de ? "Wann soll der Termin sein?" : "What time works?";
     case "what":
       return de ? "Woran soll ich dich erinnern?" : "What should I remind you about?";
     case "when":

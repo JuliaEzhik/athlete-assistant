@@ -13,6 +13,7 @@ import { ASSISTANT_NAME, DEFAULT_ATHLETE_PROFILE } from "../profile.ts";
 import { triageMessageSync } from "../hybrid.ts";
 import {
   buildMeetingIntake,
+  isPastCalendarDay,
   meetingIntakeToActionCard,
   parseMeetingRequest,
 } from "../scheduleMeeting.ts";
@@ -32,8 +33,30 @@ import {
   formatDeadlineDay,
   resolveDeadlineTextToIso,
 } from "./deadlineResolve.ts";
+import type { LastResult } from "../context/lastResult.ts";
+import {
+  emailFromDisplay,
+  hasUsableLastResult,
+  parseListOrdinal,
+  pickLastResultEmail,
+  rankLastResultEmails,
+  wantsEmailPriority,
+  wantsOrdinalFollowUp,
+  wantsReplyToOrdinal,
+} from "../context/lastResult.ts";
+import {
+  detectReplyLang,
+  formatClock24,
+  formatDayLabel,
+  formatReplyOrProse,
+  formatSections,
+  sectionLabel,
+  type FormatLang,
+} from "../formatSections.ts";
+import { checkAttendeeAvailabilityLocal } from "../meetingFlow.ts";
 import type {
   AskClarificationArgsT,
+  CheckAttendeeAvailabilityArgsT,
   CreateMeetingArgsT,
   DailyBriefingArgsT,
   DraftReplyArgsT,
@@ -42,6 +65,7 @@ import type {
   GeneralChatArgsT,
   ListConflictsArgsT,
   MoveMeetingArgsT,
+  PrioritizeEmailsArgsT,
   ReadEmailArgsT,
   RecapArgsT,
   SearchEmailArgsT,
@@ -65,6 +89,122 @@ function triagedInbox(ctx: AssistantContext): BriefingInboxItem[] {
         receivedAt: message.receivedAt,
       };
     });
+}
+
+function lastResultEmailsFromInbox(
+  items: BriefingInboxItem[],
+  ids: string[],
+): LastResult["emails"] {
+  return ids.map((id, i) => {
+    const item = items.find((x) => x.messageId === id);
+    const msgFallback = undefined;
+    void msgFallback;
+    return {
+      ordinal: i + 1,
+      id,
+      from: item?.from ?? "unknown",
+      subject: item?.subject ?? item?.summary ?? id,
+      bucket: item?.bucket,
+      deadline: item?.deadlines?.[0],
+      summary: item?.summary,
+    };
+  });
+}
+
+function emailsFromLastResultOrInbox(ctx: AssistantContext): LastResult["emails"] {
+  const prev = ctx.focus?.lastResult;
+  if (prev?.emails?.length) return prev.emails;
+  const inbox = triagedInbox(ctx)
+    .filter((i) => i.bucket === "needs_you" || i.bucket === "needs_manager" || i.bucket === "quick_reply")
+    .slice(0, 5);
+  return inbox.map((i, idx) => ({
+    ordinal: idx + 1,
+    id: i.messageId,
+    from: i.from,
+    subject: i.subject,
+    bucket: i.bucket,
+    deadline: i.deadlines[0],
+    summary: i.summary,
+  }));
+}
+
+function runPrioritizeEmails(
+  args: PrioritizeEmailsArgsT,
+  ctx: AssistantContext,
+  userText: string,
+): AssistantTurnResult {
+  const de = /\b(welche|wichtig|mail|am|und|die|zweite|erste)\b/i.test(userText);
+  const emails = emailsFromLastResultOrInbox(ctx);
+  if (!emails.length) {
+    return {
+      message: {
+        role: "assistant",
+        text: de
+          ? "Ich sehe gerade keine Mails in der letzten Liste oder im Posteingang."
+          : "I don't see any emails in the last list or inbox to rank.",
+        sources: [],
+        contextRef: ctx.contextRef,
+      },
+      actionCards: [],
+      toolUsed: "prioritize_emails",
+    };
+  }
+
+  const ordinal = args.ordinal ?? parseListOrdinal(userText) ?? undefined;
+  if (ordinal != null) {
+    const picked = pickLastResultEmail({ kind: "email_list", emails, events: [] }, ordinal);
+    if (!picked) {
+      return {
+        message: {
+          role: "assistant",
+          text: de
+            ? `Ich finde keine Nr. ${ordinal} in der letzten Liste.`
+            : `I don't have item ${ordinal} in the last list.`,
+          sources: [],
+          contextRef: ctx.contextRef,
+        },
+        actionCards: [],
+        toolUsed: "prioritize_emails",
+        lastResult: ctx.focus?.lastResult ?? { kind: "email_list", emails, events: [] },
+      };
+    }
+    const fromName = emailFromDisplay(picked.from);
+    return {
+      message: {
+        role: "assistant",
+        text: de
+          ? `${ordinal}. ${fromName} — ${picked.subject}${picked.summary ? `\n${picked.summary}` : ""}`
+          : `${ordinal}. ${fromName} — ${picked.subject}${picked.summary ? `\n${picked.summary}` : ""}`,
+        sources: [picked.id],
+        contextRef: ctx.contextRef,
+      },
+      actionCards: [],
+      toolUsed: "prioritize_emails",
+      lastResult: ctx.focus?.lastResult ?? { kind: "email_list", emails, events: [] },
+    };
+  }
+
+  const ranked = rankLastResultEmails(emails);
+  const top = ranked[0]!;
+  const runners = ranked.slice(1, 3);
+  const topLine = de
+    ? `Am wichtigsten: ${emailFromDisplay(top.from)} — ${top.subject} (${top.why}).`
+    : `Most important: ${emailFromDisplay(top.from)} — ${top.subject} (${top.why}).`;
+  const more = runners.length
+    ? (de ? "\nDanach: " : "\nThen: ") +
+      runners.map((r) => `${emailFromDisplay(r.from)} — ${r.subject}`).join("; ")
+    : "";
+  return {
+    message: {
+      role: "assistant",
+      text: `${topLine}${more}`,
+      sources: ranked.slice(0, 3).map((r) => r.id),
+      contextRef: ctx.contextRef,
+    },
+    actionCards: [],
+    toolUsed: "prioritize_emails",
+    lastResult: ctx.focus?.lastResult ?? { kind: "email_list", emails, events: [] },
+  };
 }
 
 /** Filler left after stripping “write/draft/email…” — never use these as search query. */
@@ -238,42 +378,57 @@ export function findMessageBySubject(
   return m.kind === "exact" ? m.item : undefined;
 }
 
-function formatMailChoiceList(hits: BriefingInboxItem[]): string {
-  return hits
-    .map((h, i) => `${i + 1}. ${h.subject} — from ${h.from}${h.summary ? ` (${h.summary})` : ""}`)
-    .join("\n");
+function formatMailChoiceList(hits: BriefingInboxItem[], lang: FormatLang = "en"): string {
+  const items = hits.map(
+    (h) =>
+      `${h.subject} — ${emailFromDisplay(h.from)}${h.summary ? ` (${h.summary})` : ""}`,
+  );
+  return formatSections(
+    [{ title: sectionLabel("emails", lang), items, numbered: true }],
+    { lang, lead: "" },
+  );
 }
 
 /** Structured help menu when intent is unclear — same visual shape as day briefing. */
-export function formatHelpMenu(assistantName: string, needingYou: string[] = []): string {
-  const sections: string[] = [
-    `${assistantName} here`,
-    "",
-    "I can help with",
-    "• Brief today or tomorrow",
-    "• Search mail and draft replies",
-    "• Track threads",
-    "• Set reminders",
-    "• Propose meetings",
+export function formatHelpMenu(
+  assistantName: string,
+  needingYou: string[] = [],
+  lang: FormatLang = "en",
+): string {
+  const sections: Array<{ title: string; items: string[]; numbered?: boolean }> = [
+    {
+      title: sectionLabel("helpWith", lang),
+      items: [
+        lang === "de" ? "Heute oder morgen briefen" : "Brief today or tomorrow",
+        lang === "de" ? "Mails suchen und Antworten entwerfen" : "Search mail and draft replies",
+        lang === "de" ? "Threads verfolgen" : "Track threads",
+        lang === "de" ? "Erinnerungen setzen" : "Set reminders",
+        lang === "de" ? "Termine vorschlagen" : "Propose meetings",
+      ],
+    },
   ];
-
   if (needingYou.length) {
-    sections.push("", "Needs attention");
-    needingYou.forEach((s, i) => sections.push(`${i + 1}. ${s}`));
+    sections.push({
+      title: sectionLabel("emails", lang),
+      items: needingYou,
+      numbered: true,
+    });
   }
-
-  sections.push(
-    "",
-    "Try asking",
-    "• What's urgent today?",
-    "• What do I have tomorrow?",
-    "• Any calendar conflicts?",
-  );
-
-  return sections.join("\n");
+  sections.push({
+    title: sectionLabel("tryAsking", lang),
+    items: [
+      lang === "de" ? "Was ist heute wichtig?" : "What's urgent today?",
+      lang === "de" ? "Was habe ich morgen?" : "What do I have tomorrow?",
+      lang === "de" ? "Gibt es Konflikte?" : "Any calendar conflicts?",
+    ],
+  });
+  return formatSections(sections, {
+    lang,
+    lead: lang === "de" ? `${assistantName} hier.` : `${assistantName} here.`,
+  });
 }
 
-function formatBriefing(b: BriefingDoc, heading: string): string {
+function formatBriefing(b: BriefingDoc, heading: string, lang: FormatLang = "en"): string {
   const emptyDay = /no fixed appointments/i.test(b.scheduleSummary);
   const scheduleItems = emptyDay
     ? [b.scheduleSummary]
@@ -282,53 +437,69 @@ function formatBriefing(b: BriefingDoc, heading: string): string {
         .map((s) => s.trim())
         .filter(Boolean);
 
-  const sections: string[] = [heading, ""];
+  const sections: Array<{ title: string; items: string[]; numbered?: boolean }> = [];
 
-  sections.push("Schedule");
-  if (scheduleItems.length === 0) {
-    sections.push("• Nothing on the calendar");
-  } else if (emptyDay) {
-    sections.push(`• ${scheduleItems[0]}`);
+  if (scheduleItems.length) {
+    sections.push({
+      title: sectionLabel("calendar", lang),
+      items: emptyDay && scheduleItems[0] ? [scheduleItems[0]] : scheduleItems,
+    });
   } else {
-    for (const item of scheduleItems) sections.push(`• ${item}`);
+    sections.push({
+      title: sectionLabel("calendar", lang),
+      items: [lang === "de" ? "Nichts im Kalender" : "Nothing on the calendar"],
+    });
   }
 
   if (b.conflicts.length) {
-    sections.push("", "Conflicts");
-    for (const c of b.conflicts) sections.push(`• ${c.note}`);
+    sections.push({
+      title: sectionLabel("conflicts", lang),
+      items: b.conflicts.map((c) => c.note),
+    });
   }
 
   if (b.topEmails.length) {
-    sections.push("", "Needs attention");
-    b.topEmails.forEach((t, i) => sections.push(`${i + 1}. ${t.summary}`));
+    sections.push({
+      title: sectionLabel("emails", lang),
+      items: b.topEmails.map((t) => t.summary),
+      numbered: true,
+    });
   }
 
   if (b.deadlines.length) {
-    sections.push("", "Deadlines");
-    for (const d of b.deadlines) sections.push(`• ${d}`);
+    sections.push({
+      title: sectionLabel("deadlines", lang),
+      items: b.deadlines,
+    });
   }
 
-  if (b.restGaps.length) {
-    sections.push("", "Protect");
-    sections.push(`• ${b.restGaps[0]}`);
+  if (b.restGaps.length && b.restGaps[0]) {
+    sections.push({
+      title: sectionLabel("protect", lang),
+      items: [b.restGaps[0]],
+    });
   }
 
-  return sections.join("\n");
-}
+  const multi =
+    [b.conflicts.length, b.topEmails.length, b.deadlines.length, b.restGaps.length].some(
+      (n) => n > 0,
+    ) || scheduleItems.length >= 3;
 
-function formatClock(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
+  return formatReplyOrProse(sections, {
+    lang,
+    lead: heading.replace(/\s+$/, ""),
+    forceSections: multi,
   });
 }
 
-function formatConflicts(ctx: AssistantContext, rangeHint?: string): string {
+function formatConflicts(
+  ctx: AssistantContext,
+  rangeHint?: string,
+  lang: FormatLang = "en",
+): string {
   const eventsById = Object.fromEntries(ctx.events.map((e) => [e.sourceEventId, e]));
   const now = ctx.now ?? new Date();
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
   const range = (rangeHint ?? "all").toLowerCase();
   const horizonMs =
     range === "today"
@@ -343,26 +514,36 @@ function formatConflicts(ctx: AssistantContext, rangeHint?: string): string {
   });
 
   if (conflicts.length === 0) {
-    return "No calendar conflicts across Google and Microsoft in that window.";
+    return lang === "de"
+      ? "Keine Kalenderkonflikte zwischen Google und Microsoft in dem Zeitraum."
+      : "No calendar conflicts across Google and Microsoft in that window.";
   }
 
-  const lines = conflicts.slice(0, 8).map((c, i) => {
+  const items = conflicts.map((c) => {
     const a = eventsById[c.eventIdA];
     const b = eventsById[c.eventIdB];
-    const aLabel = a
-      ? `“${a.title}” (${a.source === "microsoft" ? "MS" : "G"})`
-      : c.eventIdA;
-    const bLabel = b
-      ? `“${b.title}” (${b.source === "microsoft" ? "MS" : "G"})`
-      : c.eventIdB;
-    return `${i + 1}. ${aLabel} overlaps ${bLabel}\n   ${formatClock(c.overlapStart)} – ${formatClock(c.overlapEnd)}`;
+    const aLabel = a ? `“${a.title}” (${a.source === "microsoft" ? "MS" : "G"})` : "Event A";
+    const bLabel = b ? `“${b.title}” (${b.source === "microsoft" ? "MS" : "G"})` : "Event B";
+    const when = `${formatDayLabel(c.overlapStart, lang, tz)} ${formatClock24(c.overlapStart, tz)}–${formatClock24(c.overlapEnd, tz)}`;
+    return lang === "de"
+      ? `${aLabel} überschneidet ${bLabel} · ${when}`
+      : `${aLabel} overlaps ${bLabel} · ${when}`;
   });
 
-  return [
-    `Found ${conflicts.length} calendar conflict${conflicts.length === 1 ? "" : "s"} across Google + Microsoft:`,
-    ...lines,
-    "Nothing was auto-resolved — fix them in Today → Coming up.",
-  ].join("\n");
+  return formatSections(
+    [{ title: sectionLabel("conflicts", lang), items, numbered: true }],
+    {
+      lang,
+      lead:
+        lang === "de"
+          ? `${conflicts.length} Konflikt${conflicts.length === 1 ? "" : "e"} über Google + Microsoft.`
+          : `Found ${conflicts.length} calendar conflict${conflicts.length === 1 ? "" : "s"} across Google + Microsoft.`,
+      followUp:
+        lang === "de"
+          ? "Nichts wurde automatisch gelöst — prüf Today → Coming up."
+          : "Nothing was auto-resolved — fix them in Today → Coming up.",
+    },
+  );
 }
 
 const DATE_TOKEN_WEEKDAY: Record<string, number> = {
@@ -795,6 +976,9 @@ export function runToolHandler(
       const tz = ctx.timeZone ?? DEFAULT_TZ;
       const dateIso = resolveDateToken(a.date, now, tz);
       if (!dateIso) return askWhichDay(ctx);
+      const todayIso = localDateInTz(now, tz);
+      const pastDay = isPastCalendarDay(dateIso, now, tz);
+      const searchIso = pastDay ? todayIso : dateIso;
       const proposal = parseMeetingRequest({
         text: [
           userText,
@@ -807,17 +991,22 @@ export function runToolHandler(
         events: ctx.events,
         profile,
         now,
-        targetDateIso: /^\d{4}-\d{2}-\d{2}$/.test(dateIso) ? dateIso : undefined,
+        targetDateIso: /^\d{4}-\d{2}-\d{2}$/.test(searchIso) ? searchIso : undefined,
       });
       if (a.durationMinutes) proposal.durationMinutes = a.durationMinutes;
       if (a.partOfDay) proposal.partOfDay = a.partOfDay;
       if (a.attendee && !proposal.withWhom) proposal.withWhom = a.attendee;
       const intake = buildMeetingIntake(proposal);
+      const pastLine = pastDay
+        ? detectReplyLang(userText) === "de"
+          ? "Dieser Tag ist schon vorbei. Hier die nächsten freien Zeiten:\n\n"
+          : "That day has already passed. Here are the next free times:\n\n"
+        : "";
       return {
         message: {
           role: "assistant",
           text: [
-            `Here are free times around ${dateIso} (Europe/Berlin).`,
+            pastLine + `Here are free times around ${searchIso} (Europe/Berlin).`,
             "Pick a slot, name, duration — Skip optional attendees/location — then Propose → Approve.",
           ].join("\n"),
           sources,
@@ -829,14 +1018,61 @@ export function runToolHandler(
     }
     case "create_meeting": {
       const a = args as CreateMeetingArgsT;
+      const tz = ctx.timeZone ?? DEFAULT_TZ;
+      const durationMinutes = a.durationMinutes ?? 30;
+      const startRaw = String(a.start ?? "");
+      const isoClock = startRaw.match(
+        /\b(20\d{2}-\d{2}-\d{2})[T ]([01]?\d|2[0-3]):([0-5]\d)\b/,
+      );
+      const clockOnly = startRaw.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+      const dateToken =
+        isoClock?.[1] ??
+        (/\btoday\b|\bheute\b/i.test(startRaw)
+          ? "today"
+          : /\btomorrow\b|\bmorgen\b/i.test(startRaw)
+            ? "tomorrow"
+            : /^\d{4}-\d{2}-\d{2}/.test(startRaw)
+              ? startRaw.slice(0, 10)
+              : undefined);
+      const dateIso = dateToken ? resolveDateToken(dateToken, now, tz) : null;
+      const hh = isoClock ? Number(isoClock[2]) : clockOnly ? Number(clockOnly[1]) : null;
+      const mm = isoClock ? Number(isoClock[3]) : clockOnly ? Number(clockOnly[2]) : null;
+
+      if (a.title && dateIso && hh !== null && mm !== null) {
+        const [y, m, d] = dateIso.split("-").map(Number);
+        const startDt = zonedLocalToUtc(y!, m!, d!, hh, mm, tz);
+        const endDt = new Date(startDt.getTime() + durationMinutes * 60_000);
+        const card = meetingIntakeToActionCard({
+          title: a.title,
+          durationMinutes,
+          start: startDt.toISOString(),
+          end: endDt.toISOString(),
+          attendees: a.attendees,
+          location: a.location,
+          conferenceLink: a.conferenceLink,
+        });
+        actionCards.push(card);
+        return {
+          message: {
+            role: "assistant",
+            text: `Proposed “${a.title}” for ${dateIso} ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}. Approve to create in Google — nothing is written without you.`,
+            sources,
+            actionCards,
+            contextRef: ctx.contextRef,
+          },
+          actionCards,
+        };
+      }
+
       const proposal = parseMeetingRequest({
-        text: `${a.title} ${a.start} ${a.durationMinutes} min ${a.attendees ?? ""}`,
+        text: `${a.title} ${a.start} ${durationMinutes} min ${a.attendees ?? ""}`,
         events: ctx.events,
         profile,
         now,
+        targetDateIso: dateIso ?? undefined,
       });
       const slot = proposal.suggestedSlots[0];
-      if (!slot || !a.title || !a.durationMinutes) {
+      if (!slot || !a.title) {
         const intake = buildMeetingIntake(proposal);
         return {
           message: {
@@ -851,7 +1087,7 @@ export function runToolHandler(
       }
       const card = meetingIntakeToActionCard({
         title: a.title,
-        durationMinutes: a.durationMinutes,
+        durationMinutes,
         start: slot.start,
         end: slot.end,
         attendees: a.attendees,
@@ -913,30 +1149,78 @@ export function runToolHandler(
         /\b(needs[_ ]?you|waiting|owing|unanswered|haven.?t answered|needs? (me|you))\b/i.test(
           a.query,
         );
+      const lastResult: LastResult | undefined = hits.length
+        ? {
+            kind: "email_list",
+            emails: hits.map((h, i) => ({
+              ordinal: i + 1,
+              id: h.messageId,
+              from: h.from,
+              subject: h.subject,
+              bucket: h.bucket,
+              summary: h.summary,
+            })),
+            events: [],
+          }
+        : undefined;
+      const lang = detectReplyLang(userText);
+      const listText = hits.length
+        ? formatSections(
+            [
+              {
+                title: sectionLabel("emails", lang),
+                items: hits.map(
+                  (h) =>
+                    `${h.subject} — ${h.summary || emailFromDisplay(h.from)}${
+                      waiting && h.bucket ? ` [${h.bucket}]` : ""
+                    }`,
+                ),
+                numbered: true,
+              },
+            ],
+            {
+              lang,
+              lead: waiting
+                ? lang === "de"
+                  ? "Mails, die auf dich warten:"
+                  : "Emails waiting on you:"
+                : lang === "de"
+                  ? "Treffer:"
+                  : "Matches:",
+            },
+          )
+        : waiting
+          ? lang === "de"
+            ? "Gerade nichts in needs_you."
+            : "Nothing in needs_you right now."
+          : lang === "de"
+            ? "Keine passenden Mails in der Demo-Inbox."
+            : "No matching emails in the demo inbox.";
       return {
         message: {
           role: "assistant",
-          text: hits.length
-            ? [
-                waiting ? "Emails waiting on you:" : null,
-                ...hits.map(
-                  (h, i) =>
-                    `${i + 1}. ${h.subject} — ${h.summary}${waiting ? ` [${h.bucket}]` : ""}`,
-                ),
-              ]
-                .filter(Boolean)
-                .join("\n")
-            : waiting
-              ? "Nothing in needs_you right now."
-              : "No matching emails in the demo inbox.",
+          text: listText,
           sources,
           contextRef: ctx.contextRef,
         },
         actionCards,
+        lastResult,
       };
     }
     case "draft_reply": {
       const a = args as DraftReplyArgsT;
+      // "reply to the first" after a list → use lastResult ordinal
+      if (!a.messageId && wantsReplyToOrdinal(userText)) {
+        const ord = parseListOrdinal(userText) ?? 1;
+        const picked = pickLastResultEmail(ctx.focus?.lastResult, ord);
+        if (picked) {
+          return runDraftReplyHandler(
+            { ...a, messageId: picked.id, intent: a.intent ?? userText },
+            ctx,
+            userText,
+          );
+        }
+      }
       const hasMsg =
         Boolean(a.messageId) ||
         Boolean(ctx.contextRef) ||
@@ -1196,36 +1480,61 @@ export function runToolHandler(
         timeZone: tz,
       });
       sources.push(...briefing.sourceMessageIds);
-      const weekday = day.toLocaleDateString("en-GB", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        timeZone: tz,
-      });
       const todayIso = localDateInTz(now, tz);
       const tomorrowIso = addDaysToIsoDate(todayIso, 1);
-      const rel =
+      const lang = detectReplyLang(userText);
+      const isTomorrow =
         a.date?.toLowerCase() === "tomorrow" ||
         a.date?.toLowerCase() === "morgen" ||
-        dateIso === tomorrowIso
-          ? "Tomorrow"
-          : a.date?.toLowerCase() === "today" ||
-              a.date?.toLowerCase() === "heute" ||
-              !a.date ||
-              dateIso === todayIso
-            ? "Today"
-            : null;
-      const heading = rel ? `${rel} · ${weekday}` : weekday;
+        dateIso === tomorrowIso;
+      const isToday =
+        a.date?.toLowerCase() === "today" ||
+        a.date?.toLowerCase() === "heute" ||
+        !a.date ||
+        dateIso === todayIso;
+      const rel = isTomorrow
+        ? lang === "de"
+          ? "Morgen"
+          : "Tomorrow"
+        : isToday
+          ? lang === "de"
+            ? "Heute"
+            : "Today"
+          : null;
+      const dayLbl = formatDayLabel(dateIso, lang, tz);
+      const heading = rel ? `${rel} · ${dayLbl}` : dayLbl;
+      const dayEvents = ctx.events
+        .filter((e) => {
+          if (e.status === "cancelled") return false;
+          const day = localDateInTz(new Date(e.start), tz);
+          return day === dateIso;
+        })
+        .sort((a, b) => a.start.localeCompare(b.start));
+      const lastResult: LastResult = {
+        kind: "briefing",
+        date: dateIso,
+        emails: lastResultEmailsFromInbox(inbox, briefing.sourceMessageIds),
+        events: dayEvents.slice(0, 8).map((e, i) => ({
+          ordinal: i + 1,
+          id: e.sourceEventId,
+          title: e.title,
+          start: e.isAllDay ? "all-day" : formatTimeInTz(e.start, tz),
+        })),
+      };
       return {
         message: {
           role: "assistant",
-          text: formatBriefing(briefing, heading),
+          text: formatBriefing(briefing, heading, lang),
           sources,
           contextRef: ctx.contextRef,
         },
         actionCards,
         briefingDate: dateIso,
+        lastResult,
       };
+    }
+    case "prioritize_emails": {
+      return runPrioritizeEmails(args as PrioritizeEmailsArgsT, ctx, userText);
     }
     case "recap": {
       const a = args as RecapArgsT;
@@ -1239,17 +1548,6 @@ export function runToolHandler(
       const rangeEnd = fromIso <= toIso ? toIso : fromIso;
       const focusDeadlines = a.focus === "deadlines";
       const de = /\b(gestern|frist|fällig|verpasst|offen)\b/i.test(userText);
-
-      const dayLabel = (iso: string) => {
-        const [y, m, d] = iso.split("-").map(Number);
-        const day = zonedLocalToUtc(y!, m!, d!, 12, 0, tz);
-        return day.toLocaleDateString("en-GB", {
-          weekday: "short",
-          day: "numeric",
-          month: "short",
-          timeZone: tz,
-        });
-      };
 
       const inRange = (isoInstant: string) => {
         const d = new Date(isoInstant);
@@ -1326,9 +1624,11 @@ export function runToolHandler(
           const key = `${i.messageId}:${dueIso ?? raw}`;
           if (seenDeadline.has(key)) continue;
           seenDeadline.add(key);
-          const when = dueIso ? formatDeadlineDay(dueIso, tz) : raw.slice(0, 40);
-          const fromName = i.from.split("@")[0] ?? i.from;
-          deadlineLines.push(`• ${when} — ${i.subject} (from ${fromName})`);
+          const when = dueIso
+            ? formatDayLabel(dueIso, de ? "de" : "en", tz)
+            : raw.slice(0, 40);
+          const fromName = emailFromDisplay(i.from);
+          deadlineLines.push(`${when} — ${i.subject} (from ${fromName})`);
           sources.push(i.messageId);
           if (deadlineLines.length >= 8) break;
         }
@@ -1343,68 +1643,84 @@ export function runToolHandler(
             : resolveDeadlineTextToIso(task.due, now, tz)
           : null;
         if (!deadlineInRecapWindow(dueIso, rangeStart, rangeEnd, Boolean(dueIso))) continue;
-        const when = dueIso ? formatDeadlineDay(dueIso, tz) : "open";
-        deadlineLines.push(`• ${when} — ${task.title}`);
+        const when = dueIso
+          ? formatDayLabel(dueIso, de ? "de" : "en", tz)
+          : de
+            ? "offen"
+            : "open";
+        deadlineLines.push(`${when} — ${task.title}`);
       }
 
-      const sections: string[] = [];
-      const pushDeadlines = () => {
-        sections.push("Deadlines");
-        if (deadlineLines.length === 0) {
-          sections.push(
-            de
-              ? "Keine offenen Fristen von gestern."
-              : rangeStart === yesterdayIso && rangeEnd === yesterdayIso
-                ? "No open deadlines from yesterday."
-                : "No open deadlines in that range.",
-          );
-        } else {
-          sections.push(...deadlineLines);
-        }
-      };
+      const lang: FormatLang = de ? "de" : "en";
+      const structured: Array<{ title: string; items: string[]; numbered?: boolean }> = [];
+      const emptyDeadlineNote = de
+        ? "Keine offenen Fristen von gestern."
+        : rangeStart === yesterdayIso && rangeEnd === yesterdayIso
+          ? "No open deadlines from yesterday."
+          : "No open deadlines in that range.";
 
-      if (focusDeadlines) pushDeadlines();
+      if (focusDeadlines) {
+        structured.push({
+          title: sectionLabel("deadlines", lang),
+          items: deadlineLines.length ? deadlineLines : [emptyDeadlineNote],
+        });
+      }
 
       if (meetings.length) {
-        sections.push("Meetings");
-        for (const e of meetings.slice(0, 8)) {
-          const time = e.isAllDay ? "all-day" : formatTimeInTz(e.start, tz);
-          sections.push(`• ${time} ${e.title}`);
-        }
+        structured.push({
+          title: sectionLabel("meetings", lang),
+          items: meetings.map((e) => {
+            const time = e.isAllDay
+              ? lang === "de"
+                ? "ganztägig"
+                : "all-day"
+              : formatTimeInTz(e.start, tz);
+            return `${time} ${e.title}`;
+          }),
+        });
       }
       if (needingReply.length) {
-        sections.push("Emails needing a reply");
-        for (const i of needingReply.slice(0, 6)) {
-          sections.push(`• ${i.from.split("@")[0]} — ${i.subject}`);
-          sources.push(i.messageId);
-        }
+        structured.push({
+          title: sectionLabel("emails", lang),
+          items: needingReply.map(
+            (i) => `${emailFromDisplay(i.from)} — ${i.subject}`,
+          ),
+          numbered: true,
+        });
+        for (const i of needingReply) sources.push(i.messageId);
       }
       if (
         openItems.length &&
         openItems.some((o) => !needingReply.some((n) => n.messageId === o.messageId))
       ) {
-        sections.push("Open items");
-        for (const i of openItems.slice(0, 5)) {
+        const items: string[] = [];
+        for (const i of openItems) {
           if (needingReply.some((n) => n.messageId === i.messageId)) continue;
-          sections.push(`• ${i.summary || i.subject}`);
+          items.push(i.summary || i.subject);
           sources.push(i.messageId);
+        }
+        if (items.length) {
+          structured.push({ title: sectionLabel("openItems", lang), items });
         }
       }
       if (reminderish.length) {
-        sections.push("Reminders that were due");
-        for (const m of reminderish.slice(0, 4)) {
-          sections.push(`• ${m.subject}`);
-          sources.push(m.sourceMessageId);
-        }
+        structured.push({
+          title: sectionLabel("reminders", lang),
+          items: reminderish.map((m) => m.subject),
+        });
+        for (const m of reminderish) sources.push(m.sourceMessageId);
       }
       if (missedOrDeclined.length) {
-        sections.push("Missed or declined");
-        for (const e of missedOrDeclined.slice(0, 5)) {
-          sections.push(`• ${e.title}`);
-        }
+        structured.push({
+          title: sectionLabel("missed", lang),
+          items: missedOrDeclined.map((e) => e.title),
+        });
       }
       if (!focusDeadlines && deadlineLines.length > 0) {
-        pushDeadlines();
+        structured.push({
+          title: sectionLabel("deadlines", lang),
+          items: deadlineLines,
+        });
       }
 
       const singleDay = rangeStart === rangeEnd;
@@ -1415,24 +1731,33 @@ export function runToolHandler(
       const assumePrefix =
         (ctx.focus?.clarifyCount ?? 0) >= 1
           ? de
-            ? "Ich bin davon ausgegangen, dass du gestern meinst:\n\n"
-            : "I assumed you meant yesterday — here's what I found:\n\n"
+            ? "Ich bin davon ausgegangen, dass du gestern meinst — hier ist, was ich gefunden habe."
+            : "I assumed you meant yesterday — here's what I found."
           : "";
       const heading = singleDay
         ? assumedYesterday
-          ? `Here's yesterday, ${dayLabel(rangeStart)}:`
-          : `Here's ${dayLabel(rangeStart)}:`
-        : `Here's ${dayLabel(rangeStart)} → ${dayLabel(rangeEnd)}:`;
+          ? de
+            ? `Hier ist gestern, ${formatDayLabel(rangeStart, lang, tz)}.`
+            : `Here's yesterday, ${formatDayLabel(rangeStart, lang, tz)}.`
+          : de
+            ? `Hier ist ${formatDayLabel(rangeStart, lang, tz)}.`
+            : `Here's ${formatDayLabel(rangeStart, lang, tz)}.`
+        : de
+          ? `Hier ist ${formatDayLabel(rangeStart, lang, tz)} → ${formatDayLabel(rangeEnd, lang, tz)}.`
+          : `Here's ${formatDayLabel(rangeStart, lang, tz)} → ${formatDayLabel(rangeEnd, lang, tz)}.`;
 
+      const lead = [assumePrefix, heading].filter(Boolean).join(" ");
       const body =
-        sections.length === 0
-          ? "Nothing important – you're all caught up."
-          : sections.join("\n");
+        structured.length === 0
+          ? de
+            ? "Nichts Wichtiges — du bist auf dem Laufenden."
+            : "Nothing important – you're all caught up."
+          : formatSections(structured, { lang, lead });
 
       return {
         message: {
           role: "assistant",
-          text: `${assumePrefix}${heading}\n\n${body}`,
+          text: structured.length === 0 ? `${lead}\n\n${body}` : body,
           sources: [...new Set(sources)],
           contextRef: ctx.contextRef,
         },
@@ -1492,7 +1817,7 @@ export function runToolHandler(
       return {
         message: {
           role: "assistant",
-          text: formatConflicts(ctx, a.range),
+          text: formatConflicts(ctx, a.range, detectReplyLang(userText)),
           sources: [],
           contextRef: ctx.contextRef,
         },
@@ -1509,7 +1834,7 @@ export function runToolHandler(
         return {
           message: {
             role: "assistant",
-            text: formatConflicts(ctx, "all"),
+            text: formatConflicts(ctx, "all", detectReplyLang(userText)),
             sources: [],
             contextRef: ctx.contextRef,
           },
@@ -1615,7 +1940,7 @@ export function runToolHandler(
         return {
           message: {
             role: "assistant",
-            text: formatHelpMenu(assistantName),
+            text: formatHelpMenu(assistantName, [], detectReplyLang(userText)),
             sources: [],
             contextRef: ctx.contextRef,
           },
@@ -1640,6 +1965,26 @@ export function runToolHandler(
       if ((ctx.focus?.clarifyCount ?? 0) >= 1) {
         return runToolHandler("recap", { from: "yesterday" }, ctx, userText);
       }
+      // Follow-ups about the last briefing/list — never the generic intent clarify.
+      if (
+        hasUsableLastResult(ctx.focus?.lastResult) ||
+        wantsEmailPriority(userText) ||
+        wantsOrdinalFollowUp(userText)
+      ) {
+        if (wantsReplyToOrdinal(userText)) {
+          const ord = parseListOrdinal(userText) ?? 1;
+          const picked = pickLastResultEmail(ctx.focus?.lastResult, ord);
+          if (picked) {
+            return runDraftReplyHandler({ messageId: picked.id, intent: userText }, ctx, userText);
+          }
+        }
+        return runPrioritizeEmails(
+          { ordinal: parseListOrdinal(userText) ?? undefined, focus: "emails" },
+          ctx,
+          userText,
+        );
+      }
+      // Cold "hmm" only — no last result.
       const built = makeAskClarification({
         question: /^(hmm|hm+|äh+|eh+)\s*$/i.test(userText.trim())
           ? "What would you like to do?"
@@ -1672,6 +2017,44 @@ export function runToolHandler(
         },
       };
     }
+    case "check_attendee_availability": {
+      const a = args as CheckAttendeeAvailabilityArgsT;
+      const tz = ctx.timeZone ?? DEFAULT_TZ;
+      const dateIso = resolveDateToken(a.date, now, tz);
+      if (!dateIso) return askWhichDay(ctx);
+      const result = checkAttendeeAvailabilityLocal({
+        events: ctx.events,
+        email: a.email,
+        date: dateIso,
+        start: a.start,
+        durationMinutes: a.durationMinutes ?? 30,
+        tz,
+      });
+      const lines = [
+        result.available === "yes"
+          ? `${a.email} looks free then.`
+          : result.available === "no"
+            ? `${a.email} looks busy then.`
+            : result.note ?? `I can't see free/busy for ${a.email}.`,
+      ];
+      if (result.commonFreeStarts?.length) {
+        lines.push(`Nearest options on your calendar: ${result.commonFreeStarts.join(", ")}`);
+      }
+      return {
+        message: {
+          role: "assistant",
+          text: lines.join(" "),
+          sources: [],
+          contextRef: ctx.contextRef,
+          clarifyOptions: result.commonFreeStarts?.slice(0, 3).map((t) => ({
+            label: t,
+            value: t,
+          })),
+        },
+        actionCards: [],
+        toolUsed: "check_attendee_availability",
+      };
+    }
     default: {
       const _exhaustive: never = tool;
       void _exhaustive;
@@ -1693,6 +2076,8 @@ export function clarifyingQuestion(tool: ToolName, missing: string[]): string {
       if (field.includes("start")) return "When should it start?";
       if (field.includes("duration")) return "How long should it be?";
       return "What is missing for the meeting — title, start, or duration?";
+    case "check_attendee_availability":
+      return "Whose email should I check, and for which day?";
     case "set_reminder":
       return field.includes("when") ? "When should I remind you?" : "What should I remind you about?";
     case "search_email":

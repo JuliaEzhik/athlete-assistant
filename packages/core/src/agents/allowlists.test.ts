@@ -64,6 +64,7 @@ describe("specialist allowlists", () => {
     expect(specialistForTool("list_conflicts")).toBe("scheduler");
     expect(specialistForTool("search_email")).toBe("mail");
     expect(specialistForTool("find_contact")).toBe("mail");
+    expect(specialistForTool("prioritize_emails")).toBe("mail");
     expect(specialistForTool("daily_briefing")).toBe("briefing");
     expect(specialistForTool("recap")).toBe("briefing");
     expect(specialistForTool("general_chat", "hi")).toBeNull();

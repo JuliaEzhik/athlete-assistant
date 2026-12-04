@@ -20,7 +20,7 @@ describe("multiagent demo beat", () => {
     };
 
     const split = orchestrateAssistantTurnSync(
-      "find a free slot tomorrow afternoon and draft an invite",
+      "find a free slot tomorrow afternoon and draft an email",
       ctx,
     );
     expect(split.specialists?.sort()).toEqual(["mail", "scheduler"]);

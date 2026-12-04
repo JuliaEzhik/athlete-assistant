@@ -14,6 +14,8 @@ import type {
   SyncState,
 } from "./schemas.ts";
 
+export type { AdapterId };
+
 export type AccountStatus = "connected" | "needs_reauth" | "disconnected" | "error";
 
 /** UI-facing permission copy (never store raw OAuth tokens on this doc). */

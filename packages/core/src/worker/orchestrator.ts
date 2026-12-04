@@ -47,9 +47,21 @@ import {
   resolveRecapArgs,
   wantsDailyBriefing,
 } from "./tools/regexFallback.ts";
+import {
+  isMeetingBookingIntent,
+  runMeetingFlow,
+  shouldContinueMeetingFlow,
+  type MeetingDraft,
+} from "./meetingFlow.ts";
 import { isToolName, toGeminiFunctionDeclarations, type ToolName } from "./tools/registry.ts";
 import { validateToolArgs } from "./tools/zodSchemas.ts";
 import { appendAgentLog } from "./agentLogs.ts";
+
+const MEETING_REROUTE_FROM = new Set<ToolName>([
+  "draft_reply",
+  "search_email",
+  "daily_briefing",
+]);
 
 const SPECIALIST_TIMEOUT_MS = 8_000;
 
@@ -207,7 +219,7 @@ async function runSpecialistWithRetryAsync(
   return { results: [], steps: [first.step, second.step] };
 }
 
-/** Detect “find a slot … and draft …” style dual asks (1 hop, two specialists). */
+/** Detect “find a slot … and draft an email …” style dual asks (1 hop, two specialists). */
 export function detectMultiDelegate(userText: string): Array<{
   agent: SpecialistId;
   tool: ToolName;
@@ -217,9 +229,12 @@ export function detectMultiDelegate(userText: string): Array<{
   const wantsSlot =
     /\b(slot|free|availability|termin|schedule|meeting)\b/i.test(lower) &&
     /\b(tomorrow|heute|morgen|tuesday|monday|week|arvo|afternoon)\b/i.test(lower);
+  // Only pair Mail when she explicitly asked for an email / Einladungsmail
   const wantsDraft =
-    /\b(draft|invite|einladung)\b/i.test(lower) &&
-    /\b(and|und|plus|,)\b/i.test(lower);
+    /\b(and|und|plus|,).{0,40}\b(draft|schreib).{0,20}\b(email|mail|einladungs?mail)\b/i.test(
+      lower,
+    ) ||
+    /\b(draft|schreib).{0,20}\b(email|mail|einladungs?mail).{0,20}\b(and|und)\b/i.test(lower);
   if (!(wantsSlot && wantsDraft)) return null;
 
   const date = /\btomorrow\b|\bmorgen\b/i.test(lower)
@@ -671,6 +686,7 @@ function finishPlan(input: {
 
   const composed = composeIselleReply(results, ctx);
   const briefingDate = results.find((r) => r.briefingDate)?.briefingDate;
+  const lastResult = results.find((r) => r.lastResult)?.lastResult;
   const pending = results.find((r) => r.pendingClarification)?.pendingClarification;
   const clarifyOptions =
     results.find((r) => r.clarifyOptions?.length)?.clarifyOptions ??
@@ -694,6 +710,7 @@ function finishPlan(input: {
       routeSource: pending ? "clarify" : routeSource,
       routeTrace: [...trace],
       briefingDate,
+      lastResult,
       pendingClarification: pending,
     },
     turnCtx,
@@ -798,14 +815,25 @@ function tryPendingRoute(
   if (!pending) return null;
   const resolved = resolvePendingClarification(text, pending);
   if (!resolved) return null;
-  // Rephrase / topic change: clear pending and act on best guess (never re-ask).
+  // Rephrase / topic change: clear pending, route the new text normally first.
+  // Only fall back to best-guess read-only if that would clarify again.
   if (resolved.kind === "clear" || resolved.kind === "rephrase") {
     const now = ctx.now ?? new Date();
-    const route = bestGuessReadOnlyRoute(text, now);
+    const clearedFocus = { ...(opts?.focus ?? {}), pendingClarification: undefined };
+    const clearedCtx = { ...ctx, focus: clearedFocus };
+    const normal = regexRouteIntent(text, {
+      contextRef: ctx.contextRef,
+      now,
+    });
+    const fellBack =
+      normal.tool === "ask_clarification" || normal.tool === "general_chat";
+    const route = fellBack
+      ? bestGuessReadOnlyRoute(text, now)
+      : { tool: normal.tool, args: normal.args as Record<string, unknown> };
     const agent = specialistForTool(route.tool, text) ?? "iselle";
     return finishPlan({
       text,
-      ctx: { ...ctx, focus: { ...(opts?.focus ?? {}), pendingClarification: undefined } },
+      ctx: clearedCtx,
       uid: opts?.uid,
       specialistPlan: {
         agent,
@@ -816,7 +844,7 @@ function tryPendingRoute(
       trace: [
         {
           agent: "iselle",
-          tool: "pending_rephrase_best_guess",
+          tool: fellBack ? "pending_rephrase_best_guess" : "pending_rephrase_route",
           ok: true,
           latencyMs: 0,
           note: `${route.tool}:${JSON.stringify(route.args)}`,
@@ -923,6 +951,8 @@ function tryLessonShortcut(
         l.utterance.trim().toLowerCase() === text.toLowerCase(),
     );
   if (!hit?.rightTool || !isToolName(hit.rightTool)) return null;
+  // Meeting booking never follows a draft_reply lesson
+  if (isMeetingBookingIntent(text) && hit.rightTool === "draft_reply") return null;
   const agent = specialistForTool(hit.rightTool, text) ?? "iselle";
   return finishPlan({
     text,
@@ -949,6 +979,73 @@ function tryLessonShortcut(
   });
 }
 
+function meetingFlowToOrchestrator(
+  flow: ReturnType<typeof runMeetingFlow>,
+  turnCtx: TurnContext,
+  turnCtxMs: number,
+  uid: string | undefined,
+  extraTrace: AgentTraceStep[] = [],
+): OrchestratorResult {
+  return finalizeTurn(
+    {
+      message: flow.message,
+      actionCards: flow.actionCards,
+      toolUsed: flow.toolUsed,
+      viaAgent: "scheduler",
+      specialists: ["scheduler"],
+      routeSource: flow.routeSource ?? "orchestrator",
+      meetingDraft: flow.meetingDraft,
+      pendingClarification: flow.pendingClarification,
+      routeTrace: [
+        ...extraTrace,
+        {
+          agent: "scheduler",
+          tool: flow.toolUsed ?? "create_meeting",
+          ok: true,
+          latencyMs: 0,
+          note: flow.meetingDraft?.step
+            ? `meeting_flow:${flow.meetingDraft.step}`
+            : "meeting_flow",
+        },
+      ],
+    },
+    turnCtx,
+    turnCtxMs,
+    uid,
+  );
+}
+
+/** Active meeting draft answers, or new booking intents → Scheduler guided flow. */
+function tryMeetingFlowRoute(
+  text: string,
+  ctx: AssistantContext,
+  opts: OrchestrateOptions | Omit<OrchestrateOptions, "intentLlm"> | undefined,
+  turnCtx: TurnContext,
+  turnCtxMs: number,
+  extraTrace: AgentTraceStep[] = [],
+): OrchestratorResult | null {
+  const draft = opts?.focus?.meetingDraft as MeetingDraft | null | undefined;
+  if (shouldContinueMeetingFlow(text, draft)) {
+    return meetingFlowToOrchestrator(
+      runMeetingFlow(text, ctx, draft),
+      turnCtx,
+      turnCtxMs,
+      opts?.uid,
+      extraTrace,
+    );
+  }
+  if (isMeetingBookingIntent(text)) {
+    return meetingFlowToOrchestrator(
+      runMeetingFlow(text, ctx, null),
+      turnCtx,
+      turnCtxMs,
+      opts?.uid,
+      extraTrace,
+    );
+  }
+  return null;
+}
+
 /** Sync orchestrator (regex only). */
 export function orchestrateAssistantTurnSync(
   userText: string,
@@ -958,6 +1055,17 @@ export function orchestrateAssistantTurnSync(
   const text = userText.trim();
   const { turnCtx, buildMs: turnCtxMs } = makeTurnContext(text, ctx, opts);
   const ctxFocused: AssistantContext = opts?.focus ? { ...ctx, focus: opts.focus } : ctx;
+
+  // Active meeting draft answers beat pending clarify / lessons / mail.
+  const meetingFirst = tryMeetingFlowRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
+  if (
+    meetingFirst &&
+    (opts?.focus?.meetingDraft?.status === "collecting" ||
+      opts?.focus?.meetingDraft?.status === "summary" ||
+      isMeetingBookingIntent(text))
+  ) {
+    return meetingFirst;
+  }
 
   const pendingHit = tryPendingRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
   if (pendingHit) return pendingHit;
@@ -1044,6 +1152,26 @@ export async function orchestrateAssistantTurn(
   // Merge focus into ctx so handlers see clarifyCount / pending.
   const ctxFocused: AssistantContext = opts?.focus ? { ...ctx, focus: opts.focus } : ctx;
 
+  // Continue an open meeting draft before pending/Gemini (answers are not mail).
+  const meetingContinue = tryMeetingFlowRoute(
+    text,
+    ctxFocused,
+    opts,
+    turnCtx,
+    turnCtxMs,
+    [{ agent: "iselle", tool: "meeting_flow_continue", ok: true, latencyMs: 0 }],
+  );
+  if (
+    meetingContinue &&
+    (opts?.focus?.meetingDraft?.status === "collecting" ||
+      opts?.focus?.meetingDraft?.status === "summary")
+  ) {
+    return meetingContinue;
+  }
+  if (!opts?.intentLlm && meetingContinue && isMeetingBookingIntent(text)) {
+    return meetingContinue;
+  }
+
   const pendingHit = tryPendingRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
   if (pendingHit) return pendingHit;
 
@@ -1089,38 +1217,109 @@ export async function orchestrateAssistantTurn(
           /i can brief|here — i can|what should we tackle|try:|i can help with|what would you like to do\??$/i.test(
             decision.text.trim(),
           );
-        if (!blurb) {
-          const composed = composeIselleReply([], ctxFocused, { directText: decision.text });
-          return finalizeTurn(
-            {
-              message: {
-                role: "assistant",
-                text: composed.text,
-                sources: [],
-                contextRef: ctx.contextRef,
+        // Blurb after a briefing/list → fall through to offline last-result route
+        const hasList = Boolean(
+          opts?.focus?.lastResult?.emails?.length || opts?.focus?.lastResult?.events?.length,
+        );
+        if (!blurb || !hasList) {
+          if (!blurb) {
+            const composed = composeIselleReply([], ctxFocused, { directText: decision.text });
+            return finalizeTurn(
+              {
+                message: {
+                  role: "assistant",
+                  text: composed.text,
+                  sources: [],
+                  contextRef: ctx.contextRef,
+                },
+                actionCards: [],
+                toolUsed: "general_chat",
+                viaAgent: "iselle",
+                routeSource: "llm",
+                routeTrace: [
+                  ...baseTrace,
+                  {
+                    agent: "iselle",
+                    tool: "llm_text",
+                    ok: true,
+                    latencyMs: Date.now() - routeStarted,
+                  },
+                ],
               },
-              actionCards: [],
-              toolUsed: "general_chat",
-              viaAgent: "iselle",
-              routeSource: "llm",
-              routeTrace: [
+              turnCtx,
+              turnCtxMs,
+              opts?.uid,
+            );
+          }
+        }
+      } else if (decision.kind !== "failed") {
+        let calls = normalizeToolCalls(decision);
+        // Never serve generic clarify/chat when a last list exists — rank instead.
+        if (
+          calls?.length &&
+          (opts?.focus?.lastResult?.emails?.length || opts?.focus?.lastResult?.events?.length) &&
+          calls.every((c) => c.name === "general_chat" || c.name === "ask_clarification")
+        ) {
+          calls = [{ name: "prioritize_emails", args: { focus: "emails" } }];
+        }
+        if (calls && calls.length > 0) {
+          // Meeting booking → never Mail / briefing; start guided Scheduler flow.
+          if (
+            isMeetingBookingIntent(text) &&
+            calls.some((c) => isToolName(c.name) && MEETING_REROUTE_FROM.has(c.name))
+          ) {
+            const from = calls
+              .filter((c) => isToolName(c.name) && MEETING_REROUTE_FROM.has(c.name))
+              .map((c) => c.name)
+              .join("+");
+            return meetingFlowToOrchestrator(
+              runMeetingFlow(text, ctxFocused, opts?.focus?.meetingDraft ?? null),
+              turnCtx,
+              turnCtxMs,
+              opts?.uid,
+              [
                 ...baseTrace,
                 {
                   agent: "iselle",
-                  tool: "llm_text",
+                  tool: "meeting_intent_reroute",
                   ok: true,
                   latencyMs: Date.now() - routeStarted,
+                  note: `from:${from}`,
                 },
               ],
-            },
-            turnCtx,
-            turnCtxMs,
-            opts?.uid,
-          );
-        }
-      } else if (decision.kind !== "failed") {
-        const calls = normalizeToolCalls(decision);
-        if (calls && calls.length > 0) {
+            );
+          }
+          // Bare "schedule a meeting" with no day/time → guided flow even if model
+          // picked create_meeting/find_free_slots without enough slots.
+          if (
+            isMeetingBookingIntent(text) &&
+            !/\b(today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|\d{1,2}[:.]\d{2})\b/i.test(
+              text,
+            ) &&
+            calls.every(
+              (c) =>
+                c.name === "create_meeting" ||
+                c.name === "find_free_slots" ||
+                c.name === "ask_clarification",
+            )
+          ) {
+            return meetingFlowToOrchestrator(
+              runMeetingFlow(text, ctxFocused, opts?.focus?.meetingDraft ?? null),
+              turnCtx,
+              turnCtxMs,
+              opts?.uid,
+              [
+                ...baseTrace,
+                {
+                  agent: "iselle",
+                  tool: "meeting_intent_reroute",
+                  ok: true,
+                  latencyMs: Date.now() - routeStarted,
+                  note: `from:${calls.map((c) => c.name).join("+")}`,
+                },
+              ],
+            );
+          }
           return executeLlmDomainCalls({
             text,
             ctx: ctxFocused,
@@ -1146,7 +1345,10 @@ export async function orchestrateAssistantTurn(
     }
   }
 
-  // Offline / LLM-fail path: multi-delegate, briefing follow-up, context, day-plan, regex.
+  // Offline / LLM-fail path: meeting flow, multi-delegate, briefing follow-up, context, day-plan, regex.
+  const meetingOffline = tryMeetingFlowRoute(text, ctxFocused, opts, turnCtx, turnCtxMs, baseTrace);
+  if (meetingOffline) return meetingOffline;
+
   const multi = detectMultiDelegate(text);
   if (multi) {
     return runMulti(text, ctxFocused, opts?.uid, multi, turnCtx, turnCtxMs, runSpecialistWithRetrySync);

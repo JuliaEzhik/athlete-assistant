@@ -85,7 +85,11 @@ function baseCtx(extra?: {
 }
 
 function isHelpMenu(text: string): boolean {
-  return /\nI can help with\n|^I can help with$/m.test(text) || /Try asking/i.test(text);
+  return (
+    /\*\*I can help with\*\*|I can help with/i.test(text) ||
+    /\*\*Ich kann helfen|\bIch kann helfen/i.test(text) ||
+    /Try asking|Probier/i.test(text)
+  );
 }
 
 function isGreeting(text: string): boolean {
@@ -114,7 +118,7 @@ function briefingPriorTurns(): Array<{ role: string; text: string }> {
 
 const APEX_ID = "g_msg_deadline_hidden";
 
-const CASES: Case[] = [
+const CASES = [
   // Group 1 — tomorrow briefing
   ...[
     "what's on tomorrow",
@@ -452,7 +456,7 @@ const CASES: Case[] = [
     text: "was kannst du",
     expect: {
       tools: ["general_chat"],
-      replyIncludes: ["I can help with"],
+      replyIncludes: ["Ich kann helfen", "I can help with"],
     },
   },
 
@@ -569,7 +573,197 @@ const CASES: Case[] = [
       forbidBareClarify: true,
     },
   },
-];
+
+  // Group 21 — briefing follow-ups (priority / ordinal / reply)
+  {
+    group: 21,
+    text: "which emails are most important",
+    recentTurns: [
+      { role: "user", text: "what i have today" },
+      {
+        role: "assistant",
+        text: "Today · Thu 3 Dec\n\nSchedule\n• Training\n\nNeeds attention\n1. ApexWear spring campaign\n2. HydroFuel rider agreement",
+        sources: ["g_msg_deadline_hidden", "g_msg_manager_contract"],
+      },
+    ],
+    focus: {
+      lastTool: "daily_briefing",
+      lastDate: TODAY_ISO,
+      lastResult: {
+        kind: "briefing",
+        date: TODAY_ISO,
+        emails: [
+          {
+            ordinal: 1,
+            id: "g_msg_deadline_hidden",
+            from: "t.berger@apexwear.example",
+            subject: "ApexWear spring campaign — quick thoughts",
+            bucket: "needs_you",
+            deadline: "by Friday",
+            summary: "Brand board needs yes/no by Friday",
+          },
+          {
+            ordinal: 2,
+            id: "g_msg_manager_contract",
+            from: "legal@hydrofuel.example",
+            subject: "HydroFuel rider agreement v3",
+            bucket: "needs_manager",
+            summary: "v3 for review",
+          },
+        ],
+        events: [],
+      },
+    },
+    expect: {
+      tools: ["prioritize_emails"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+      replyIncludes: ["ApexWear", "HydroFuel", "important", "wichtig"],
+    },
+  },
+  {
+    group: 21,
+    text: "welche Mail ist am wichtigsten",
+    recentTurns: [
+      { role: "user", text: "was hab ich heute" },
+      { role: "assistant", text: "Heute\n\nNeeds attention\n1. ApexWear", sources: ["g_msg_deadline_hidden"] },
+    ],
+    focus: {
+      lastTool: "daily_briefing",
+      lastDate: TODAY_ISO,
+      lastResult: {
+        kind: "briefing",
+        date: TODAY_ISO,
+        emails: [
+          {
+            ordinal: 1,
+            id: "g_msg_deadline_hidden",
+            from: "t.berger@apexwear.example",
+            subject: "ApexWear spring campaign — quick thoughts",
+            bucket: "needs_you",
+            deadline: "by Friday",
+            summary: "Brand board needs yes/no",
+          },
+        ],
+        events: [],
+      },
+    },
+    expect: {
+      tools: ["prioritize_emails"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+      replyIncludes: ["ApexWear", "wichtig"],
+    },
+  },
+  {
+    group: 21,
+    text: "and the second one?",
+    focus: {
+      lastTool: "daily_briefing",
+      lastDate: TODAY_ISO,
+      lastResult: {
+        kind: "briefing",
+        date: TODAY_ISO,
+        emails: [
+          {
+            ordinal: 1,
+            id: "g_msg_deadline_hidden",
+            from: "t.berger@apexwear.example",
+            subject: "ApexWear spring campaign — quick thoughts",
+            bucket: "needs_you",
+          },
+          {
+            ordinal: 2,
+            id: "g_msg_manager_contract",
+            from: "legal@hydrofuel.example",
+            subject: "HydroFuel rider agreement v3",
+            bucket: "needs_manager",
+          },
+        ],
+        events: [],
+      },
+    },
+    expect: {
+      tools: ["prioritize_emails", "read_email"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+      replyIncludes: ["HydroFuel", "2."],
+    },
+  },
+  {
+    group: 21,
+    text: "reply to the first",
+    focus: {
+      lastTool: "daily_briefing",
+      lastDate: TODAY_ISO,
+      lastResult: {
+        kind: "briefing",
+        date: TODAY_ISO,
+        emails: [
+          {
+            ordinal: 1,
+            id: "g_msg_deadline_hidden",
+            from: "t.berger@apexwear.example",
+            subject: "ApexWear spring campaign — quick thoughts",
+            bucket: "needs_you",
+          },
+        ],
+        events: [],
+      },
+    },
+    expect: {
+      tools: ["draft_reply"],
+      forbidFallback: true,
+      forbidBareClarify: true,
+    },
+  },
+
+  // Group 22 — schedule a meeting (never today's briefing)
+  ...[
+    ["can you schedule a meeting for today", ["find_free_slots", "create_meeting", "ask_clarification"], [TODAY_ISO, "today"]],
+    ["schedule a meeting for today", ["find_free_slots", "create_meeting", "ask_clarification"], [TODAY_ISO, "today"]],
+    ["set up a meeting today at 15:00 called sync", ["create_meeting", "ask_clarification", "find_free_slots"], [TODAY_ISO, "today"]],
+    ["Termin für heute anlegen", ["find_free_slots", "create_meeting", "ask_clarification"], [TODAY_ISO, "today", "heute"]],
+    ["Meeting heute planen", ["find_free_slots", "create_meeting", "ask_clarification"], [TODAY_ISO, "today", "heute"]],
+    ["book a meeting for today", ["find_free_slots", "create_meeting", "ask_clarification"], [TODAY_ISO, "today"]],
+  ].map(([text, tools, dates]) => ({
+    group: 22,
+    text: text as string,
+    expect: {
+      tools: tools as ToolName[],
+      dates: dates as string[],
+      forbidFallback: true,
+    },
+  })),
+
+  // Group 23 — guided meeting flow (never email draft)
+  {
+    group: 23,
+    text: "can you schedule a meeting?",
+    expect: {
+      tools: ["ask_clarification", "create_meeting", "find_free_slots"],
+      forbidFallback: true,
+      replyIncludes: ["For which day", "Für welchen Tag", "Today", "Heute"],
+    },
+  },
+  {
+    group: 23,
+    text: "Kannst du ein Meeting planen?",
+    expect: {
+      tools: ["ask_clarification", "create_meeting", "find_free_slots"],
+      forbidFallback: true,
+      replyIncludes: ["Für welchen Tag", "Heute", "Morgen"],
+    },
+  },
+  {
+    group: 23,
+    text: "draft an email to Anna",
+    expect: {
+      tools: ["draft_reply", "ask_clarification", "search_email"],
+      forbidFallback: true,
+    },
+  },
+] as Case[];
 
 type Row = {
   group: number;
@@ -596,7 +790,8 @@ function scoreCase(c: Case): Row {
   });
   const log = getIntentLog()[0];
   const actualTool = out.toolUsed ?? "none";
-  const dateRaw = log?.args?.date ?? log?.args?.when ?? log?.args?.from ?? "";
+  const dateRaw =
+    log?.args?.date ?? log?.args?.when ?? log?.args?.from ?? log?.args?.start ?? "";
   const fromRaw = log?.args?.from ?? "";
   const toRaw = log?.args?.to ?? "";
   const actualDate =
@@ -643,12 +838,12 @@ function scoreCase(c: Case): Row {
   if (c.expect.replyIncludes?.length) {
     const lower = out.message.text.toLowerCase();
     replyOk =
-      c.group === 18 || c.group === 20
+      c.group === 18 || c.group === 20 || c.group === 21
         ? c.expect.replyIncludes.some((s) => lower.includes(s.toLowerCase()))
         : c.expect.replyIncludes.every((s) => lower.includes(s.toLowerCase()));
   }
   if (
-    (c.group === 18 || c.group === 19 || c.group === 20) &&
+    (c.group === 18 || c.group === 19 || c.group === 20 || c.group === 21) &&
     c.expect.forbidFallback &&
     actualTool === "ask_clarification"
   ) {
@@ -658,16 +853,16 @@ function scoreCase(c: Case): Row {
   if (c.expect.forbidBareClarify && bareClarify) {
     replyOk = false;
   }
-  // Bare clarify with no options always fails for group 19/20
+  // Bare clarify with no options always fails for group 19/20/21
   if (
-    (c.group === 19 || c.group === 20) &&
+    (c.group === 19 || c.group === 20 || c.group === 21) &&
     bareClarify &&
     !(out.message.clarifyOptions?.length)
   ) {
     replyOk = false;
   }
-  // Group 20 must never use ask_clarification
-  if (c.group === 20 && actualTool === "ask_clarification") {
+  // Group 20/21 must never use ask_clarification
+  if ((c.group === 20 || c.group === 21) && actualTool === "ask_clarification") {
     replyOk = false;
   }
   // Group 4: must NOT be daily_briefing
@@ -714,6 +909,54 @@ function scoreCase(c: Case): Row {
       greeting,
       pass,
       note: helpMenu ? "help menu" : pass ? "ok" : "too long / wrong",
+    };
+  }
+  // Group 22/23: booking path — never daily_briefing / day-plan / email draft
+  if (c.group === 22 || c.group === 23) {
+    const looksBriefing =
+      actualTool === "daily_briefing" ||
+      /\bNeeds attention\b/i.test(out.message.text) ||
+      /^Today\s*·/m.test(out.message.text) ||
+      /\bSchedule\n/i.test(out.message.text);
+    const emailDraft =
+      /\bDraft ready\b/i.test(out.message.text) ||
+      (out.actionCards ?? []).some((a) => a.type === "send_email");
+    const replyOk23 =
+      !c.expect.replyIncludes?.length ||
+      c.expect.replyIncludes.some((s) =>
+        out.message.text.toLowerCase().includes(s.toLowerCase()),
+      );
+    const pass =
+      toolOk &&
+      (c.group === 23 || dateOk) &&
+      !helpMenu &&
+      !greeting &&
+      !looksBriefing &&
+      !emailDraft &&
+      replyOk23 &&
+      (c.group !== 23 || out.viaAgent === "scheduler" || c.text.includes("draft an email"));
+    return {
+      group: c.group,
+      text: c.text,
+      expectedTools: c.expect.tools.join("|"),
+      actualTool,
+      actualDate: String(actualDate || dateRaw || "—"),
+      helpMenu,
+      greeting,
+      pass,
+      note: looksBriefing
+        ? "WRONG: briefing"
+        : emailDraft
+          ? "WRONG: email draft"
+          : !toolOk
+            ? `tool want ${c.expect.tools.join("|")} got ${actualTool}`
+            : c.group === 22 && !dateOk
+              ? `date want ${c.expect.dates?.join("|")} got ${actualDate || dateRaw}`
+              : !replyOk23
+                ? "reply missing expected text"
+                : helpMenu
+                  ? "help menu"
+                  : "ok",
     };
   }
 
@@ -807,7 +1050,7 @@ describe("paraphrase eval baseline (phase a)", () => {
     }
 
     expect(total).toBeGreaterThanOrEqual(35);
-    expect(byGroup.size).toBe(20);
+    expect(byGroup.size).toBe(23);
     // Baseline must be produced; low pass rate is expected before later phases.
     expect(passed + (total - passed)).toBe(total);
     expect(passed / total).toBeGreaterThanOrEqual(0.9);
@@ -876,6 +1119,60 @@ describe("paraphrase eval baseline (phase a)", () => {
       },
     );
     expect(out.toolUsed).toBe("daily_briefing");
+  });
+
+  it("group 21: blurting Gemini after briefing still ranks emails", async () => {
+    const blurtingLlm: IntentLlm = {
+      async route() {
+        return { kind: "text", text: "What would you like to do?" };
+      },
+    };
+    const clarifyLlm: IntentLlm = {
+      async route() {
+        return {
+          kind: "tool_calls",
+          calls: [{ name: "general_chat", args: {} }],
+        };
+      },
+    };
+    const seed = generateSeed({ anchor: NOW });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const focus = {
+      lastTool: "daily_briefing",
+      lastDate: TODAY_ISO,
+      lastResult: {
+        kind: "briefing" as const,
+        date: TODAY_ISO,
+        emails: [
+          {
+            ordinal: 1,
+            id: "g_msg_deadline_hidden",
+            from: "t.berger@apexwear.example",
+            subject: "ApexWear spring campaign — quick thoughts",
+            bucket: "needs_you" as const,
+            deadline: "by Friday",
+          },
+        ],
+        events: [],
+      },
+    };
+    const ctx: AssistantContext = {
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      events,
+      conflicts: detectConflicts(events),
+      now: NOW,
+      timeZone: "Europe/Berlin",
+    };
+    for (const llm of [blurtingLlm, clarifyLlm]) {
+      const out = await runAssistantTurn("which emails are most important", ctx, {
+        intentLlm: llm,
+        focus,
+      });
+      expect(out.toolUsed).toBe("prioritize_emails");
+      expect(out.message.text.trim()).not.toMatch(/^what would you like to do\??$/i);
+      expect(/apexwear/i.test(out.message.text)).toBe(true);
+    }
   });
 
   it("group 19 routes recap offline when mock Gemini fails or blurts", async () => {

@@ -53,7 +53,7 @@ describe("assistant turn (LLM router + regex fallback)", () => {
     expect(out.message.sources).toContain("g_msg_deadline_hidden");
   });
 
-  it("opens meeting intake for schedule requests", async () => {
+  it("starts guided meeting flow for schedule requests", async () => {
     const seed = generateSeed({ anchor: ANCHOR });
     const events = [...seed.googleEvents, ...seed.microsoftEvents];
     const out = await runAssistantTurn("Set a meeting with my manager Tuesday afternoon, 45 min", {
@@ -62,9 +62,11 @@ describe("assistant turn (LLM router + regex fallback)", () => {
       conflicts: [],
       now: ANCHOR,
     });
-    expect(out.actionCards).toHaveLength(0);
-    expect(out.meetingIntake).toBeTruthy();
-    expect(out.toolUsed).toBe("find_free_slots");
+    expect(out.actionCards.every((c) => c.type !== "send_email")).toBe(true);
+    expect(out.viaAgent).toBe("scheduler");
+    expect(out.meetingDraft?.date).toBeTruthy();
+    expect(out.message.text).not.toMatch(/Draft ready/i);
+    expect(["find_free_slots", "ask_clarification", "create_meeting"]).toContain(out.toolUsed);
   });
 
   it("proposes create_task is not a core tool — sync greeting still works", () => {

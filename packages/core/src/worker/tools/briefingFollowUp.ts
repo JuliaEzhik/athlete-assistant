@@ -6,7 +6,12 @@ import {
   nextWeekdayIso,
 } from "../time.ts";
 import { lastAssistantText, type RecentTurn } from "./contextRoute.ts";
-import { normalizeIntentText, type RegexRoute, wantsDailyBriefing } from "./regexFallback.ts";
+import {
+  isScheduleMeetingIntent,
+  normalizeIntentText,
+  type RegexRoute,
+  wantsDailyBriefing,
+} from "./regexFallback.ts";
 
 export function lastUserText(recentTurns?: RecentTurn[]): string | undefined {
   if (!recentTurns?.length) return undefined;
@@ -143,6 +148,7 @@ function formatYmd(year: number, month: number, day: number): string {
 }
 
 function isBriefingExcludedFollowUp(text: string): boolean {
+  if (isScheduleMeetingIntent(text)) return true;
   return /\b(remind|draft|reply|free slot|meeting with|track|move|reschedule|verschieb)\b/.test(
     text,
   );
@@ -244,6 +250,7 @@ export function resolveRelativeDay(
 ): RegexRoute | null {
   const t = normalizeIntentText(userText);
   if (!t || t.length > 120) return null;
+  if (isScheduleMeetingIntent(t)) return null;
   if (
     /\b(remind|draft|reply|free slot|meeting with|track|move|reschedule|verschieb)\b/.test(t)
   ) {

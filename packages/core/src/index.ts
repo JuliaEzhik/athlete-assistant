@@ -276,6 +276,7 @@ export {
   meetingProposalToActionCard,
   buildMeetingIntake,
   meetingIntakeToActionCard,
+  sanitizeAssistantMarkdown,
   taskCardFromMessage,
   type AthleteProfile,
   type TriageInput,

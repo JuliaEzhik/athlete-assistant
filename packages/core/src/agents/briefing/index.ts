@@ -31,6 +31,7 @@ export function runBriefingSpecialist(
     actionCards: stampCards(out.actionCards, "briefing"),
     meetingIntake: out.meetingIntake,
     briefingDate: out.briefingDate,
+    lastResult: out.lastResult,
     pendingClarification: out.pendingClarification,
     clarifyOptions: out.message.clarifyOptions,
   };

@@ -3,6 +3,7 @@ import {
   addDaysToIsoDate,
   DEFAULT_TZ,
   localDateInTz,
+  nextWeekdayIso,
   previousWeekdayIso,
 } from "../time.ts";
 import { isAskingAboutEmailContent } from "./contextRoute.ts";
@@ -34,6 +35,75 @@ export function briefingDateFromText(lower: string): "today" | "tomorrow" {
   return "today";
 }
 
+/**
+ * Booking / creating a calendar event — never a day-plan briefing.
+ * Shared by briefing exclusions and follow-up guards.
+ */
+export function isScheduleMeetingIntent(text: string): boolean {
+  const t = normalizeIntentText(text);
+  return (
+    /\b((schedule|plan|book|set(\s+up)?|add)\s+(a\s+)?(meeting|call|event|termin)|schedule\s+coffee|meeting\s+with|meet\s+with|termin\s+mit|termin\s+für|wanna\s+schedule|want\s+to\s+schedule)\b/i.test(
+      t,
+    ) ||
+    /\b(termin|meeting).{0,40}\b(anlegen|eintragen|machen|planen)\b/i.test(t) ||
+    /\b(anlegen|eintragen|planen)\b.{0,40}\b(termin|meeting)\b/i.test(t)
+  );
+}
+
+/** Resolve a meeting day token to YYYY-MM-DD (Europe/Berlin). */
+export function resolveMeetingDateIso(token: string, now: Date, tz = DEFAULT_TZ): string {
+  const t = normalizeIntentText(token);
+  if (t === "today" || t === "heute") return localDateInTz(now, tz);
+  if (t === "tomorrow" || t === "morgen") return addDaysToIsoDate(localDateInTz(now, tz), 1);
+  if (t === "next week" || t === "nächste woche" || t === "naechste woche") {
+    return addDaysToIsoDate(localDateInTz(now, tz), 7);
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
+  const map: Record<string, number> = {
+    sunday: 0,
+    sun: 0,
+    sonntag: 0,
+    monday: 1,
+    mon: 1,
+    montag: 1,
+    tuesday: 2,
+    tue: 2,
+    dienstag: 2,
+    wednesday: 3,
+    wed: 3,
+    mittwoch: 3,
+    thursday: 4,
+    thu: 4,
+    donnerstag: 4,
+    friday: 5,
+    fri: 5,
+    freitag: 5,
+    saturday: 6,
+    sat: 6,
+    samstag: 6,
+  };
+  const want = map[t];
+  if (want === undefined) return addDaysToIsoDate(localDateInTz(now, tz), 1);
+  return nextWeekdayIso(now, want, tz);
+}
+
+/** Resolve the day token for slot/meeting booking (defaults tomorrow if none). */
+export function meetingDateFromText(lower: string): string {
+  const t = normalizeIntentText(lower);
+  if (/\btoday\b|\bheute\b/i.test(t)) return "today";
+  if (/\btomorrow\b|\bmorgen\b/i.test(t)) return "tomorrow";
+  if (/\bnext week\b|\bnächste woche\b/i.test(t)) return "next week";
+  if (/\bwed\b|\bwednesday\b|\bmittwoch\b/i.test(t)) return "wednesday";
+  if (/\btue\b|\btuesday\b|\bdienstag\b/i.test(t)) return "tuesday";
+  if (/\bmon\b|\bmonday\b|\bmontag\b/i.test(t)) return "monday";
+  if (/\bthu\b|\bthursday\b|\bdonnerstag\b/i.test(t)) return "thursday";
+  if (/\bfri\b|\bfriday\b|\bfreitag\b/i.test(t)) return "friday";
+  if (/\bsat\b|\bsaturday\b|\bsamstag\b/i.test(t)) return "saturday";
+  if (/\bsun\b|\bsunday\b|\bsonntag\b/i.test(t)) return "sunday";
+  // Booking with no day → today (soon), not next week
+  return "today";
+}
+
 function isBriefingExcluded(lower: string): boolean {
   if (/\bremind(er| me)?\b|\berinner/i.test(lower)) return true;
   if (/\bwhat's up with\b|\bwhats up with\b/i.test(lower)) return true;
@@ -50,13 +120,8 @@ function isBriefingExcluded(lower: string): boolean {
     return true;
   }
   if (/\b(draft|reply|track reply|follow.?up|search (mail|email))\b/i.test(lower)) return true;
-  if (
-    /\b(meeting with|meet with|book .{0,20}(meeting|call)|schedule a meeting|schedule coffee|set a meeting|set up a .{0,20}call|termin mit|move .{0,40}(call|meeting))\b/i.test(
-      lower,
-    )
-  ) {
-    return true;
-  }
+  if (isScheduleMeetingIntent(lower)) return true;
+  if (/\b(move .{0,40}(call|meeting)|reschedule|verschieb)\b/i.test(lower)) return true;
   return false;
 }
 
@@ -164,6 +229,37 @@ export function regexRouteIntent(
     )
   ) {
     return { tool: "general_chat", args: { replyHint: "thanks" } };
+  }
+
+  // Priority / ordinal follow-ups about the last briefing or email list
+  if (
+    /\b(most important|more important|priorit|welche mail|wichtigst|am wichtigsten|what's the priority|whats the priority)\b/i.test(
+      lower,
+    ) ||
+    (/\b(important|wichtig)\b/i.test(lower) && /\b(email|mail|mails|emails|thread)\b/i.test(lower)) ||
+    /^(and |und )?(the |die |der )?(first|second|third|1st|2nd|3rd|erste|zweite|dritte)\b/i.test(
+      lower,
+    ) ||
+    /\b(and the second|und die zweite|the second one|die zweite)\b/i.test(lower)
+  ) {
+    const ordMatch = lower.match(
+      /\b(first|1st|erste[rn]?|second|2nd|zweite[rn]?|third|3rd|dritte[rn]?)\b/i,
+    );
+    let ordinal: number | undefined;
+    if (ordMatch) {
+      const w = ordMatch[1]!.toLowerCase();
+      if (/first|1st|erst/.test(w)) ordinal = 1;
+      else if (/second|2nd|zweit/.test(w)) ordinal = 2;
+      else if (/third|3rd|dritt/.test(w)) ordinal = 3;
+    }
+    // "reply to the first" is a write — draft_reply (handler resolves id from lastResult)
+    if (/\b(reply|respond|answer|draft|antworte|antwort)\b/i.test(lower) && ordinal) {
+      return { tool: "draft_reply", args: { intent: text } };
+    }
+    return {
+      tool: "prioritize_emails",
+      args: ordinal ? { ordinal, focus: "emails" } : { focus: "emails" },
+    };
   }
 
   // Waiting / needs-you inbox (not greeting — “which emails…” must not match hi)
@@ -366,35 +462,54 @@ export function regexRouteIntent(
   }
 
   const wantsMeeting =
-    /\b(schedule|set a meeting|book .{0,30}(meeting|call|coffee)|coffee with|meet with|meeting with|wanna schedule|want to schedule|termin .+ machen|termin mit|set up a .{0,20}call)\b/i.test(
+    isScheduleMeetingIntent(lower) ||
+    /\b(coffee with|meet with|meeting with|wanna schedule|want to schedule|termin .+ machen|termin mit|set up a .{0,20}call)\b/i.test(
       lower,
     ) ||
-    (/\b(meeting|call|coffee|termin)\b/i.test(lower) && hasDayHint);
+    (/\b(meeting|call|coffee|termin)\b/i.test(lower) &&
+      hasDayHint &&
+      /\b(schedule|plan|book|set|add|anlegen|planen)\b/i.test(lower));
 
   if (wantsMeeting) {
     const dur = lower.match(/(\d{1,3})\s*(min|minutes|mins)/);
-    const hasTitle = /coffee|sync|call with|meeting with|mit manager|with anna/i.test(lower);
+    const called = lower.match(/\b(?:called|titled|namens?|namens|heißt|heisst)\s+["']?([^"'.,!?]+)/i);
+    const hasTitle =
+      Boolean(called?.[1]?.trim()) ||
+      /coffee|sync|call with|meeting with|mit manager|with anna/i.test(lower);
     const hasClock = /\b([01]?\d|2[0-3])[:.][0-5]\d\b/.test(lower);
-    if (!hasTitle || !dur || !hasClock) {
+    const date = meetingDateFromText(lower);
+    // Missing time (or title) → free slots on the named day (never default next week when today said)
+    if (!hasClock || !hasTitle) {
       return {
         tool: "find_free_slots",
         args: {
-          date: /\btomorrow\b|\bmorgen\b/i.test(lower)
-            ? "tomorrow"
-            : /\btuesday\b|\btue\b/i.test(lower)
-              ? "tuesday"
-              : "next week",
+          date,
           durationMinutes: dur ? Number(dur[1]) : undefined,
-          partOfDay: /\bafternoon\b|\barvo\b/i.test(lower) ? "afternoon" : undefined,
+          partOfDay: /\bafternoon\b|\barvo\b|\bnachmittag\b/i.test(lower)
+            ? "afternoon"
+            : /\bmorning\b|\bvormittag\b/i.test(lower)
+              ? "morning"
+              : undefined,
+          attendee: /manager/i.test(lower) ? "manager" : /anna/i.test(lower) ? "Anna" : undefined,
         },
       };
     }
+    const title =
+      called?.[1]?.trim() ||
+      (/coffee/i.test(lower)
+        ? "Coffee"
+        : /sync/i.test(lower)
+          ? "Sync"
+          : text.slice(0, 80));
+    const clock = lower.match(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/);
+    const hhmm = clock ? `${clock[1]!.padStart(2, "0")}:${clock[2]}` : undefined;
+    const dateIso = resolveMeetingDateIso(date, now);
     return {
       tool: "create_meeting",
       args: {
-        title: text.slice(0, 80),
-        start: text,
-        durationMinutes: dur ? Number(dur[1]) : 45,
+        title,
+        start: hhmm ? `${dateIso}T${hhmm}` : `${dateIso}`,
+        durationMinutes: dur ? Number(dur[1]) : 30,
         attendees: /manager/i.test(lower) ? "manager" : /anna/i.test(lower) ? "Anna" : undefined,
       },
     };

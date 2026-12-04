@@ -14,80 +14,16 @@ import { useChief } from "../state/ChiefProvider.tsx";
 import { useIntentLlm } from "../state/IntentLlmContext.tsx";
 import { useMockData } from "../state/MockDataProvider.tsx";
 import { ActionCardView } from "./ActionCardView.tsx";
+import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import { MeetingIntakeCard } from "./MeetingIntakeCard.tsx";
 
 function isHelpMenuText(text: string): boolean {
-  return /i can help with/i.test(text) || /^Try asking$/m.test(text);
+  return /i can help with/i.test(text) || /^Try asking$/m.test(text) || /\*\*I can help with\*\*/i.test(text);
 }
 
-const STRUCTURED_SECTIONS = new Set([
-  "Schedule",
-  "Conflicts",
-  "Needs attention",
-  "Deadlines",
-  "Protect",
-  "I can help with",
-  "Try asking",
-]);
-
-/** Render briefing + help-menu replies with clear visual hierarchy. */
+/** Assistant bubble: safe markdown (lists, bold). User stays plain text. */
 function AssistantMessageBody({ text }: { text: string }) {
-  const lines = text.split("\n");
-  const looksStructured =
-    lines.some((l) => STRUCTURED_SECTIONS.has(l.trim())) ||
-    /^(Today|Tomorrow)\s·/i.test(lines[0]?.trim() ?? "") ||
-    / here$/i.test(lines[0]?.trim() ?? "");
-
-  if (!looksStructured) {
-    return <>{text}</>;
-  }
-
-  let sawTitle = false;
-  return (
-    <div className="assistant-brief">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          return <div key={i} className="assistant-brief__gap" aria-hidden="true" />;
-        }
-        if (!sawTitle) {
-          sawTitle = true;
-          return (
-            <p key={i} className="assistant-brief__title">
-              {trimmed}
-            </p>
-          );
-        }
-        if (STRUCTURED_SECTIONS.has(trimmed)) {
-          return (
-            <p key={i} className="assistant-brief__section">
-              {trimmed}
-            </p>
-          );
-        }
-        if (/^[•·]/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
-          const numbered = trimmed.match(/^(\d+)\.\s+(.*)$/);
-          return (
-            <p key={i} className="assistant-brief__item">
-              {numbered ? (
-                <>
-                  <span className="assistant-brief__num">{numbered[1]}</span>
-                  {numbered[2]}
-                </>
-              ) : (
-                trimmed.replace(/^[•·]\s*/, "")
-              )}
-            </p>
-          );
-        }
-        return (
-          <p key={i} className="assistant-brief__line">
-            {trimmed}
-          </p>
-        );
-      })}
-    </div>
-  );
+  return <AssistantMarkdown text={text} />;
 }
 
 const STARTERS: Array<{ label: string; hint: string; prompt: string }> = [
@@ -787,7 +723,10 @@ export function AssistantChat({
                   .join("\n")}
               </div>
             )}
-            {t.meetingIntake && Object.keys(t.actions).length === 0 && (
+            {t.meetingIntake &&
+              Object.keys(t.actions).length === 0 &&
+              !chat.active.conversationState?.meetingDraft &&
+              !(t.content.clarifyOptions && t.content.clarifyOptions.length > 0) && (
               <MeetingIntakeCard
                 intake={t.meetingIntake}
                 proposeFromCard={(card) => data.approvalGate.proposeFromCard(card)}

@@ -1,0 +1,1179 @@
+/**
+ * Guided Scheduler meeting-booking flow — one question per turn.
+ * Never produces send_email / draft_reply cards.
+ */
+
+import type { ClarifyOption, NormalizedEvent } from "../schemas.ts";
+import type { AssistantContext } from "./assistantTypes.ts";
+import type { AssistantTurnResult } from "./assistantTypes.ts";
+import {
+  isScheduleMeetingIntent,
+  meetingDateFromText,
+  normalizeIntentText,
+  resolveMeetingDateIso,
+} from "./tools/regexFallback.ts";
+import { logIntentRoute } from "./tools/intentLog.ts";
+import {
+  findFreeSlots,
+  findOverlappingEvent,
+  isPastCalendarDay,
+  meetingIntakeToActionCard,
+  parseMeetingRequest,
+} from "./scheduleMeeting.ts";
+import {
+  addDaysToIsoDate,
+  DEFAULT_TZ,
+  formatInTz,
+  formatTimeInTz,
+  localDateInTz,
+  zonedLocalToUtc,
+} from "./time.ts";
+import type { ActionCard } from "../schemas.ts";
+
+export type MeetingDraftStep = "date" | "time" | "who" | "title" | "summary" | "conflict";
+
+export interface MeetingDraftAttendee {
+  name: string;
+  email?: string;
+}
+
+export interface MeetingDraft {
+  status: "collecting" | "summary" | "confirmed" | "cancelled";
+  step: MeetingDraftStep;
+  date?: string;
+  start?: string;
+  durationMinutes?: number;
+  attendees: MeetingDraftAttendee[];
+  blockForSelf?: boolean;
+  title?: string;
+  agenda?: string;
+  videoLink?: string;
+  /** Offered free starts (HH:MM) for the chosen day. */
+  offeredSlots?: string[];
+  askedSteps: string[];
+  /** When attendee free/busy is unknown. */
+  attendeeAvailabilityNote?: string;
+  /** Clash with an existing event at the chosen start. */
+  conflictEventId?: string;
+  conflictTitle?: string;
+  keepBoth?: boolean;
+  /** Note that the requested day/time had already passed. */
+  pastTimeNote?: string;
+}
+
+export type MeetingFlowResult = AssistantTurnResult & {
+  meetingDraft?: MeetingDraft | null;
+};
+
+const DEFAULT_DURATION = 30;
+
+/** Booking a calendar meeting — not day-plan, not email draft. */
+export function isMeetingBookingIntent(text: string): boolean {
+  const t = normalizeIntentText(text);
+  if (!t) return false;
+  // Explicit email / reply asks stay with Mail
+  if (
+    /\b(draft|write|schreib)\s+(an?\s+)?(email|mail|reply|antwort|einladungs?mail)\b/i.test(t) ||
+    /\b(reply to|antworte|antwort(en)?\s+auf)\b/i.test(t) ||
+    /\b(send|schicken)\s+(an?\s+)?(email|mail)\b/i.test(t)
+  ) {
+    return false;
+  }
+  // Pure day-plan asks
+  if (
+    /\b(what'?s on|whats on|walk me through|was steht|was hab ich|agenda for|day plan)\b/i.test(t) &&
+    !isScheduleMeetingIntent(t)
+  ) {
+    return false;
+  }
+  return (
+    isScheduleMeetingIntent(t) ||
+    /\b(can you schedule a meeting|kannst du (ein )?meeting planen|meeting buchen)\b/i.test(t)
+  );
+}
+
+export function isMeetingFlowCancel(text: string): boolean {
+  return /^(cancel|never mind|nvm|forget it|abbrechen|doch nicht|lass (es|mal)|stop)[.!?]*$/i.test(
+    text.trim(),
+  );
+}
+
+function de(text: string): boolean {
+  return /\b(der|die|das|und|für|heute|morgen|termin|planen|anlegen|mit|bitte|kannst)\b/i.test(
+    text,
+  );
+}
+
+function emptyDraft(partial?: Partial<MeetingDraft>): MeetingDraft {
+  return {
+    status: "collecting",
+    step: "date",
+    attendees: [],
+    durationMinutes: DEFAULT_DURATION,
+    askedSteps: [],
+    ...partial,
+  };
+}
+
+function formatDayLabel(iso: string, langDe: boolean, now: Date, tz: string): string {
+  const today = localDateInTz(now, tz);
+  if (iso === today) return langDe ? "heute" : "today";
+  if (iso === addDaysToIsoDate(today, 1)) return langDe ? "morgen" : "tomorrow";
+  return formatInTz(`${iso}T12:00:00.000Z`, { weekday: "short", day: "numeric", month: "short" }, tz);
+}
+
+function resolvePerson(
+  name: string,
+  ctx: AssistantContext,
+): MeetingDraftAttendee {
+  const lower = name.toLowerCase();
+  const people = ctx.people ?? [];
+  const hit = people.find(
+    (p) =>
+      p.names.some((n) => n.toLowerCase().includes(lower)) ||
+      p.emails.some((e) => e.toLowerCase().includes(lower)),
+  );
+  if (hit) {
+    return {
+      name: hit.names[0] || name,
+      email: hit.emails[0],
+    };
+  }
+  const fromMail = ctx.messages.find(
+    (m) =>
+      m.from.toLowerCase().includes(lower) ||
+      (m.subject ?? "").toLowerCase().includes(lower),
+  );
+  if (fromMail) {
+    const email = fromMail.from.match(/[\w.+-]+@[\w.-]+/)?.[0];
+    return { name, email };
+  }
+  return { name };
+}
+
+/** Busy blocks for an attendee email from local events (fixture-friendly). */
+export function attendeeBusyBlocks(
+  events: NormalizedEvent[],
+  email: string,
+  dayIso: string,
+  tz = DEFAULT_TZ,
+): Array<{ start: string; end: string }> {
+  const want = email.toLowerCase();
+  return events
+    .filter((e) => e.status !== "cancelled")
+    .filter((e) => e.attendees.some((a) => a.toLowerCase().includes(want)))
+    .filter((e) => localDateInTz(new Date(e.start), tz) === dayIso)
+    .map((e) => ({ start: e.start, end: e.end }));
+}
+
+export function checkAttendeeAvailabilityLocal(input: {
+  events: NormalizedEvent[];
+  email: string;
+  date: string;
+  start?: string;
+  durationMinutes?: number;
+  tz?: string;
+}): {
+  available: "yes" | "no" | "unknown";
+  note?: string;
+  commonFreeStarts?: string[];
+} {
+  const tz = input.tz ?? DEFAULT_TZ;
+  const busy = attendeeBusyBlocks(input.events, input.email, input.date, tz);
+  if (!busy.length) {
+    return {
+      available: "unknown",
+      note: "I can't see their free/busy — continuing with your calendar only.",
+    };
+  }
+  if (!input.start) {
+    return { available: "unknown", note: "Need a start time to check overlap." };
+  }
+  const [y, m, d] = input.date.split("-").map(Number);
+  const [hh, mm] = input.start.split(":").map(Number);
+  const startDt = zonedLocalToUtc(y!, m!, d!, hh!, mm!, tz);
+  const dur = (input.durationMinutes ?? DEFAULT_DURATION) * 60_000;
+  const endMs = startDt.getTime() + dur;
+  const overlaps = busy.some((b) => {
+    const bs = new Date(b.start).getTime();
+    const be = new Date(b.end).getTime();
+    return startDt.getTime() < be && endMs > bs;
+  });
+  if (!overlaps) return { available: "yes" };
+
+  // Suggest common free starts from user's free slots that don't hit attendee busy
+  const proposal = parseMeetingRequest({
+    text: `${input.durationMinutes ?? DEFAULT_DURATION} min`,
+    events: input.events,
+    now: startDt,
+    targetDateIso: input.date,
+    slotCount: 6,
+  });
+  const common = proposal.suggestedSlots
+    .filter((s) => {
+      const ss = new Date(s.start).getTime();
+      const se = new Date(s.end).getTime();
+      return !busy.some((b) => ss < new Date(b.end).getTime() && se > new Date(b.start).getTime());
+    })
+    .map((s) => formatTimeInTz(s.start, tz))
+    .slice(0, 3);
+  return {
+    available: "no",
+    note: "They're busy then. Nearest times that work on your calendar:",
+    commonFreeStarts: common,
+  };
+}
+
+/**
+ * Parse EN/DE clock phrases. Bare 1–12 without am/pm: pick the next future
+ * 12h interpretation (e.g. “at 2” at 13:50 → 14:00).
+ */
+export function resolveClockFromText(
+  lower: string,
+  now: Date,
+  tz: string,
+  dateIso?: string,
+): string | undefined {
+  const day = dateIso ?? localDateInTz(now, tz);
+  const colon = lower.match(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/);
+  if (colon) {
+    return `${colon[1]!.padStart(2, "0")}:${colon[2]}`;
+  }
+  const ampm = lower.match(/\b([1-9]|1[0-2])\s*(am|pm)\b/i);
+  if (ampm) {
+    let h = Number(ampm[1]);
+    const ap = ampm[2]!.toLowerCase();
+    if (ap === "pm" && h < 12) h += 12;
+    if (ap === "am" && h === 12) h = 0;
+    return `${String(h).padStart(2, "0")}:00`;
+  }
+  // “14 Uhr” / “um 14” / “at 2” / “um 2 Uhr”
+  const uhr = lower.match(/\b(?:at|um)\s+([01]?\d|2[0-3])(?:\s*uhr)?\b/i) ||
+    lower.match(/\b([01]?\d|2[0-3])\s*uhr\b/i);
+  if (!uhr) return undefined;
+  let h = Number(uhr[1]);
+  if (h >= 0 && h <= 23 && /(?:uhr|\bat\b|\bum\b)/i.test(lower) && h <= 12) {
+    // Ambiguous 1–12: prefer the next future occurrence on the target day
+    const tryHours = h <= 12 ? [h, h === 12 ? 0 : h + 12] : [h];
+    // Prefer afternoon when morning form has passed
+    const ordered =
+      h >= 1 && h <= 12
+        ? [h < 12 ? h + 12 : 12, h === 12 ? 0 : h]
+        : tryHours;
+    for (const cand of ordered) {
+      const [y, m, d] = day.split("-").map(Number);
+      const startDt = zonedLocalToUtc(y!, m!, d!, cand, 0, tz);
+      if (startDt.getTime() > now.getTime() + 60_000) {
+        return `${String(cand).padStart(2, "0")}:00`;
+      }
+    }
+    // All past → still return the afternoon form for clash messaging
+    const afternoon = h < 12 ? h + 12 : h;
+    return `${String(afternoon).padStart(2, "0")}:00`;
+  }
+  return `${String(h).padStart(2, "0")}:00`;
+}
+
+function slotRangeIso(
+  dateIso: string,
+  startHHMM: string,
+  durationMinutes: number,
+  tz: string,
+): { start: string; end: string } {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  const [hh, mm] = startHHMM.split(":").map(Number);
+  const startDt = zonedLocalToUtc(y!, m!, d!, hh!, mm!, tz);
+  const endDt = new Date(startDt.getTime() + durationMinutes * 60_000);
+  return { start: startDt.toISOString(), end: endDt.toISOString() };
+}
+
+function extractFromUtterance(
+  text: string,
+  now: Date,
+  tz: string,
+  ctx: AssistantContext,
+): Partial<MeetingDraft> {
+  const lower = normalizeIntentText(text);
+  const out: Partial<MeetingDraft> = { attendees: [] };
+
+  const hasExplicitDay =
+    /\b(today|tonight|tomorrow|yesterday|heute|morgen|gestern|übermorgen|next week|nächste woche)\b/i.test(
+      lower,
+    ) ||
+    /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i.test(
+      lower,
+    ) ||
+    /\b\d{1,2}\.\s*(jan|feb|mär|mar|apr|mai|may|jun|jul|aug|sep|okt|oct|nov|dez|dec)/i.test(lower) ||
+    /\b\d{4}-\d{2}-\d{2}\b/.test(lower);
+
+  if (hasExplicitDay) {
+    if (/\btoday\b|\bheute\b|\btonight\b/i.test(lower)) out.date = localDateInTz(now, tz);
+    else if (/\byesterday\b|\bgestern\b/i.test(lower)) {
+      out.date = addDaysToIsoDate(localDateInTz(now, tz), -1);
+    } else if (/\btomorrow\b|\bmorgen\b/i.test(lower)) {
+      out.date = addDaysToIsoDate(localDateInTz(now, tz), 1);
+    } else if (/\b(\d{1,2})\.\s*(dezember|december|dez)\b/i.test(lower)) {
+      const m = lower.match(/\b(\d{1,2})\.\s*(dezember|december|dez)\b/i);
+      const day = Number(m?.[1]);
+      if (day >= 1 && day <= 31) {
+        const y = Number(localDateInTz(now, tz).slice(0, 4));
+        out.date = `${y}-12-${String(day).padStart(2, "0")}`;
+      }
+    } else {
+      out.date = resolveMeetingDateIso(meetingDateFromText(lower), now, tz);
+    }
+  }
+
+  const resolvedClock = resolveClockFromText(lower, now, tz, out.date);
+  if (resolvedClock) out.start = resolvedClock;
+
+  const dur = lower.match(/(\d{1,3})\s*(min|minutes|mins)/);
+  if (dur) out.durationMinutes = Number(dur[1]);
+
+  if (
+    /\b(block for (my)?self|just (me|myself)|nur für mich|für mich blockieren|alleine|block the slot)\b/i.test(
+      lower,
+    )
+  ) {
+    out.blockForSelf = true;
+    out.attendees = [];
+  } else {
+    const withMatch = lower.match(
+      /\b(?:with|mit)\s+([a-zäöü][a-zäöüß\-]+(?:\s+[a-zäöü][a-zäöüß\-]+)?)/i,
+    );
+    if (withMatch?.[1] && !/^(me|myself|mir|mich)$/i.test(withMatch[1])) {
+      out.attendees = [resolvePerson(withMatch[1].trim(), ctx)];
+      out.blockForSelf = false;
+    }
+  }
+
+  const about = lower.match(/\b(?:about|re|bezüglich|wegen|zum?)\s+(.+?)(?:\s+with\s+|$)/i);
+  const called = lower.match(/\b(?:called|titled|namens?|heißt|heisst)\s+["']?([^"'.,!?]+)/i);
+  if (called?.[1]) {
+    out.title = called[1].trim();
+  } else if (about?.[1] && about[1].length < 80) {
+    out.title = about[1].trim().replace(/\bwith\s+\S+/i, "").trim();
+    out.agenda = out.title;
+  }
+
+  return out;
+}
+
+function freeStartsForDay(
+  ctx: AssistantContext,
+  dateIso: string,
+  durationMinutes: number,
+  now: Date,
+): string[] {
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
+  if (isPastCalendarDay(dateIso, now, tz)) return [];
+  const parts = ["morning", "afternoon", "evening"] as const;
+  const slots = parts.flatMap((part) =>
+    findFreeSlots({
+      events: ctx.events,
+      now,
+      durationMinutes,
+      partOfDay: part,
+      targetDateIso: dateIso,
+      count: 4,
+    }),
+  );
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const s of slots) {
+    const t = formatTimeInTz(s.start, tz);
+    if (!seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function askDate(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+  const next: MeetingDraft = {
+    ...draft,
+    status: "collecting",
+    step: "date",
+    askedSteps: [...draft.askedSteps, "date"],
+  };
+  const options: ClarifyOption[] = langDe
+    ? [
+        { label: "Heute", value: "today" },
+        { label: "Morgen", value: "tomorrow" },
+        { label: "Datum wählen", value: "pick a date" },
+      ]
+    : [
+        { label: "Today", value: "today" },
+        { label: "Tomorrow", value: "tomorrow" },
+        { label: "Pick a date", value: "pick a date" },
+      ];
+  return {
+    message: {
+      role: "assistant",
+      text: langDe ? "Für welchen Tag?" : "For which day?",
+      clarifyOptions: options,
+    },
+    actionCards: [],
+    toolUsed: "ask_clarification",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: next,
+    // Do not set pendingClarification — meetingDraft owns the next turn.
+  };
+}
+
+function askTime(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+  now: Date,
+  langDe: boolean,
+): MeetingFlowResult {
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
+  let dateIso = draft.date!;
+  let pastNote = draft.pastTimeNote;
+
+  if (isPastCalendarDay(dateIso, now, tz)) {
+    pastNote = langDe
+      ? "Dieser Tag ist schon vorbei."
+      : "That day has already passed.";
+    dateIso = localDateInTz(now, tz);
+  }
+
+  const slots = freeStartsForDay(ctx, dateIso, draft.durationMinutes ?? DEFAULT_DURATION, now);
+  // If today has no remaining slots, roll to tomorrow
+  let searchDate = dateIso;
+  let rolled = false;
+  let effectiveSlots = slots;
+  if (effectiveSlots.length === 0 && dateIso === localDateInTz(now, tz)) {
+    searchDate = addDaysToIsoDate(dateIso, 1);
+    effectiveSlots = freeStartsForDay(
+      ctx,
+      searchDate,
+      draft.durationMinutes ?? DEFAULT_DURATION,
+      now,
+    );
+    rolled = true;
+    pastNote =
+      (pastNote ? `${pastNote} ` : "") +
+      (langDe
+        ? "Für heute ist nichts mehr frei — hier morgen:"
+        : "Nothing left free today — here is tomorrow:");
+  }
+
+  const next: MeetingDraft = {
+    ...draft,
+    date: searchDate,
+    status: "collecting",
+    step: "time",
+    offeredSlots: effectiveSlots,
+    pastTimeNote: pastNote,
+    askedSteps: [...draft.askedSteps, "time"],
+  };
+  const dayLabel = formatDayLabel(searchDate, langDe, now, tz);
+  const options: ClarifyOption[] = [
+    ...effectiveSlots.slice(0, 3).map((t) => ({ label: t, value: t })),
+  ];
+  if (options.length < 3) {
+    options.push({
+      label: langDe ? "30 Min" : "30 min",
+      value: "duration 30",
+    });
+  }
+  if (effectiveSlots.length === 0) {
+    return {
+      message: {
+        role: "assistant",
+        text: [
+          pastNote,
+          langDe
+            ? `Für ${dayLabel} sehe ich gerade kein freies Fenster. Anderer Tag?`
+            : `I don't see a free window on ${dayLabel}. Another day?`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        clarifyOptions: langDe
+          ? [
+              { label: "Heute", value: "today" },
+              { label: "Morgen", value: "tomorrow" },
+              { label: "Abbrechen", value: "cancel" },
+            ]
+          : [
+              { label: "Today", value: "today" },
+              { label: "Tomorrow", value: "tomorrow" },
+              { label: "Cancel", value: "cancel" },
+            ],
+      },
+      actionCards: [],
+      toolUsed: "find_free_slots",
+      viaAgent: "scheduler",
+      routeSource: "orchestrator",
+      meetingDraft: { ...next, step: "date" },
+    };
+  }
+  const slotList = effectiveSlots.join(", ");
+  const lead = pastNote
+    ? `${pastNote} `
+    : rolled
+      ? ""
+      : langDe
+        ? `Super — ${dayLabel} bist du frei um ${slotList}. `
+        : `Great, ${dayLabel} you're free at ${slotList}. `;
+  return {
+    message: {
+      role: "assistant",
+      text: langDe
+        ? `${lead}Welche Zeit passt?`.replace(/\s+/g, " ").trim()
+        : `${lead}Which time works?`.replace(/\s+/g, " ").trim(),
+      clarifyOptions: options.slice(0, 3),
+    },
+    actionCards: [],
+    toolUsed: "find_free_slots",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: next,
+  };
+}
+
+function askConflict(
+  draft: MeetingDraft,
+  clash: NormalizedEvent,
+  langDe: boolean,
+  now: Date,
+  tz: string,
+  ctx: AssistantContext,
+): MeetingFlowResult {
+  const free = freeStartsForDay(
+    ctx,
+    draft.date!,
+    draft.durationMinutes ?? DEFAULT_DURATION,
+    now,
+  ).slice(0, 3);
+  const clashStart = formatTimeInTz(clash.start, tz);
+  const clashEnd = formatTimeInTz(clash.end, tz);
+  const next: MeetingDraft = {
+    ...draft,
+    status: "collecting",
+    step: "conflict",
+    conflictEventId: clash.sourceEventId,
+    conflictTitle: clash.title,
+    offeredSlots: free,
+    askedSteps: [...draft.askedSteps, "conflict"],
+  };
+  const options: ClarifyOption[] = langDe
+    ? [
+        { label: "Bestehenden absagen", value: "cancel_existing" },
+        { label: "Andere Zeit", value: "choose_another_time" },
+        { label: "Beide behalten", value: "keep_both" },
+      ]
+    : [
+        { label: "Cancel existing", value: "cancel_existing" },
+        { label: "Choose another time", value: "choose_another_time" },
+        { label: "Keep both", value: "keep_both" },
+      ];
+  const freeLine = free.length
+    ? langDe
+      ? `Freie Zeiten: ${free.join(", ")}`
+      : `Free slots: ${free.join(", ")}`
+    : "";
+  const text = langDe
+    ? [
+        "**Konflikt**",
+        "",
+        `„${clash.title}“ liegt schon ${clashStart}–${clashEnd}.`,
+        "",
+        "Was soll ich tun?",
+        "1. Bestehenden Termin absagen (ich hole mir Approve)",
+        "2. Andere Zeit wählen" + (free.length ? ` (${free.join(", ")})` : ""),
+        "3. Beide behalten (diesen trotzdem vorschlagen)",
+      ].join("\n")
+    : [
+        "**Clash**",
+        "",
+        `“${clash.title}” is already at ${clashStart}–${clashEnd}.`,
+        "",
+        "What should I do?",
+        "1. Cancel / remove the existing event (I’ll ask you to Approve)",
+        "2. Choose another time" + (free.length ? ` (here are free slots: ${free.join(", ")})` : ""),
+        "3. Keep both (book this one anyway)",
+      ].join("\n");
+  void freeLine;
+  return {
+    message: {
+      role: "assistant",
+      text,
+      clarifyOptions: options,
+    },
+    actionCards: [],
+    toolUsed: "list_conflicts",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: next,
+  };
+}
+
+function askWho(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+  const next: MeetingDraft = {
+    ...draft,
+    status: "collecting",
+    step: "who",
+    askedSteps: [...draft.askedSteps, "who"],
+  };
+  const options: ClarifyOption[] = langDe
+    ? [
+        { label: "Nur für mich blockieren", value: "block for myself" },
+        { label: "Überspringen", value: "skip" },
+        { label: "Abbrechen", value: "cancel" },
+      ]
+    : [
+        { label: "Block for myself", value: "block for myself" },
+        { label: "Skip", value: "skip" },
+        { label: "Cancel", value: "cancel" },
+      ];
+  return {
+    message: {
+      role: "assistant",
+      text: langDe
+        ? "Mit wem? Oder soll ich den Slot nur für dich blockieren?"
+        : "With whom? Or should I just block the slot for you?",
+      clarifyOptions: options,
+    },
+    actionCards: [],
+    toolUsed: "ask_clarification",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: next,
+  };
+}
+
+function askTitle(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+  const next: MeetingDraft = {
+    ...draft,
+    status: "collecting",
+    step: "title",
+    askedSteps: [...draft.askedSteps, "title"],
+  };
+  const options: ClarifyOption[] = langDe
+    ? [
+        { label: "Überspringen", value: "skip" },
+        { label: "Abbrechen", value: "cancel" },
+      ]
+    : [
+        { label: "Skip", value: "skip" },
+        { label: "Cancel", value: "cancel" },
+      ];
+  // Need 2+ options for clarify UI consistency
+  if (options.length < 3) {
+    options.push(
+      langDe
+        ? { label: "Meeting", value: "Meeting" }
+        : { label: "Meeting", value: "Meeting" },
+    );
+  }
+  return {
+    message: {
+      role: "assistant",
+      text: langDe
+        ? "Agenda oder Notizen? Du kannst überspringen."
+        : "Any agenda or notes? You can skip.",
+      clarifyOptions: options,
+    },
+    actionCards: [],
+    toolUsed: "ask_clarification",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: next,
+  };
+}
+
+function buildSummary(draft: MeetingDraft, langDe: boolean, now: Date, tz: string): MeetingFlowResult {
+  const title =
+    draft.title?.trim() ||
+    (draft.attendees[0]
+      ? langDe
+        ? `Meeting mit ${draft.attendees[0].name}`
+        : `Meeting with ${draft.attendees[0].name}`
+      : "Meeting");
+  const titleDefaulted = !draft.title?.trim();
+  const filled: MeetingDraft = {
+    ...draft,
+    title,
+    status: "summary",
+    step: "summary",
+    durationMinutes: draft.durationMinutes ?? DEFAULT_DURATION,
+  };
+  const day = formatDayLabel(filled.date!, langDe, now, tz);
+  const who = filled.blockForSelf
+    ? langDe
+      ? "Nur für dich blockiert"
+      : "Blocked for you"
+    : filled.attendees.length
+      ? filled.attendees.map((a) => (a.email ? `${a.name} <${a.email}>` : a.name)).join(", ")
+      : langDe
+        ? "Keine Gäste"
+        : "No guests";
+  const lines = [
+    langDe ? "Kurz zusammengefasst:" : "Here's the plan:",
+    "",
+    `- ${title}${titleDefaulted ? (langDe ? " (Standardtitel)" : " (default title)") : ""}`,
+    `- ${day} · ${filled.start} · ${filled.durationMinutes} min`,
+    `- ${who}`,
+  ];
+  if (filled.agenda) lines.push(`- ${langDe ? "Agenda" : "Agenda"}: ${filled.agenda}`);
+  if (filled.attendeeAvailabilityNote) lines.push(`- ${filled.attendeeAvailabilityNote}`);
+  lines.push("");
+  lines.push(langDe ? "Passt das?" : "Does this look right?");
+  const options: ClarifyOption[] = langDe
+    ? [
+        { label: "Bestätigen", value: "confirm" },
+        { label: "Ändern", value: "change" },
+        { label: "Abbrechen", value: "cancel" },
+      ]
+    : [
+        { label: "Confirm", value: "confirm" },
+        { label: "Change", value: "change" },
+        { label: "Cancel", value: "cancel" },
+      ];
+  return {
+    message: {
+      role: "assistant",
+      text: lines.join("\n"),
+      clarifyOptions: options,
+    },
+    actionCards: [],
+    toolUsed: "create_meeting",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: filled,
+  };
+}
+
+function confirmCreate(
+  draft: MeetingDraft,
+  langDe: boolean,
+  now: Date,
+  tz: string,
+): MeetingFlowResult {
+  const title = draft.title || "Meeting";
+  const dateIso = draft.date!;
+  const [hh, mm] = (draft.start ?? "12:00").split(":").map(Number);
+  const [y, m, d] = dateIso.split("-").map(Number);
+  const startDt = zonedLocalToUtc(y!, m!, d!, hh!, mm!, tz);
+  const dur = draft.durationMinutes ?? DEFAULT_DURATION;
+  const endDt = new Date(startDt.getTime() + dur * 60_000);
+  const attendees = draft.blockForSelf
+    ? undefined
+    : draft.attendees.map((a) => a.email || a.name).filter(Boolean).join(", ");
+  const card = meetingIntakeToActionCard({
+    title,
+    durationMinutes: dur,
+    start: startDt.toISOString(),
+    end: endDt.toISOString(),
+    attendees,
+    conferenceLink: draft.videoLink,
+  });
+  card.viaAgent = "scheduler";
+  if (draft.agenda) card.payload.description = draft.agenda;
+
+  const dayLabel = formatInTz(startDt, { weekday: "short", day: "numeric", month: "short" }, tz);
+  const startLabel = formatTimeInTz(startDt, tz);
+  const endLabel = formatTimeInTz(endDt, tz);
+  const whoBit =
+    draft.blockForSelf || !draft.attendees.length
+      ? ""
+      : langDe
+        ? ` mit ${draft.attendees.map((a) => a.name).join(", ")}`
+        : ` with ${draft.attendees.map((a) => a.name).join(", ")}`;
+
+  return {
+    message: {
+      role: "assistant",
+      text: langDe
+        ? `Fertig — „${title}“ am ${dayLabel}, ${startLabel}–${endLabel}${whoBit} steht in deinem Kalender.`
+        : `Done — ${title} on ${dayLabel}, ${startLabel}–${endLabel}${whoBit} is in your calendar.`,
+    },
+    actionCards: [card],
+    toolUsed: "create_meeting",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: { ...draft, status: "confirmed", step: "summary" },
+  };
+}
+
+function nextMissingStep(draft: MeetingDraft): MeetingDraftStep {
+  if (!draft.date) return "date";
+  if (!draft.start) return "time";
+  if (draft.step === "conflict" && draft.conflictEventId && !draft.keepBoth) {
+    return "conflict";
+  }
+  if (draft.blockForSelf !== true && draft.attendees.length === 0 && !draft.askedSteps.includes("who")) {
+    return "who";
+  }
+  if (!draft.title && !draft.askedSteps.includes("title")) return "title";
+  return "summary";
+}
+
+function checkStartClash(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+  now: Date,
+  langDe: boolean,
+): MeetingFlowResult | null {
+  if (!draft.date || !draft.start) return null;
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
+  const dur = draft.durationMinutes ?? DEFAULT_DURATION;
+  const range = slotRangeIso(draft.date, draft.start, dur, tz);
+  // Requested start already in the past
+  if (new Date(range.start).getTime() <= now.getTime()) {
+    return askTime(
+      {
+        ...draft,
+        start: undefined,
+        pastTimeNote: langDe
+          ? `Diese Uhrzeit (${draft.start}) ist schon vorbei.`
+          : `That time (${draft.start}) has already passed.`,
+      },
+      ctx,
+      now,
+      langDe,
+    );
+  }
+  if (draft.keepBoth) return null;
+  const clash = findOverlappingEvent(ctx.events, range.start, range.end);
+  if (!clash) return null;
+  return askConflict(draft, clash, langDe, now, tz, ctx);
+}
+
+function advance(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+  now: Date,
+  langDe: boolean,
+): MeetingFlowResult {
+  if (draft.date && draft.start && draft.step !== "conflict") {
+    const clashResult = checkStartClash(draft, ctx, now, langDe);
+    if (clashResult) return clashResult;
+  }
+  const step = nextMissingStep(draft);
+  if (step === "date") return askDate(draft, langDe);
+  if (step === "time") return askTime(draft, ctx, now, langDe);
+  if (step === "conflict") {
+    const ev = ctx.events.find((e) => e.sourceEventId === draft.conflictEventId);
+    if (ev) return askConflict(draft, ev, langDe, now, ctx.timeZone ?? DEFAULT_TZ, ctx);
+    return askTime({ ...draft, start: undefined, conflictEventId: undefined }, ctx, now, langDe);
+  }
+  if (step === "who") return askWho(draft, langDe);
+  if (step === "title") return askTitle(draft, langDe);
+  return buildSummary(draft, langDe, now, ctx.timeZone ?? DEFAULT_TZ);
+}
+
+function stampLog(text: string, result: MeetingFlowResult, draft: MeetingDraft | null | undefined) {
+  logIntentRoute({
+    userText: text,
+    tool: result.toolUsed ?? "create_meeting",
+    args: {
+      date: draft?.date,
+      start: draft?.start && draft.date ? `${draft.date}T${draft.start}` : draft?.start,
+      title: draft?.title,
+      step: draft?.step,
+    },
+    source: "clarify",
+  });
+}
+
+/** Start or continue the guided meeting flow. */
+export function runMeetingFlow(
+  userText: string,
+  ctx: AssistantContext,
+  existing?: MeetingDraft | null,
+): MeetingFlowResult {
+  const text = userText.trim();
+  const now = ctx.now ?? new Date();
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
+  const langDe = de(text);
+  const lower = normalizeIntentText(text);
+
+  if (isMeetingFlowCancel(text) && existing && existing.status !== "confirmed") {
+    const result: MeetingFlowResult = {
+      message: {
+        role: "assistant",
+        text: langDe ? "Alles klar — Meeting-Entwurf verworfen." : "Okay — meeting draft cleared.",
+      },
+      actionCards: [],
+      toolUsed: "create_meeting",
+      viaAgent: "scheduler",
+      routeSource: "orchestrator",
+      meetingDraft: null,
+    };
+    stampLog(text, result, null);
+    return result;
+  }
+
+  let draft: MeetingDraft =
+    existing && (existing.status === "collecting" || existing.status === "summary")
+      ? { ...existing, attendees: [...(existing.attendees ?? [])] }
+      : emptyDraft();
+
+  // Fresh booking utterance — merge extracted slots
+  if (!existing || existing.status === "cancelled" || existing.status === "confirmed") {
+    const extracted = extractFromUtterance(text, now, tz, ctx);
+    draft = emptyDraft({
+      ...extracted,
+      attendees: extracted.attendees ?? [],
+      durationMinutes: extracted.durationMinutes ?? DEFAULT_DURATION,
+    });
+  } else {
+    // Answer to current step
+    const step = draft.step;
+
+    if (step === "summary") {
+      if (/^(confirm|yes|ok|okay|bestätigen|passt|ja)[.!?]*$/i.test(lower) || lower === "confirm") {
+        const result = confirmCreate(draft, langDe, now, tz);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/^(change|ändern|edit|bearbeiten)/i.test(lower) || lower === "change") {
+        draft = { ...draft, status: "collecting", step: "date" };
+        const result = askDate(draft, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+    }
+
+    if (step === "conflict") {
+      if (/cancel_existing|cancel existing|absagen|bestehenden/i.test(lower)) {
+        const target = ctx.events.find((e) => e.sourceEventId === draft.conflictEventId);
+        const cards: ActionCard[] = [];
+        if (target) {
+          cards.push({
+            type: "update_event",
+            title: langDe ? `„${target.title}“ absagen` : `Cancel “${target.title}”`,
+            summary: langDe
+              ? "Absage vorschlagen — Approve zum Bestätigen."
+              : "Propose cancelling this event — Approve to confirm.",
+            payload: {
+              eventId: target.sourceEventId,
+              cancel: true,
+              title: target.title,
+            },
+            status: "proposed",
+            sources: [target.sourceEventId],
+            viaAgent: "scheduler",
+          });
+        }
+        draft = {
+          ...draft,
+          conflictEventId: undefined,
+          conflictTitle: undefined,
+          keepBoth: true,
+          step: "who",
+        };
+        const cont = advance(draft, ctx, now, langDe);
+        const result: MeetingFlowResult = {
+          ...cont,
+          actionCards: [...cards, ...(cont.actionCards ?? [])],
+          message: {
+            ...cont.message,
+            text: [
+              langDe
+                ? `Absage für „${target?.title ?? "Termin"}“ vorbereitet — Approve nötig.`
+                : `Prepared cancelling “${target?.title ?? "the event"}” — Approve required.`,
+              cont.message.text,
+            ].join("\n\n"),
+          },
+        };
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/choose_another|andere zeit|another time/i.test(lower)) {
+        draft = {
+          ...draft,
+          start: undefined,
+          conflictEventId: undefined,
+          conflictTitle: undefined,
+          keepBoth: false,
+          step: "time",
+        };
+        const result = askTime(draft, ctx, now, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/keep_both|beide|keep both/i.test(lower)) {
+        draft = {
+          ...draft,
+          keepBoth: true,
+          conflictEventId: undefined,
+          step: "who",
+        };
+        const result = advance(draft, ctx, now, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      // Chip values / slot pick while in conflict → treat as new time
+      const picked = resolveClockFromText(lower, now, tz, draft.date);
+      if (picked || draft.offeredSlots?.includes(text.trim())) {
+        draft.start = picked ?? text.trim();
+        draft.conflictEventId = undefined;
+        draft.keepBoth = false;
+        const result = advance(draft, ctx, now, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+    }
+
+    if (step === "date" || (!draft.date && /today|tomorrow|heute|morgen|pick a date|\d{4}-\d{2}-\d{2}/i.test(lower))) {
+      if (/pick a date|datum wählen/i.test(lower)) {
+        const result: MeetingFlowResult = {
+          message: {
+            role: "assistant",
+            text: langDe
+              ? "Welches Datum? (z. B. Freitag oder 2026-12-05)"
+              : "Which date? (e.g. Friday or 2026-12-05)",
+          },
+          actionCards: [],
+          toolUsed: "ask_clarification",
+          viaAgent: "scheduler",
+          routeSource: "orchestrator",
+          meetingDraft: draft,
+        };
+        stampLog(text, result, draft);
+        return result;
+      }
+      if (/^\d{4}-\d{2}-\d{2}/.test(lower)) {
+        draft.date = lower.slice(0, 10);
+      } else {
+        draft.date = resolveMeetingDateIso(meetingDateFromText(lower), now, tz);
+      }
+    } else if (step === "time") {
+      if (/^duration\s*30$/i.test(lower) || /^30\s*min/i.test(lower)) {
+        draft.durationMinutes = 30;
+        const result = askTime(draft, ctx, now, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      const picked = resolveClockFromText(lower, now, tz, draft.date);
+      if (picked) {
+        draft.start = picked;
+      } else if (draft.offeredSlots?.some((s) => s === text.trim() || lower.includes(s.toLowerCase()))) {
+        const hit = draft.offeredSlots.find((s) => lower.includes(s.toLowerCase()) || text.trim() === s);
+        if (hit) draft.start = hit;
+      } else {
+        const extracted = extractFromUtterance(text, now, tz, ctx);
+        if (extracted.start) draft.start = extracted.start;
+      }
+    } else if (step === "who") {
+      if (/block for myself|nur für mich|just me|skip|überspringen/i.test(lower)) {
+        draft.blockForSelf = true;
+        draft.attendees = [];
+      } else {
+        const extracted = extractFromUtterance(
+          /\bwith\b|\bmit\b/i.test(lower) ? text : `with ${text}`,
+          now,
+          tz,
+          ctx,
+        );
+        if (extracted.attendees?.length) {
+          draft.attendees = extracted.attendees;
+          draft.blockForSelf = false;
+          const email = extracted.attendees[0]?.email;
+          if (email && draft.date && draft.start) {
+            const avail = checkAttendeeAvailabilityLocal({
+              events: ctx.events,
+              email,
+              date: draft.date,
+              start: draft.start,
+              durationMinutes: draft.durationMinutes,
+              tz,
+            });
+            if (avail.available === "no" && avail.commonFreeStarts?.length) {
+              draft.start = undefined;
+              draft.offeredSlots = avail.commonFreeStarts;
+              draft.attendeeAvailabilityNote = avail.note;
+              const options = avail.commonFreeStarts.map((t) => ({ label: t, value: t }));
+              const result: MeetingFlowResult = {
+                message: {
+                  role: "assistant",
+                  text: langDe
+                    ? `${avail.note ?? "Belegt."} ${avail.commonFreeStarts.join(", ")} — welche Zeit?`
+                    : `${avail.note ?? "Busy then."} ${avail.commonFreeStarts.join(", ")} — which time?`,
+                  clarifyOptions: options,
+                },
+                actionCards: [],
+                toolUsed: "check_attendee_availability",
+                viaAgent: "scheduler",
+                routeSource: "orchestrator",
+                meetingDraft: { ...draft, step: "time", askedSteps: [...draft.askedSteps, "who"] },
+              };
+              stampLog(text, result, result.meetingDraft);
+              return result;
+            }
+            if (avail.available === "unknown") {
+              draft.attendeeAvailabilityNote = avail.note;
+            }
+          }
+        } else if (!/skip|überspringen/i.test(lower)) {
+          draft.attendees = [resolvePerson(text.replace(/^with\s+/i, "").trim(), ctx)];
+          draft.blockForSelf = false;
+        } else {
+          draft.blockForSelf = true;
+        }
+      }
+      if (!draft.askedSteps.includes("who")) draft.askedSteps = [...draft.askedSteps, "who"];
+    } else if (step === "title") {
+      if (/^(skip|überspringen|no|nein)[.!?]*$/i.test(lower)) {
+        // leave title empty → default at summary
+      } else {
+        draft.title = text.trim().slice(0, 120);
+        draft.agenda = draft.agenda || draft.title;
+      }
+      if (!draft.askedSteps.includes("title")) draft.askedSteps = [...draft.askedSteps, "title"];
+    } else {
+      // Multi-slot answer while collecting
+      const extracted = extractFromUtterance(text, now, tz, ctx);
+      if (extracted.date) draft.date = extracted.date;
+      if (extracted.start) draft.start = extracted.start;
+      if (extracted.durationMinutes) draft.durationMinutes = extracted.durationMinutes;
+      if (extracted.blockForSelf) {
+        draft.blockForSelf = true;
+        draft.attendees = [];
+      } else if (extracted.attendees?.length) {
+        draft.attendees = extracted.attendees;
+        draft.blockForSelf = false;
+      }
+      if (extracted.title) draft.title = extracted.title;
+      if (extracted.agenda) draft.agenda = extracted.agenda;
+    }
+  }
+
+  // If who was answered via multi-extract on start, mark asked
+  if (draft.blockForSelf || draft.attendees.length) {
+    if (!draft.askedSteps.includes("who")) draft.askedSteps = [...draft.askedSteps, "who"];
+  }
+  if (draft.title && !draft.askedSteps.includes("title")) {
+    draft.askedSteps = [...draft.askedSteps, "title"];
+  }
+
+  const result = advance(draft, ctx, now, langDe);
+  stampLog(text, result, result.meetingDraft);
+  return result;
+}
+
+/** True when focus is mid booking and the utterance is an answer (not a new topic). */
+export function shouldContinueMeetingFlow(
+  text: string,
+  draft: MeetingDraft | null | undefined,
+): boolean {
+  if (!draft || (draft.status !== "collecting" && draft.status !== "summary")) return false;
+  if (isMeetingFlowCancel(text)) return true;
+  // Clear new topic → leave flow
+  if (
+    /\b(what'?s on|whats on|recap|verpasst|reply to|draft an email|antworte|remind me|erinnere)\b/i.test(
+      text,
+    ) &&
+    !isMeetingBookingIntent(text)
+  ) {
+    return false;
+  }
+  return true;
+}

@@ -73,6 +73,8 @@ export interface AssistantTurnResult {
   turnContext?: string;
   /** ISO YYYY-MM-DD covered by a successful daily_briefing (for conversation lastDate). */
   briefingDate?: string;
+  /** Structured list from this turn (briefing / search / rank) for follow-ups. */
+  lastResult?: import("./context/lastResult.ts").LastResult;
   /** Structured pending clarification to persist in conversation state. */
   pendingClarification?: import("./context/clarifyTypes.ts").PendingClarification;
   /** Lesson to record after a resolved clarification (UI / localStore). */
@@ -84,4 +86,6 @@ export interface AssistantTurnResult {
     note?: string;
     kind?: "routing" | "clarify" | "reject" | "edit" | "style";
   };
+  /** Guided meeting-booking draft to persist on conversation state. */
+  meetingDraft?: import("./meetingFlow.ts").MeetingDraft | null;
 }

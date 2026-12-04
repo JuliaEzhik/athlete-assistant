@@ -5,10 +5,14 @@ import { DEFAULT_ATHLETE_PROFILE, type AthleteProfile } from "./profile.ts";
 import {
   addDaysToIsoDate,
   DEFAULT_TZ,
+  formatTimeInTz,
   localDateInTz,
   weekdayInTz,
   zonedLocalToUtc,
 } from "./time.ts";
+
+/** Minutes after now before the first suggested slot may start. */
+export const SLOT_BUFFER_MINUTES = 15;
 
 export interface MeetingProposal {
   title: string;
@@ -88,24 +92,27 @@ export function parseMeetingRequest(input: ParseMeetingInput): MeetingProposal {
   const lower = text.toLowerCase();
 
   const durationMatch = lower.match(/(\d{1,3})\s*(min|minutes|mins|h|hr|hours)\b/);
-  let durationMinutes = 45;
+  let durationMinutes = 30;
   const durationStated = Boolean(durationMatch);
   if (durationMatch) {
     const n = Number(durationMatch[1]);
     durationMinutes = /h/.test(durationMatch[2]!) ? n * 60 : n;
   }
 
-  const targetDateIso =
+  let targetDateIso =
     input.targetDateIso && /^\d{4}-\d{2}-\d{2}/.test(input.targetDateIso)
       ? input.targetDateIso.slice(0, 10)
       : (() => {
           const m = lower.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
           return m?.[1];
         })();
+  if (!targetDateIso && /\btoday\b|\bheute\b/.test(lower)) {
+    targetDateIso = localDateInTz(now);
+  }
 
   let dayHint: MeetingProposal["dayHint"];
   if (!targetDateIso) {
-    if (/\btomorrow\b/.test(lower)) dayHint = "tomorrow";
+    if (/\btomorrow\b|\bmorgen\b/.test(lower)) dayHint = "tomorrow";
     else {
       for (const [k, v] of Object.entries(DAY_MAP)) {
         if (new RegExp(`\\b${k}\\b`).test(lower)) {
@@ -247,10 +254,14 @@ export function meetingIntakeToActionCard(answer: MeetingIntakeAnswer): ActionCa
     .split(/[,;]/)
     .map((s) => s.trim())
     .filter(Boolean);
+  const when =
+    answer.start && !Number.isNaN(new Date(answer.start).getTime())
+      ? `${formatTimeInTz(answer.start)}–${formatTimeInTz(answer.end)} Europe/Berlin`
+      : "";
   return {
     type: "create_event",
     title: answer.title.trim() || "Meeting",
-    summary: `${answer.durationMinutes} min · ${answer.start.slice(0, 16).replace("T", " ")} UTC`,
+    summary: `${answer.durationMinutes} min${when ? ` · ${when}` : ""}`,
     payload: {
       title: answer.title.trim() || "Meeting",
       durationMinutes: answer.durationMinutes,
@@ -266,7 +277,79 @@ export function meetingIntakeToActionCard(answer: MeetingIntakeAnswer): ActionCa
   };
 }
 
-function findFreeSlots(opts: {
+/** Snap an instant up to the next 15-minute mark (Europe/Berlin wall clock). */
+export function snapUpToQuarterHour(ms: number, tz = DEFAULT_TZ): number {
+  const d = new Date(ms);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const bag: Record<string, string> = {};
+  for (const p of parts) if (p.type !== "literal") bag[p.type] = p.value;
+  let y = Number(bag.year);
+  let m = Number(bag.month);
+  let day = Number(bag.day);
+  let h = Number(bag.hour);
+  let min = Number(bag.minute);
+  const onMark = zonedLocalToUtc(y, m, day, h, min, tz).getTime();
+  const rem = min % 15;
+  // Already exactly on :00/:15/:30/:45 (or only seconds past) → that minute
+  if (rem === 0 && ms <= onMark + 999) return onMark;
+  if (rem === 0) {
+    min += 15;
+  } else {
+    min += 15 - rem;
+  }
+  if (min >= 60) {
+    min -= 60;
+    h += 1;
+  }
+  if (h >= 24) {
+    h -= 24;
+    const next = addDaysToIsoDate(
+      `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+      1,
+    );
+    const [ny, nm, nd] = next.split("-").map(Number);
+    y = ny!;
+    m = nm!;
+    day = nd!;
+  }
+  return zonedLocalToUtc(y, m, day, h, min, tz).getTime();
+}
+
+/** True when YYYY-MM-DD is strictly before today in tz. */
+export function isPastCalendarDay(dateIso: string, now: Date, tz = DEFAULT_TZ): boolean {
+  return dateIso.slice(0, 10) < localDateInTz(now, tz);
+}
+
+/** First non-cancelled event overlapping [start, end). */
+export function findOverlappingEvent(
+  events: NormalizedEvent[],
+  startIso: string,
+  endIso: string,
+): NormalizedEvent | undefined {
+  const s = new Date(startIso).getTime();
+  const e = new Date(endIso).getTime();
+  if (Number.isNaN(s) || Number.isNaN(e)) return undefined;
+  return events.find((ev) => {
+    if (ev.status === "cancelled" || ev.isAllDay) return false;
+    const es = new Date(ev.start).getTime();
+    const ee = new Date(ev.end).getTime();
+    return s < ee && e > es;
+  });
+}
+
+/**
+ * Free slots after now (+ buffer), snapped up, Berlin windows.
+ * Skips past calendar days. Never returns a start <= now.
+ */
+export function findFreeSlots(opts: {
   events: NormalizedEvent[];
   now: Date;
   durationMinutes: number;
@@ -274,36 +357,56 @@ function findFreeSlots(opts: {
   partOfDay?: MeetingProposal["partOfDay"];
   targetDateIso?: string;
   count: number;
+  /** Floor buffer after now (default SLOT_BUFFER_MINUTES). */
+  bufferMinutes?: number;
 }): Array<{ start: string; end: string }> {
-  const days = candidateDays(opts.now, opts.dayHint, opts.targetDateIso);
+  const tz = DEFAULT_TZ;
+  const todayIso = localDateInTz(opts.now, tz);
+  if (opts.targetDateIso && isPastCalendarDay(opts.targetDateIso, opts.now, tz)) {
+    return [];
+  }
+  let days = candidateDays(opts.now, opts.dayHint, opts.targetDateIso);
+  // Drop past days from unhinted scans
+  days = days.filter((d) => localDateInTz(d, tz) >= todayIso);
+
   const windows = partWindows(opts.partOfDay);
   const busy = opts.events
-    .filter((e) => e.status !== "cancelled")
+    .filter((e) => e.status !== "cancelled" && !e.isAllDay)
     .map((e) => ({ start: new Date(e.start).getTime(), end: new Date(e.end).getTime() }))
     .sort((a, b) => a.start - b.start);
 
   const slots: Array<{ start: string; end: string }> = [];
   const durMs = opts.durationMinutes * 60_000;
+  const bufferMs = (opts.bufferMinutes ?? SLOT_BUFFER_MINUTES) * 60_000;
+  const floor = opts.now.getTime() + bufferMs;
 
-  const tz = DEFAULT_TZ;
   for (const day of days) {
     const iso = localDateInTz(day, tz);
+    if (iso < todayIso) continue;
     const [y, m, d] = iso.split("-").map(Number);
     for (const [wh, wm] of windows) {
       const windowStart = zonedLocalToUtc(y!, m!, d!, wh, wm, tz);
       const windowEnd = zonedLocalToUtc(y!, m!, d!, wh + 3, wm, tz);
 
-      let cursor = Math.max(windowStart.getTime(), opts.now.getTime() + 30 * 60_000);
+      let cursor = Math.max(windowStart.getTime(), floor);
+      cursor = snapUpToQuarterHour(cursor, tz);
       const endBound = windowEnd.getTime();
       while (cursor + durMs <= endBound && slots.length < opts.count) {
+        if (cursor < floor) {
+          cursor = snapUpToQuarterHour(floor, tz);
+          continue;
+        }
         const slotEnd = cursor + durMs;
         const overlaps = busy.some((b) => cursor < b.end && slotEnd > b.start);
         if (!overlaps) {
           slots.push({ start: new Date(cursor).toISOString(), end: new Date(slotEnd).toISOString() });
-          cursor = slotEnd + 15 * 60_000;
+          cursor = snapUpToQuarterHour(slotEnd + 15 * 60_000, tz);
         } else {
           const blocker = busy.find((b) => cursor < b.end && slotEnd > b.start);
-          cursor = blocker ? blocker.end + 5 * 60_000 : cursor + 15 * 60_000;
+          cursor = snapUpToQuarterHour(
+            (blocker ? blocker.end : cursor) + 5 * 60_000,
+            tz,
+          );
         }
       }
       if (slots.length >= opts.count) return slots;
@@ -343,7 +446,8 @@ function candidateDays(
     }
     return out;
   }
-  for (let i = 1; i <= 7; i++) {
+  // Include today (i = 0) so "schedule for today" / unhinted searches can use today.
+  for (let i = 0; i <= 7; i++) {
     const iso = addDaysToIsoDate(todayIso, i);
     const [y, m, d] = iso.split("-").map(Number);
     const noon = zonedLocalToUtc(y!, m!, d!, 12, 0, tz);
