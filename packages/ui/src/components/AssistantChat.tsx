@@ -844,8 +844,10 @@ export function AssistantChat({
         <div ref={endRef} />
       </div>
 
-      {/* ChatGPT full-screen: starters only on empty chat; phone tab keeps them until dismissed */}
-      {(focusMode ? turns.length === 0 : !suggestionsHidden) ? (
+      {/* ChatGPT full-screen: starters only on empty chat; phone tab keeps them until dismissed.
+          Hide while a guided meeting draft is active so starters don’t sit next to step chips. */}
+      {!chat.active.conversationState?.meetingDraft &&
+      (focusMode ? turns.length === 0 : !suggestionsHidden) ? (
         <div className="iselle-suggestions">
           <div className="iselle-suggestions-head">
             <div className="iselle-suggestions-copy">

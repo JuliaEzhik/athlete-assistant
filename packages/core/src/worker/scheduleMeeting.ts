@@ -345,9 +345,18 @@ export function findOverlappingEvent(
   });
 }
 
+function parseHHMM(token: string | undefined): { h: number; m: number } | null {
+  if (!token) return null;
+  const m = token.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!m) return null;
+  return { h: Number(m[1]), m: Number(m[2]) };
+}
+
 /**
  * Free slots after now (+ buffer), snapped up, Berlin windows.
  * Skips past calendar days. Never returns a start <= now.
+ * Optional earliest/latest (HH:MM Berlin) clamp the search window;
+ * exclude skips already-offered starts (HH:MM).
  */
 export function findFreeSlots(opts: {
   events: NormalizedEvent[];
@@ -359,6 +368,12 @@ export function findFreeSlots(opts: {
   count: number;
   /** Floor buffer after now (default SLOT_BUFFER_MINUTES). */
   bufferMinutes?: number;
+  /** Earliest start HH:MM Europe/Berlin (inclusive). */
+  earliest?: string;
+  /** Latest start+duration must be ≤ this HH:MM Europe/Berlin. */
+  latest?: string;
+  /** Skip these HH:MM starts (already offered). */
+  exclude?: string[];
 }): Array<{ start: string; end: string }> {
   const tz = DEFAULT_TZ;
   const todayIso = localDateInTz(opts.now, tz);
@@ -379,14 +394,30 @@ export function findFreeSlots(opts: {
   const durMs = opts.durationMinutes * 60_000;
   const bufferMs = (opts.bufferMinutes ?? SLOT_BUFFER_MINUTES) * 60_000;
   const floor = opts.now.getTime() + bufferMs;
+  const exclude = new Set((opts.exclude ?? []).map((s) => s.trim()));
+  const earliest = parseHHMM(opts.earliest);
+  const latest = parseHHMM(opts.latest);
 
   for (const day of days) {
     const iso = localDateInTz(day, tz);
     if (iso < todayIso) continue;
     const [y, m, d] = iso.split("-").map(Number);
-    for (const [wh, wm] of windows) {
-      const windowStart = zonedLocalToUtc(y!, m!, d!, wh, wm, tz);
-      const windowEnd = zonedLocalToUtc(y!, m!, d!, wh + 3, wm, tz);
+
+    const dayWindows =
+      earliest || latest
+        ? [
+            {
+              startH: earliest?.h ?? 8,
+              startM: earliest?.m ?? 0,
+              endH: latest?.h ?? 21,
+              endM: latest?.m ?? 0,
+            },
+          ]
+        : windows;
+
+    for (const win of dayWindows) {
+      const windowStart = zonedLocalToUtc(y!, m!, d!, win.startH, win.startM, tz);
+      const windowEnd = zonedLocalToUtc(y!, m!, d!, win.endH, win.endM, tz);
 
       let cursor = Math.max(windowStart.getTime(), floor);
       cursor = snapUpToQuarterHour(cursor, tz);
@@ -397,6 +428,11 @@ export function findFreeSlots(opts: {
           continue;
         }
         const slotEnd = cursor + durMs;
+        const label = formatTimeInTz(new Date(cursor).toISOString(), tz);
+        if (exclude.has(label)) {
+          cursor = snapUpToQuarterHour(cursor + 15 * 60_000, tz);
+          continue;
+        }
         const overlaps = busy.some((b) => cursor < b.end && slotEnd > b.start);
         if (!overlaps) {
           slots.push({ start: new Date(cursor).toISOString(), end: new Date(slotEnd).toISOString() });
@@ -459,10 +495,19 @@ function candidateDays(
   return out;
 }
 
-function partWindows(part?: MeetingProposal["partOfDay"]): Array<[number, number]> {
-  if (part === "morning") return [[8, 0], [9, 30]];
-  if (part === "evening") return [[17, 0], [18, 0]];
-  return [[13, 0], [14, 30], [15, 30]];
+/** Continuous Berlin dayparts (end is exclusive bound for start+duration). */
+function partWindows(
+  part?: MeetingProposal["partOfDay"],
+): Array<{ startH: number; startM: number; endH: number; endM: number }> {
+  if (part === "morning") return [{ startH: 8, startM: 0, endH: 12, endM: 0 }];
+  if (part === "afternoon") return [{ startH: 12, startM: 0, endH: 18, endM: 0 }];
+  if (part === "evening") return [{ startH: 18, startM: 0, endH: 21, endM: 0 }];
+  // Full remaining day when no part specified
+  return [
+    { startH: 8, startM: 0, endH: 12, endM: 0 },
+    { startH: 12, startM: 0, endH: 18, endM: 0 },
+    { startH: 18, startM: 0, endH: 21, endM: 0 },
+  ];
 }
 
 /** Turn a proposal into an approval-gated action card (first free slot). Prefer intake UI for vague asks. */

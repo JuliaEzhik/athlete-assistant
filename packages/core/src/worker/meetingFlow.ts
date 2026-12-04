@@ -30,7 +30,22 @@ import {
 } from "./time.ts";
 import type { ActionCard } from "../schemas.ts";
 
-export type MeetingDraftStep = "date" | "time" | "who" | "title" | "summary" | "conflict";
+export type MeetingDraftStep =
+  | "date"
+  | "time"
+  | "who"
+  | "title"
+  | "summary"
+  | "conflict"
+  | "change";
+
+export type MeetingChangeField =
+  | "datetime"
+  | "attendees"
+  | "title"
+  | "agenda"
+  | "duration"
+  | "location";
 
 export interface MeetingDraftAttendee {
   name: string;
@@ -48,6 +63,7 @@ export interface MeetingDraft {
   title?: string;
   agenda?: string;
   videoLink?: string;
+  location?: string;
   /** Offered free starts (HH:MM) for the chosen day. */
   offeredSlots?: string[];
   askedSteps: string[];
@@ -59,6 +75,10 @@ export interface MeetingDraft {
   keepBoth?: boolean;
   /** Note that the requested day/time had already passed. */
   pastTimeNote?: string;
+  /** After editing one field from the Change menu, return to summary. */
+  returnToSummary?: boolean;
+  /** Which field the change menu is editing. */
+  changeField?: MeetingChangeField;
 }
 
 export type MeetingFlowResult = AssistantTurnResult & {
@@ -359,25 +379,104 @@ function extractFromUtterance(
   return out;
 }
 
+export type SlotSearchConstraint = {
+  earliest?: string;
+  latest?: string;
+  exclude?: string[];
+  partOfDay?: "morning" | "afternoon" | "evening";
+};
+
+/** Parse EN/DE daypart / “other time” / “after N” constraints. */
+export function parseSlotConstraint(
+  text: string,
+  offeredSlots?: string[],
+): SlotSearchConstraint {
+  const lower = normalizeIntentText(text);
+  const out: SlotSearchConstraint = {};
+
+  if (/\b(morning|vormittag)\b/i.test(lower)) {
+    out.partOfDay = "morning";
+    out.earliest = "08:00";
+    out.latest = "12:00";
+  } else if (
+    /\b(afternoon|nachmittag|after lunch|arvo|nachmittags)\b/i.test(lower)
+  ) {
+    out.partOfDay = "afternoon";
+    out.earliest = "12:00";
+    out.latest = "18:00";
+  } else if (/\b(evening|abend|abends)\b/i.test(lower)) {
+    out.partOfDay = "evening";
+    out.earliest = "18:00";
+    out.latest = "21:00";
+  }
+
+  const afterClock =
+    lower.match(/\b(?:after|ab|from)\s+([01]?\d|2[0-3])(?::([0-5]\d))?\s*(?:uhr)?\b/i) ||
+    lower.match(/\bab\s+([01]?\d|2[0-3])(?::([0-5]\d))?\b/i);
+  if (afterClock) {
+    let h = Number(afterClock[1]);
+    const mm = afterClock[2] ? Number(afterClock[2]) : 0;
+    if (h <= 12 && !/uhr|:\d{2}/i.test(afterClock[0]!) && h < 12) {
+      // “after 3” → 15:00 when ambiguous
+      h = h + 12;
+    }
+    out.earliest = `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+  }
+
+  if (/\b(later|später|spaeter)\b/i.test(lower) && offeredSlots?.length) {
+    const last = offeredSlots[offeredSlots.length - 1]!;
+    const [hh, mm] = last.split(":").map(Number);
+    let m = mm! + 15;
+    let h = hh!;
+    if (m >= 60) {
+      m -= 60;
+      h += 1;
+    }
+    const later = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    if (!out.earliest || later > out.earliest) out.earliest = later;
+  }
+
+  if (
+    /\b(other time|another time|andere zeit|sonst wann|other_time)\b/i.test(lower) ||
+    lower === "other time"
+  ) {
+    out.exclude = [...(offeredSlots ?? [])];
+  }
+
+  // “any other time in the afternoon” / “after 3” with prior offers → exclude shown starts
+  if (
+    out.exclude == null &&
+    offeredSlots?.length &&
+    (out.partOfDay ||
+      out.earliest ||
+      /\b(other|another|andere|sonst|later|später|spaeter)\b/i.test(lower))
+  ) {
+    out.exclude = [...offeredSlots];
+  }
+
+  return out;
+}
+
 function freeStartsForDay(
   ctx: AssistantContext,
   dateIso: string,
   durationMinutes: number,
   now: Date,
+  constraint?: SlotSearchConstraint,
 ): string[] {
   const tz = ctx.timeZone ?? DEFAULT_TZ;
   if (isPastCalendarDay(dateIso, now, tz)) return [];
-  const parts = ["morning", "afternoon", "evening"] as const;
-  const slots = parts.flatMap((part) =>
-    findFreeSlots({
-      events: ctx.events,
-      now,
-      durationMinutes,
-      partOfDay: part,
-      targetDateIso: dateIso,
-      count: 4,
-    }),
-  );
+  const slots = findFreeSlots({
+    events: ctx.events,
+    now,
+    durationMinutes,
+    partOfDay: constraint?.partOfDay,
+    targetDateIso: dateIso,
+    count: 4,
+    earliest: constraint?.earliest,
+    latest: constraint?.latest,
+    exclude: constraint?.exclude,
+  });
   const seen = new Set<string>();
   const out: string[] = [];
   for (const s of slots) {
@@ -429,6 +528,7 @@ function askTime(
   ctx: AssistantContext,
   now: Date,
   langDe: boolean,
+  constraint?: SlotSearchConstraint,
 ): MeetingFlowResult {
   const tz = ctx.timeZone ?? DEFAULT_TZ;
   let dateIso = draft.date!;
@@ -441,12 +541,53 @@ function askTime(
     dateIso = localDateInTz(now, tz);
   }
 
-  const slots = freeStartsForDay(ctx, dateIso, draft.durationMinutes ?? DEFAULT_DURATION, now);
-  // If today has no remaining slots, roll to tomorrow
   let searchDate = dateIso;
+  let effectiveSlots = freeStartsForDay(
+    ctx,
+    dateIso,
+    draft.durationMinutes ?? DEFAULT_DURATION,
+    now,
+    constraint,
+  );
   let rolled = false;
-  let effectiveSlots = slots;
-  if (effectiveSlots.length === 0 && dateIso === localDateInTz(now, tz)) {
+
+  // Constrained window empty → nearest later same day, else next day same window
+  if (effectiveSlots.length === 0 && constraint) {
+    const loosened: SlotSearchConstraint = {
+      earliest: constraint.earliest,
+      exclude: constraint.exclude,
+      // drop latest so we can spill past the window
+    };
+    effectiveSlots = freeStartsForDay(
+      ctx,
+      dateIso,
+      draft.durationMinutes ?? DEFAULT_DURATION,
+      now,
+      loosened,
+    );
+    if (effectiveSlots.length === 0) {
+      searchDate = addDaysToIsoDate(dateIso, 1);
+      effectiveSlots = freeStartsForDay(
+        ctx,
+        searchDate,
+        draft.durationMinutes ?? DEFAULT_DURATION,
+        now,
+        { partOfDay: constraint.partOfDay, earliest: constraint.earliest, latest: constraint.latest },
+      );
+      rolled = true;
+      pastNote =
+        (pastNote ? `${pastNote} ` : "") +
+        (langDe
+          ? "In diesem Fenster ist nichts mehr frei — nächste Optionen:"
+          : "Nothing left in that window — nearest options:");
+    } else {
+      pastNote =
+        (pastNote ? `${pastNote} ` : "") +
+        (langDe
+          ? "In diesem Fenster ist nichts mehr frei — später heute:"
+          : "Nothing left in that window — later today:");
+    }
+  } else if (effectiveSlots.length === 0 && dateIso === localDateInTz(now, tz)) {
     searchDate = addDaysToIsoDate(dateIso, 1);
     effectiveSlots = freeStartsForDay(
       ctx,
@@ -470,17 +611,16 @@ function askTime(
     offeredSlots: effectiveSlots,
     pastTimeNote: pastNote,
     askedSteps: [...draft.askedSteps, "time"],
+    changeField: draft.returnToSummary ? draft.changeField : undefined,
   };
   const dayLabel = formatDayLabel(searchDate, langDe, now, tz);
   const options: ClarifyOption[] = [
     ...effectiveSlots.slice(0, 3).map((t) => ({ label: t, value: t })),
+    {
+      label: langDe ? "Andere Zeit" : "Other time",
+      value: "other time",
+    },
   ];
-  if (options.length < 3) {
-    options.push({
-      label: langDe ? "30 Min" : "30 min",
-      value: "duration 30",
-    });
-  }
   if (effectiveSlots.length === 0) {
     return {
       message: {
@@ -497,12 +637,10 @@ function askTime(
           ? [
               { label: "Heute", value: "today" },
               { label: "Morgen", value: "tomorrow" },
-              { label: "Abbrechen", value: "cancel" },
             ]
           : [
               { label: "Today", value: "today" },
               { label: "Tomorrow", value: "tomorrow" },
-              { label: "Cancel", value: "cancel" },
             ],
       },
       actionCards: [],
@@ -526,7 +664,7 @@ function askTime(
       text: langDe
         ? `${lead}Welche Zeit passt?`.replace(/\s+/g, " ").trim()
         : `${lead}Which time works?`.replace(/\s+/g, " ").trim(),
-      clarifyOptions: options.slice(0, 3),
+      clarifyOptions: options.slice(0, 4),
     },
     actionCards: [],
     toolUsed: "find_free_slots",
@@ -613,31 +751,58 @@ function askConflict(
   };
 }
 
-function askWho(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+function contactSuggestions(ctx: AssistantContext, langDe: boolean): ClarifyOption[] {
+  const seen = new Set<string>();
+  const out: ClarifyOption[] = [];
+  for (const p of ctx.people ?? []) {
+    const name = p.names[0];
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label: name, value: `with ${name}` });
+    if (out.length >= 2) break;
+  }
+  if (out.length < 2) {
+    for (const e of ctx.events) {
+      for (const a of e.attendees) {
+        const name = a.split("@")[0]?.replace(/[._]/g, " ");
+        if (!name || name.length < 2) continue;
+        const label = name.replace(/\b\w/g, (c) => c.toUpperCase());
+        const key = label.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ label, value: `with ${label}` });
+        if (out.length >= 2) break;
+      }
+      if (out.length >= 2) break;
+    }
+  }
+  void langDe;
+  return out;
+}
+
+function askWho(draft: MeetingDraft, ctx: AssistantContext, langDe: boolean): MeetingFlowResult {
   const next: MeetingDraft = {
     ...draft,
     status: "collecting",
     step: "who",
     askedSteps: [...draft.askedSteps, "who"],
   };
-  const options: ClarifyOption[] = langDe
-    ? [
-        { label: "Nur für mich blockieren", value: "block for myself" },
-        { label: "Überspringen", value: "skip" },
-        { label: "Abbrechen", value: "cancel" },
-      ]
-    : [
-        { label: "Block for myself", value: "block for myself" },
-        { label: "Skip", value: "skip" },
-        { label: "Cancel", value: "cancel" },
-      ];
+  const options: ClarifyOption[] = [
+    ...contactSuggestions(ctx, langDe),
+    {
+      label: langDe ? "Nur für mich" : "Just me",
+      value: "block for myself",
+    },
+  ];
   return {
     message: {
       role: "assistant",
       text: langDe
-        ? "Mit wem? Oder soll ich den Slot nur für dich blockieren?"
+        ? "Mit wem? Oder nur für dich blockieren?"
         : "With whom? Or should I just block the slot for you?",
-      clarifyOptions: options,
+      clarifyOptions: options.slice(0, 3),
     },
     actionCards: [],
     toolUsed: "ask_clarification",
@@ -654,36 +819,88 @@ function askTitle(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
     step: "title",
     askedSteps: [...draft.askedSteps, "title"],
   };
-  const options: ClarifyOption[] = langDe
-    ? [
-        { label: "Überspringen", value: "skip" },
-        { label: "Abbrechen", value: "cancel" },
-      ]
-    : [
-        { label: "Skip", value: "skip" },
-        { label: "Cancel", value: "cancel" },
-      ];
-  // Need 2+ options for clarify UI consistency
-  if (options.length < 3) {
-    options.push(
-      langDe
-        ? { label: "Meeting", value: "Meeting" }
-        : { label: "Meeting", value: "Meeting" },
-    );
-  }
   return {
     message: {
       role: "assistant",
       text: langDe
         ? "Agenda oder Notizen? Du kannst überspringen."
         : "Any agenda or notes? You can skip.",
-      clarifyOptions: options,
+      clarifyOptions: [{ label: langDe ? "Überspringen" : "Skip", value: "skip" }],
     },
     actionCards: [],
     toolUsed: "ask_clarification",
     viaAgent: "scheduler",
     routeSource: "orchestrator",
     meetingDraft: next,
+  };
+}
+
+function askChangeMenu(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+  const options: ClarifyOption[] = langDe
+    ? [
+        { label: "Datum & Zeit", value: "change_datetime" },
+        { label: "Teilnehmer", value: "change_attendees" },
+        { label: "Titel", value: "change_title" },
+        { label: "Agenda", value: "change_agenda" },
+        { label: "Dauer", value: "change_duration" },
+      ]
+    : [
+        { label: "Date & time", value: "change_datetime" },
+        { label: "Attendees", value: "change_attendees" },
+        { label: "Title", value: "change_title" },
+        { label: "Agenda", value: "change_agenda" },
+        { label: "Duration", value: "change_duration" },
+      ];
+  if (draft.videoLink || draft.location) {
+    options.push(
+      langDe
+        ? { label: "Ort / Link", value: "change_location" }
+        : { label: "Location / link", value: "change_location" },
+    );
+  }
+  return {
+    message: {
+      role: "assistant",
+      text: langDe ? "Was möchtest du ändern?" : "What do you want to change?",
+      clarifyOptions: options.slice(0, 6),
+    },
+    actionCards: [],
+    toolUsed: "ask_clarification",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: {
+      ...draft,
+      status: "collecting",
+      step: "change",
+      returnToSummary: true,
+    },
+  };
+}
+
+function askDuration(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+  const options: ClarifyOption[] = [
+    { label: "15 min", value: "duration 15" },
+    { label: "30 min", value: "duration 30" },
+    { label: "45 min", value: "duration 45" },
+    { label: "60 min", value: "duration 60" },
+  ];
+  return {
+    message: {
+      role: "assistant",
+      text: langDe ? "Wie lange?" : "How long should it be?",
+      clarifyOptions: options,
+    },
+    actionCards: [],
+    toolUsed: "ask_clarification",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: {
+      ...draft,
+      status: "collecting",
+      step: "change",
+      changeField: "duration",
+      returnToSummary: true,
+    },
   };
 }
 
@@ -702,6 +919,8 @@ function buildSummary(draft: MeetingDraft, langDe: boolean, now: Date, tz: strin
     status: "summary",
     step: "summary",
     durationMinutes: draft.durationMinutes ?? DEFAULT_DURATION,
+    returnToSummary: false,
+    changeField: undefined,
   };
   const day = formatDayLabel(filled.date!, langDe, now, tz);
   const who = filled.blockForSelf
@@ -851,6 +1070,18 @@ function advance(
   now: Date,
   langDe: boolean,
 ): MeetingFlowResult {
+  if (draft.returnToSummary && draft.date && draft.start && draft.step !== "conflict") {
+    const clashResult = checkStartClash(draft, ctx, now, langDe);
+    if (clashResult) {
+      return {
+        ...clashResult,
+        meetingDraft: clashResult.meetingDraft
+          ? { ...clashResult.meetingDraft, returnToSummary: true }
+          : clashResult.meetingDraft,
+      };
+    }
+    return buildSummary(draft, langDe, now, ctx.timeZone ?? DEFAULT_TZ);
+  }
   if (draft.date && draft.start && draft.step !== "conflict") {
     const clashResult = checkStartClash(draft, ctx, now, langDe);
     if (clashResult) return clashResult;
@@ -863,7 +1094,7 @@ function advance(
     if (ev) return askConflict(draft, ev, langDe, now, ctx.timeZone ?? DEFAULT_TZ, ctx);
     return askTime({ ...draft, start: undefined, conflictEventId: undefined }, ctx, now, langDe);
   }
-  if (step === "who") return askWho(draft, langDe);
+  if (step === "who") return askWho(draft, ctx, langDe);
   if (step === "title") return askTitle(draft, langDe);
   return buildSummary(draft, langDe, now, ctx.timeZone ?? DEFAULT_TZ);
 }
@@ -934,8 +1165,105 @@ export function runMeetingFlow(
         return result;
       }
       if (/^(change|ändern|edit|bearbeiten)/i.test(lower) || lower === "change") {
-        draft = { ...draft, status: "collecting", step: "date" };
+        const result = askChangeMenu(draft, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+    }
+
+    if (step === "change") {
+      if (/change_datetime|date\s*&\s*time|datum/i.test(lower)) {
+        draft = {
+          ...draft,
+          returnToSummary: true,
+          changeField: "datetime",
+          start: undefined,
+          step: "date",
+        };
         const result = askDate(draft, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/change_attendees|attendees|teilnehmer/i.test(lower)) {
+        draft = { ...draft, returnToSummary: true, changeField: "attendees", step: "who" };
+        const result = askWho(draft, ctx, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/change_title|titel|^title$/i.test(lower)) {
+        draft = { ...draft, returnToSummary: true, changeField: "title", step: "title" };
+        const result: MeetingFlowResult = {
+          message: {
+            role: "assistant",
+            text: langDe ? "Neuer Titel?" : "What's the new title?",
+            clarifyOptions: [{ label: langDe ? "Überspringen" : "Skip", value: "skip" }],
+          },
+          actionCards: [],
+          toolUsed: "ask_clarification",
+          viaAgent: "scheduler",
+          routeSource: "orchestrator",
+          meetingDraft: draft,
+        };
+        stampLog(text, result, draft);
+        return result;
+      }
+      if (/change_agenda|agenda/i.test(lower)) {
+        draft = { ...draft, returnToSummary: true, changeField: "agenda", step: "title" };
+        const result = askTitle(draft, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/change_duration|dauer|duration/i.test(lower)) {
+        const result = askDuration(draft, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/change_location|location|ort|link/i.test(lower)) {
+        draft = { ...draft, returnToSummary: true, changeField: "location", step: "change" };
+        const result: MeetingFlowResult = {
+          message: {
+            role: "assistant",
+            text: langDe ? "Ort oder Video-Link?" : "Location or video link?",
+            clarifyOptions: [{ label: langDe ? "Überspringen" : "Skip", value: "skip" }],
+          },
+          actionCards: [],
+          toolUsed: "ask_clarification",
+          viaAgent: "scheduler",
+          routeSource: "orchestrator",
+          meetingDraft: draft,
+        };
+        stampLog(text, result, draft);
+        return result;
+      }
+      // Editing a field while on change step (duration chips / title text)
+      if (draft.changeField === "duration") {
+        const dur = lower.match(/duration\s*(\d{1,3})/) || lower.match(/(\d{1,3})\s*min/);
+        if (dur) {
+          draft.durationMinutes = Number(dur[1]);
+          const result = buildSummary(draft, langDe, now, tz);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+      }
+      if (draft.changeField === "title" || draft.changeField === "agenda") {
+        if (/^(skip|überspringen)/i.test(lower)) {
+          if (draft.changeField === "agenda") draft.agenda = draft.agenda;
+          const result = buildSummary(draft, langDe, now, tz);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+        if (draft.changeField === "title") draft.title = text.trim().slice(0, 120);
+        else draft.agenda = text.trim().slice(0, 200);
+        const result = buildSummary(draft, langDe, now, tz);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (draft.changeField === "location") {
+        if (!/^(skip|überspringen)/i.test(lower)) {
+          if (/^https?:\/\//i.test(text.trim())) draft.videoLink = text.trim();
+          else draft.location = text.trim().slice(0, 120);
+        }
+        const result = buildSummary(draft, langDe, now, tz);
         stampLog(text, result, result.meetingDraft);
         return result;
       }
@@ -1045,10 +1373,25 @@ export function runMeetingFlow(
       } else {
         draft.date = resolveMeetingDateIso(meetingDateFromText(lower), now, tz);
       }
-    } else if (step === "time") {
-      if (/^duration\s*30$/i.test(lower) || /^30\s*min/i.test(lower)) {
-        draft.durationMinutes = 30;
+      if (draft.returnToSummary) {
+        draft.start = undefined;
         const result = askTime(draft, ctx, now, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+    } else if (step === "time") {
+      const constraint = parseSlotConstraint(text, draft.offeredSlots);
+      const wantsRefine =
+        Boolean(constraint.partOfDay) ||
+        Boolean(constraint.earliest) ||
+        Boolean(constraint.exclude?.length) ||
+        /^(other time|andere zeit)$/i.test(lower.trim());
+      // Prefer daypart / after-N / other-time refine over treating “ab 15 Uhr” as a clock pick.
+      if (wantsRefine) {
+        if (!constraint.exclude?.length && /other time|andere zeit/i.test(lower)) {
+          constraint.exclude = [...(draft.offeredSlots ?? [])];
+        }
+        const result = askTime(draft, ctx, now, langDe, constraint);
         stampLog(text, result, result.meetingDraft);
         return result;
       }
@@ -1120,14 +1463,26 @@ export function runMeetingFlow(
         }
       }
       if (!draft.askedSteps.includes("who")) draft.askedSteps = [...draft.askedSteps, "who"];
+      if (draft.returnToSummary) {
+        const result = buildSummary(draft, langDe, now, tz);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
     } else if (step === "title") {
       if (/^(skip|überspringen|no|nein)[.!?]*$/i.test(lower)) {
-        // leave title empty → default at summary
+        // leave title/agenda empty → default at summary
+      } else if (draft.changeField === "agenda") {
+        draft.agenda = text.trim().slice(0, 200);
       } else {
         draft.title = text.trim().slice(0, 120);
         draft.agenda = draft.agenda || draft.title;
       }
       if (!draft.askedSteps.includes("title")) draft.askedSteps = [...draft.askedSteps, "title"];
+      if (draft.returnToSummary) {
+        const result = buildSummary(draft, langDe, now, tz);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
     } else {
       // Multi-slot answer while collecting
       const extracted = extractFromUtterance(text, now, tz, ctx);
