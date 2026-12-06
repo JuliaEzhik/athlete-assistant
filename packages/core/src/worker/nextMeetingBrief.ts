@@ -350,20 +350,20 @@ export function fallbackWithSuggestions(lang: "de" | "en"): {
 } {
   if (lang === "de") {
     return {
-      text: "Was möchtest du tun? Zum Beispiel kann ich dich für den nächsten Termin briefen, den heutigen Plan zeigen oder einen Termin anlegen.",
+      text: "Das habe ich nicht verstanden — ich helfe bei Kalender, Mail oder einem Briefing. Was brauchst du?",
       chips: [
         { label: "Nächstes Meeting briefen", value: "Was sollte ich über den nächsten Termin wissen?" },
         { label: "Was ist heute wichtig?", value: "Was ist heute wichtig?" },
-        { label: "Termin anlegen", value: "Termin anlegen" },
+        { label: "E-Mail schreiben", value: "E-Mail schreiben" },
       ],
     };
   }
   return {
-    text: "What would you like to do? For example I can brief you on your next meeting, show today's plan, or set up a meeting.",
+    text: "I didn't catch that — I can help with calendar, mail, or a briefing. What do you need?",
     chips: [
       { label: "Next meeting brief", value: "what should i know about next meeting?" },
       { label: "What's urgent today?", value: "What's urgent today?" },
-      { label: "Set a meeting", value: "Set a meeting" },
+      { label: "Write an email", value: "Write an email" },
     ],
   };
 }

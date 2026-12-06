@@ -44,8 +44,8 @@ const STARTERS: Array<{ label: string; hint: string; prompt: string }> = [
   },
   {
     label: "Set a meeting",
-    hint: "Propose a slot with my manager",
-    prompt: "Set a meeting with my manager Tuesday afternoon",
+    hint: "Pick who and when",
+    prompt: "Set a meeting",
   },
   {
     label: "Track a reply",
@@ -818,6 +818,7 @@ export function AssistantChat({
                     ),
                   );
                   // Persist created/updated event id for post-create follow-ups (“make it 1 hour”).
+                  // Clear finished meetingDraft so the next “Set a meeting” starts fresh.
                   if (
                     (card.type === "create_event" || card.type === "update_event") &&
                     execResult.ok
@@ -829,7 +830,11 @@ export function AssistantChat({
                     );
                     chat.setConversationState((prev) => {
                       const created = prev?.lastCreatedEvent;
-                      if (!created && card.type !== "create_event") return prev ?? {};
+                      if (!created && card.type !== "create_event") {
+                        return card.type === "create_event"
+                          ? { ...prev, meetingDraft: undefined }
+                          : (prev ?? {});
+                      }
                       const start = String(card.payload.start ?? created?.start ?? "");
                       const end = String(card.payload.end ?? created?.end ?? "");
                       const title = String(card.payload.title ?? created?.title ?? "Meeting");
@@ -852,11 +857,36 @@ export function AssistantChat({
                           approved: true,
                         },
                         focusedEventId: eventId || prev?.focusedEventId,
+                        ...(card.type === "create_event" ? { meetingDraft: undefined } : {}),
                       };
                     });
+                  } else if (card.type === "create_event") {
+                    chat.setConversationState((prev) => ({
+                      ...prev,
+                      meetingDraft: undefined,
+                    }));
+                  }
+                  // Finished compose must not stick — next “Write an email” starts fresh.
+                  if (card.type === "send_email") {
+                    chat.setConversationState((prev) => ({
+                      ...prev,
+                      composeDraft: undefined,
+                    }));
                   }
                 }}
                 onReject={() => {
+                  if (card.type === "send_email") {
+                    chat.setConversationState((prev) => ({
+                      ...prev,
+                      composeDraft: undefined,
+                    }));
+                  }
+                  if (card.type === "create_event") {
+                    chat.setConversationState((prev) => ({
+                      ...prev,
+                      meetingDraft: undefined,
+                    }));
+                  }
                   setPendingReject({ turnId: t.id, actionId, card });
                   setTurns((prev) => [
                     ...prev,

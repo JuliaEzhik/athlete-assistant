@@ -134,12 +134,13 @@ export function nextConversationState(
 
   const lastDate = opts?.lastDate ?? result.briefingDate ?? prev?.lastDate;
 
+  // Other tools clear a pending meeting (topic switch). Explicit null clears after cancel/book.
   const meetingDraft =
     result.meetingDraft === null
       ? undefined
       : result.meetingDraft !== undefined
         ? result.meetingDraft
-        : prev?.meetingDraft;
+        : undefined;
 
   const lastCreatedEvent =
     result.lastCreatedEvent === null
@@ -160,6 +161,7 @@ export function nextConversationState(
   const replyWatches =
     result.replyWatches !== undefined ? result.replyWatches : prev?.replyWatches;
 
+  // Other tools clear a pending compose (topic switch). Explicit null clears after cancel/send.
   const composeDraft =
     result.composeDraft === null
       ? undefined
@@ -167,7 +169,7 @@ export function nextConversationState(
         ? result.composeDraft
         : tool === "compose_email"
           ? prev?.composeDraft
-          : prev?.composeDraft;
+          : undefined;
 
   return {
     focusedMessageId,

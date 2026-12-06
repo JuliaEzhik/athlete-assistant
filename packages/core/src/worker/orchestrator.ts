@@ -76,6 +76,8 @@ import {
   wantsTrackReply,
 } from "./trackReply.ts";
 import {
+  isBareComposePrompt,
+  isOtherDomainIntent,
   parseComposeSlots,
   shouldContinueCompose,
   wantsComposeEmail,
@@ -1206,18 +1208,33 @@ function tryComposeEmailRoute(
   extraTrace: AgentTraceStep[] = [],
 ): OrchestratorResult | null {
   const draft = opts?.focus?.composeDraft;
+  // Pending compose must not swallow conflicts / briefing / meetings / track.
+  if (draft && !wantsComposeEmail(text) && isOtherDomainIntent(text)) {
+    return null;
+  }
   const cont = shouldContinueCompose(text, draft);
   if (!wantsComposeEmail(text) && !cont) return null;
   const slots = parseComposeSlots(text);
+  const bare = isBareComposePrompt(text);
+  // Bare chip must not forward a finished draft’s to/intent.
   const out = runToolHandler(
     "compose_email",
-    {
-      ...(slots.recipientHint || draft?.to || draft?.recipientHint
-        ? { to: slots.recipientHint || draft?.to || draft?.recipientHint }
-        : {}),
-      ...(slots.intent || draft?.intent ? { intent: slots.intent || draft?.intent } : {}),
-    },
-    ctx,
+    bare
+      ? {}
+      : {
+          ...(slots.recipientHint || (cont ? draft?.to || draft?.recipientHint : undefined)
+            ? {
+                to:
+                  slots.recipientHint ||
+                  (cont ? draft?.to || draft?.recipientHint : undefined),
+              }
+            : {}),
+          ...(slots.intent || (cont ? draft?.intent : undefined)
+            ? { intent: slots.intent || (cont ? draft?.intent : undefined) }
+            : {}),
+        },
+    // Drop stale composeDraft from ctx when starting fresh so the handler cannot inherit it.
+    bare && draft ? { ...ctx, focus: { ...ctx.focus, composeDraft: undefined } } : ctx,
     text,
   );
   return finalizeTurn(

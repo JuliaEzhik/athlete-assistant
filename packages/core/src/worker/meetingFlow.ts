@@ -16,6 +16,7 @@ import {
   resolveMeetingDateIso,
 } from "./tools/regexFallback.ts";
 import { lastCreatedFromDraft } from "./editEvent.ts";
+import { DEFAULT_ATHLETE_PROFILE } from "./profile.ts";
 
 export { parseDurationMinutes, formatDurationLabel } from "./tools/regexFallback.ts";
 import { logIntentRoute } from "./tools/intentLog.ts";
@@ -73,6 +74,8 @@ export interface MeetingDraft {
   location?: string;
   /** Offered free starts (HH:MM) for the chosen day. */
   offeredSlots?: string[];
+  /** Daypart from the booking utterance (afternoon = 12–18, …). */
+  partOfDay?: "morning" | "afternoon" | "evening";
   askedSteps: string[];
   /** When attendee free/busy is unknown. */
   attendeeAvailabilityNote?: string;
@@ -128,6 +131,57 @@ export function isMeetingFlowCancel(text: string): boolean {
   );
 }
 
+/** Chip / typist with no who/when — always a fresh empty draft. */
+export function isBareMeetingPrompt(text: string): boolean {
+  return /^(set(\s+up)?\s+(a\s+)?meeting|schedule(\s+a)?\s+meeting|book(\s+a)?\s+meeting|can you schedule a meeting|termin vereinbaren|meeting planen|termin anlegen|termin machen)[!?.]*$/i.test(
+    text.trim(),
+  );
+}
+
+/** Clear non-meeting intents — do not steal into pending booking. */
+export function isMeetingTopicSwitch(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!t || isMeetingBookingIntent(t)) return false;
+  if (
+    /\b(write an email|e-mail schreiben|compose (an? )?e-?mail|send email to|schreib(?:e)? (eine? )?e-?mail)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(conflict|conflicts|overlap|overlaps|konflikte?|überschneid|doppelt gebucht)\b/i.test(t)
+  ) {
+    return true;
+  }
+  if (
+    /\b(track(?:ing)?(?:\s+a|\s+the)?\s+reply|antwort verfolgen|watch (this|the|that) thread)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(what's urgent|whats urgent|what's on|whats on|was steht heute|daily briefing|recap|verpasst|catch me up)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(brief(?: me)? for|prep(?: me)? for|next meeting brief|was steht als nächstes|nächster termin)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (/\b(write a draft reply|reply to this|antworte auf diese|draft an email)\b/i.test(t)) {
+    return true;
+  }
+  if (/\b(remind me|erinnere)\b/i.test(t)) return true;
+  return false;
+}
+
 function de(text: string): boolean {
   return /\b(der|die|das|und|für|heute|morgen|termin|planen|anlegen|mit|bitte|kannst|ich|brauche|mach|stunde|stunden|minuten|uhr|statt|änder|ändere|nenn|nenne|füge?)\b/i.test(
     text,
@@ -156,7 +210,15 @@ function resolvePerson(
   name: string,
   ctx: AssistantContext,
 ): MeetingDraftAttendee {
-  const lower = name.toLowerCase();
+  const lower = name.toLowerCase().trim();
+  const profile = ctx.profile ?? DEFAULT_ATHLETE_PROFILE;
+  if (
+    /\b(my )?manager\b|\bmein(?:en|em|e)?\s+(manager|chef)\b|\bmarkus\b/i.test(lower) ||
+    lower === "manager" ||
+    lower === "chef"
+  ) {
+    return { name: profile.managerName, email: profile.managerEmail };
+  }
   const people = ctx.people ?? [];
   const hit = people.find(
     (p) =>
@@ -179,6 +241,13 @@ function resolvePerson(
     return { name, email };
   }
   return { name };
+}
+
+function constraintFromPartOfDay(
+  part?: "morning" | "afternoon" | "evening",
+): SlotSearchConstraint | undefined {
+  if (!part) return undefined;
+  return parseSlotConstraint(part);
 }
 
 /** Busy blocks for an attendee email from local events (fixture-friendly). */
@@ -384,6 +453,15 @@ function extractFromUtterance(
   } else if (about?.[1] && about[1].length < 80) {
     out.title = about[1].trim().replace(/\bwith\s+\S+/i, "").trim();
     out.agenda = out.title;
+  }
+
+  // Daypart from the same utterance (Tuesday afternoon / Dienstag Nachmittag).
+  const daypart = parseSlotConstraint(text);
+  if (daypart.partOfDay) out.partOfDay = daypart.partOfDay;
+
+  // Bare chip — never inherit who/when/daypart from a stale parse of filler words.
+  if (isBareMeetingPrompt(text)) {
+    return { attendees: [] };
   }
 
   return out;
@@ -1195,11 +1273,19 @@ function advance(
   }
   const step = nextMissingStep(draft);
   if (step === "date") return askDate(draft, langDe);
-  if (step === "time") return askTime(draft, ctx, now, langDe);
+  if (step === "time") {
+    return askTime(draft, ctx, now, langDe, constraintFromPartOfDay(draft.partOfDay));
+  }
   if (step === "conflict") {
     const ev = ctx.events.find((e) => e.sourceEventId === draft.conflictEventId);
     if (ev) return askConflict(draft, ev, langDe, now, ctx.timeZone ?? DEFAULT_TZ, ctx);
-    return askTime({ ...draft, start: undefined, conflictEventId: undefined }, ctx, now, langDe);
+    return askTime(
+      { ...draft, start: undefined, conflictEventId: undefined },
+      ctx,
+      now,
+      langDe,
+      constraintFromPartOfDay(draft.partOfDay),
+    );
   }
   if (step === "title") return askSubject(draft, ctx, langDe);
   if (step === "who") return askWho(draft, ctx, langDe);
@@ -1424,13 +1510,22 @@ export function runMeetingFlow(
     return result;
   }
 
+  // New booking request (chip / “set a meeting with…”) always starts over.
+  // Slot-duration refinements (“need a slot for 1 hour”) keep the open draft.
+  const restartFresh =
+    !existing ||
+    existing.status === "cancelled" ||
+    existing.status === "confirmed" ||
+    isBareMeetingPrompt(text) ||
+    (isMeetingBookingIntent(text) && !isSlotDurationAsk(text));
+
   let draft: MeetingDraft =
-    existing && (existing.status === "collecting" || existing.status === "summary")
+    !restartFresh && existing && (existing.status === "collecting" || existing.status === "summary")
       ? { ...existing, attendees: [...(existing.attendees ?? [])] }
       : emptyDraft();
 
   // Fresh booking utterance — merge extracted slots
-  if (!existing || existing.status === "cancelled" || existing.status === "confirmed") {
+  if (restartFresh) {
     const extracted = extractFromUtterance(text, now, tz, ctx);
     let date = extracted.date;
     // After a plan/briefing, “need a slot for 1 hour” defaults to lastDate or today.
@@ -1447,6 +1542,8 @@ export function runMeetingFlow(
       date,
       attendees: extracted.attendees ?? [],
       durationMinutes: extracted.durationMinutes ?? DEFAULT_DURATION,
+      partOfDay: extracted.partOfDay,
+      offeredSlots: undefined,
     });
   } else {
     // Answer to current step
@@ -1649,7 +1746,13 @@ export function runMeetingFlow(
           step: "time",
           returnToSummary: draft.returnToSummary || Boolean(draft.editBackup),
         };
-        const result = askTime(draft, ctx, now, langDe);
+        const result = askTime(
+          draft,
+          ctx,
+          now,
+          langDe,
+          constraintFromPartOfDay(draft.partOfDay),
+        );
         stampLog(text, result, result.meetingDraft);
         return result;
       }
@@ -1716,7 +1819,13 @@ export function runMeetingFlow(
       }
       if (draft.returnToSummary) {
         draft.start = undefined;
-        const result = askTime(draft, ctx, now, langDe);
+        const result = askTime(
+          draft,
+          ctx,
+          now,
+          langDe,
+          constraintFromPartOfDay(draft.partOfDay),
+        );
         stampLog(text, result, result.meetingDraft);
         return result;
       }
@@ -1901,14 +2010,11 @@ export function shouldContinueMeetingFlow(
 ): boolean {
   if (!draft || (draft.status !== "collecting" && draft.status !== "summary")) return false;
   if (isMeetingFlowCancel(text)) return true;
-  // Clear new topic → leave flow
-  if (
-    /\b(what'?s on|whats on|recap|verpasst|reply to|draft an email|antworte|remind me|erinnere)\b/i.test(
-      text,
-    ) &&
-    !isMeetingBookingIntent(text)
-  ) {
-    return false;
-  }
+  // Bare / full new booking → start over (caller passes null draft).
+  // Slot-duration asks refine an open draft (confirm-step / time) — keep going.
+  if (isBareMeetingPrompt(text)) return false;
+  if (isMeetingBookingIntent(text) && !isSlotDurationAsk(text)) return false;
+  // Clear topic switch → leave flow
+  if (isMeetingTopicSwitch(text)) return false;
   return true;
 }

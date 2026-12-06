@@ -35,6 +35,15 @@ export function isDraftRefineRequest(text?: string): boolean {
   const t = (text ?? "").toLowerCase().trim();
   if (!t) return false;
   if (detectDraftTone(t) !== "default") return true;
+  // New-compose chip / typist must not look like a draft refine.
+  if (
+    /^(write an email|send an? e-?mails?|e-?mail schreiben|schreib(?:e)? (eine? )?e-?mails?)$/i.test(
+      t,
+    ) ||
+    /\b(write|send|compose|schreib(?:e)?)\b.{0,20}\b(an? )?(e-?mail|mail)\b/i.test(t)
+  ) {
+    return false;
+  }
   return (
     /\b(make (it|this|the draft)|rewrite|rephrase|reword|adjust|tweak|change|soften|harden|tone|wording|sound|sounds|feels|feeling|too (blunt|harsh|cold|stiff|long|short|formal|casual|soft)|a bit |bit more|bit less|can you|could you|please)\b/i.test(
       t,
@@ -42,7 +51,9 @@ export function isDraftRefineRequest(text?: string): boolean {
     /^(nicer|softer|warmer|cooler|tighter|gentler|harsher|better|again)\b/i.test(t) ||
     (t.length <= 48 &&
       !/\?$/.test(t) &&
-      !/\b(what|who|when|where|why|how|remind|track|meeting|calendar|conflict)\b/i.test(t))
+      !/\b(what|who|when|where|why|how|remind|track|meeting|calendar|conflict|email|mail)\b/i.test(
+        t,
+      ))
   );
 }
 

@@ -103,11 +103,11 @@ export function isSlotDurationAsk(text: string): boolean {
 export function isScheduleMeetingIntent(text: string): boolean {
   const t = normalizeIntentText(text);
   return (
-    /\b((schedule|plan|book|set(\s+up)?|add)\s+(a\s+)?(meeting|call|event|termin)|schedule\s+coffee|meeting\s+with|meet\s+with|termin\s+mit|termin\s+für|wanna\s+schedule|want\s+to\s+schedule)\b/i.test(
+    /\b((schedule|plan|book|set(\s+up)?|add)\s+(a\s+)?(meeting|call|event|termin)|schedule\s+coffee|meeting\s+with|meet\s+with|termin\s+mit|termin\s+für|termin vereinbaren|wanna\s+schedule|want\s+to\s+schedule)\b/i.test(
       t,
     ) ||
-    /\b(termin|meeting).{0,40}\b(anlegen|eintragen|machen|planen)\b/i.test(t) ||
-    /\b(anlegen|eintragen|planen)\b.{0,40}\b(termin|meeting)\b/i.test(t) ||
+    /\b(termin|meeting).{0,40}\b(anlegen|eintragen|machen|planen|vereinbaren)\b/i.test(t) ||
+    /\b(anlegen|eintragen|planen|vereinbaren)\b.{0,40}\b(termin|meeting)\b/i.test(t) ||
     // Slot + duration (e.g. “need a slot for 1 hour”) — not bare “find a slot” alone
     isSlotDurationAsk(t)
   );

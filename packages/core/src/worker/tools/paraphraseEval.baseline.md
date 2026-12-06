@@ -1,12 +1,12 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-06T13:38:14.254Z
+Generated: 2026-12-06T15:17:50.630Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 
 ## Summary
 
-**Pass rate: 85/86 (98.8%)**
+**Pass rate: 84/86 (97.7%)**
 
 Pass = expected tool (and Berlin date when relevant), not help-menu, not greeting fallback.
 Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 pass = short reply without help menu.
@@ -149,7 +149,7 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "vorgestern" | daily_briefing | daily_briefing | 2026-12-01 |  |  | ✓ | ok |
 | "what about Friday then" | daily_briefing | daily_briefing | 2026-12-04 |  |  | ✓ | ok |
 
-### Group 18 — 9/9 pass
+### Group 18 — 8/9 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
@@ -159,7 +159,7 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "antworte Anna kurz" | draft_reply|ask_clarification | draft_reply | — |  |  | ✓ | ok |
 | "book something with Anna" | find_free_slots|create_meeting | find_free_slots | 2026-12-04 |  |  | ✓ | ok |
 | "what's on Friday" | daily_briefing | daily_briefing | 2026-12-04 |  |  | ✓ | ok |
-| "hmm" | ask_clarification|general_chat | general_chat | — |  |  | ✓ | ok |
+| "hmm" | ask_clarification|general_chat | general_chat | — | Y |  | ✗ | reply missing expected text; help menu |
 | "what can you do" | general_chat | general_chat | — | Y |  | ✓ | help menu; ok |
 | "was kannst du" | general_chat | general_chat | — | Y |  | ✓ | help menu; ok |
 

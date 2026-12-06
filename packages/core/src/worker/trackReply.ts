@@ -90,12 +90,34 @@ export function isSpamLookalike(c: {
   return looksLikePaymentOrWire(`${c.subject}\n${c.summary ?? ""}\n${c.body ?? ""}`);
 }
 
+function isTrackCancel(text: string): boolean {
+  return /^(cancel|never mind|forget it|nvm|stop|abbrechen|lass mal|doch nicht|abbruch)[!?.]*$/i.test(
+    text.trim(),
+  );
+}
+
+function isTrackTopicSwitch(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!t) return false;
+  if (
+    /\b(conflict|conflicts|overlap|konflikte?|überschneid)\b/i.test(t) ||
+    /\b(write an email|e-mail schreiben|compose (an? )?e-?mail)\b/i.test(t) ||
+    /\b(what's on|whats on|was steht heute|daily briefing|what's urgent)\b/i.test(t) ||
+    /\b(schedule|book)\b.{0,20}\b(meeting|termin)\b/i.test(t)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function shouldContinueTrackReply(
   text: string,
   pending?: PendingTrackReply | null,
   lastResult?: LastResult | null,
 ): boolean {
   if (pending) {
+    if (isTrackTopicSwitch(text)) return false;
+    if (isTrackCancel(text)) return true;
     const t = text.trim().toLowerCase();
     if (
       /^(yes|ja|yep|yeah|ok|okay|track|diese|verfolgen|the first|der erste|1st|erste)\b/i.test(t) ||
@@ -110,6 +132,8 @@ export function shouldContinueTrackReply(
       return true;
     }
     if (pending.step === "other" && t.length >= 3) return true;
+    // Unclear fill while choose/confirm is open — keep pending for recovery.
+    if (t.length >= 2) return true;
   }
   if (
     lastResult?.kind === "email_list" &&
@@ -338,10 +362,28 @@ export function runTrackReply(
   const tz = ctx.timeZone ?? DEFAULT_TZ;
   const langDe = detectReplyLang(userText) === "de";
   const lower = userText.trim().toLowerCase();
-  const pending = (ctx.focus as { pendingTrackReply?: PendingTrackReply } | undefined)
-    ?.pendingTrackReply;
-  const prevWatches =
-    (ctx.focus as { replyWatches?: ReplyWatch[] } | undefined)?.replyWatches ?? [];
+  const focus = ctx.focus as
+    | {
+        pendingTrackReply?: PendingTrackReply;
+        replyWatches?: ReplyWatch[];
+        lastClarifyQuestion?: string;
+      }
+    | undefined;
+  const pending = focus?.pendingTrackReply;
+  const prevWatches = focus?.replyWatches ?? [];
+  const lastAsk = (focus?.lastClarifyQuestion ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+
+  if (pending && isTrackCancel(userText)) {
+    return {
+      message: {
+        role: "assistant",
+        text: langDe ? "Okay, abgebrochen." : "Okay, cancelled.",
+      },
+      actionCards: [],
+      toolUsed: "track_reply",
+      pendingTrackReply: null,
+    };
+  }
 
   const inbox: BriefingInboxItem[] =
     ctx.inbox?.length
@@ -432,7 +474,7 @@ export function runTrackReply(
         focusedEventId: null,
       };
     }
-    // Still choosing — do not fall through into a fresh ask
+    // Unclear fill while choose/confirm is open — recover, don't repeat the canned ask.
     const chips = [
       ...pending.candidates.map((c) => ({
         label: `${c.subject} · ${senderShort(c.from)}`,
@@ -443,17 +485,20 @@ export function runTrackReply(
         value: "Other subject…",
       },
     ];
+    const recovery = langDe
+      ? "Sorry, das habe ich nicht verstanden. Soll ich die Antwort weiter verfolgen? Sag Ja, nenne einen Betreff, oder abbrechen."
+      : "Sorry, I didn't quite get that. Still want me to track a reply? Say yes, name a subject, or cancel.";
+    const recoveryAlt = langDe
+      ? "Immer noch unklar — Ja zum Verfolgen, ein Betreff, oder abbrechen."
+      : "Still not sure — say yes to track, name a subject, or cancel.";
+    const norm = (s: string) =>
+      s.replace(/\s+/g, " ").replace(/[?.!]+$/g, "").trim().toLowerCase();
+    const question =
+      lastAsk && norm(recovery) === lastAsk ? recoveryAlt : recovery;
     return {
       message: {
         role: "assistant",
-        text:
-          pending.step === "confirm"
-            ? langDe
-              ? `Ich habe eine gefunden: „${pending.candidates[0]?.subject ?? ""}“ · ${senderShort(pending.candidates[0]?.from ?? "")}. Diese verfolgen?`
-              : `I found one: “${pending.candidates[0]?.subject ?? ""}” · ${senderShort(pending.candidates[0]?.from ?? "")}. Track this one?`
-            : langDe
-              ? "Welche E-Mail soll ich verfolgen?"
-              : "Which email should I track?",
+        text: question,
         clarifyOptions: chips.slice(0, 4),
         sources: pending.candidates.map((c) => c.messageId),
       },
@@ -462,14 +507,7 @@ export function runTrackReply(
       pendingTrackReply: pending,
       lastResult: lastResultFromCandidates(pending.candidates),
       pendingClarification: {
-        question:
-          pending.step === "confirm"
-            ? langDe
-              ? "Diese verfolgen?"
-              : "Track this one?"
-            : langDe
-              ? "Welche E-Mail soll ich verfolgen?"
-              : "Which email should I track?",
+        question,
         options: chips.slice(0, 4),
         forTool: "track_reply",
         missingSlot: "message",

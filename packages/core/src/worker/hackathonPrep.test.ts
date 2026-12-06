@@ -89,6 +89,64 @@ describe("chip swap + conflicts (#compose / compact / local)", () => {
     expect(de.message.text).toMatch(/An wen|drinstehen/i);
   });
 
+  it("after a sent composeDraft, bare Write an email starts fresh", () => {
+    const ctx = {
+      messages: [] as never[],
+      events: [] as never[],
+      conflicts: [] as never[],
+      now: NOW,
+      timeZone: "Europe/Berlin" as const,
+    };
+    const first = runAssistantTurnSync(
+      "send email to my manager, ask if he arranged an appointment with the sponsor",
+      ctx,
+    );
+    expect(first.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    // Simulate Approve/Send leaving the finished draft on focus (pre-fix bug).
+    const afterSend = nextConversationState(undefined, first);
+    expect(afterSend.composeDraft?.body).toBeTruthy();
+    // UI clears on approve; also cover stale leftover draft still on focus.
+    const staleFocus = {
+      ...afterSend,
+      composeDraft: {
+        ...afterSend.composeDraft!,
+        body: String(first.actionCards[0]?.payload.body ?? afterSend.composeDraft?.body),
+      },
+    };
+
+    for (const prompt of ["Write an email", "send an email", "E-Mail schreiben"]) {
+      const again = runAssistantTurnSync(prompt, ctx, { focus: staleFocus });
+      expect(again.toolUsed, prompt).toBe("compose_email");
+      expect(again.actionCards.length, prompt).toBe(0);
+      expect(again.message.text, prompt).toMatch(
+        /Who should it go to|what should it say|An wen|drinstehen/i,
+      );
+      expect(again.message.text, prompt).not.toMatch(/Dear Markus|Kind regards|Updated/i);
+      expect(String(again.composeDraft?.body ?? ""), prompt).toBe("");
+      expect(again.composeDraft?.to, prompt).toBeUndefined();
+    }
+
+    // One-shot still works after a previous send.
+    const againShot = runAssistantTurnSync(
+      "send email to my manager, ask if he arranged an appointment with the sponsor",
+      ctx,
+      { focus: { composeDraft: undefined } },
+    );
+    expect(againShot.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    expect(String(againShot.actionCards[0]?.payload.body)).toMatch(/Dear Markus/);
+
+    // Unsent draft still refines; after clear, bare ask does not refine.
+    const open = nextConversationState(undefined, againShot);
+    const refined = runAssistantTurnSync("make it shorter", ctx, { focus: open });
+    expect(refined.toolUsed).toBe("compose_email");
+    expect(refined.actionCards.some((c) => c.type === "send_email")).toBe(true);
+
+    const afterReject = { ...nextConversationState(open, refined), composeDraft: undefined };
+    const fresh = runAssistantTurnSync("Write an email", ctx, { focus: afterReject });
+    expect(fresh.actionCards.length).toBe(0);
+    expect(fresh.message.text).toMatch(/Who should it go to/i);
+  });
+
   it("compact one-line conflicts; balanced bold; no newline inside an item", () => {
     const seed = generateSeed({ anchor: NOW });
     const events = [...seed.googleEvents, ...seed.microsoftEvents];
