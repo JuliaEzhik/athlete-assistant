@@ -4,9 +4,36 @@
  */
 
 import type { PersonDoc } from "../../model.ts";
+import { HACKATHON_DEMO_ACCOUNT } from "../../security/demoIdentity.ts";
 import type { AssistantContext } from "../assistantTypes.ts";
 import { DEMO_PEOPLE } from "../demoPeople.ts";
 import { DEFAULT_ATHLETE_PROFILE } from "../profile.ts";
+
+/** Athlete's own addresses — never invite/mail "to self" as a with/to candidate. */
+function selfEmails(ctx: AssistantContext): Set<string> {
+  const out = new Set<string>();
+  out.add(HACKATHON_DEMO_ACCOUNT.email.toLowerCase());
+  out.add("ava@lindgren-sport.example");
+  out.add("ava@example.com");
+  const profile = ctx.profile ?? DEFAULT_ATHLETE_PROFILE;
+  for (const e of [profile.managerEmail]) {
+    /* manager is not self */
+  }
+  for (const m of ctx.messages ?? []) {
+    for (const addr of m.to ?? []) {
+      if (/ava@|lindgren-sport/i.test(addr)) out.add(addr.toLowerCase().replace(/^.*</, "").replace(/>.*$/, "").trim());
+    }
+  }
+  return out;
+}
+
+function isSelfEmail(email: string, self: Set<string>): boolean {
+  const e = email.toLowerCase();
+  if (self.has(e)) return true;
+  if (/@ava\b|athlete@|self@/i.test(e)) return true;
+  if (/^ava@/i.test(e)) return true;
+  return false;
+}
 
 export type ResolvedPerson = {
   email: string;
@@ -216,6 +243,12 @@ export function resolvePerson(
     return toResolved(profile.managerEmail, profile.managerName);
   }
 
+  // Never treat the athlete as the person named in "with X" / "to X"
+  if (/^(me|myself|ich|mir|mich|ava|lindgren)$/i.test(lower)) {
+    return null;
+  }
+
+  const self = selfEmails(ctx);
   const people: PersonDoc[] = ctx.people?.length ? ctx.people : DEMO_PEOPLE;
   const scored = people
     .map((p) => ({ p, score: scorePerson(p, q) }))
@@ -225,14 +258,17 @@ export function resolvePerson(
   const hits: ResolvedPerson[] = [];
   const seen = new Set<string>();
   for (const { p } of scored) {
-    pushUnique(hits, seen, p.emails[0], personLabel(p));
+    const email = p.emails[0];
+    if (email && isSelfEmail(email, self)) continue;
+    // Prefer exact first-name hits over soft initial matches when query is a first name
+    pushUnique(hits, seen, email, personLabel(p));
   }
 
   // Mail senders (from display + local + signature first names in snippet/subject)
   for (const m of ctx.messages ?? []) {
     const from = m.from ?? "";
     const email = from.match(/[\w.+-]+@[\w.-]+/)?.[0];
-    if (!email || seen.has(email.toLowerCase())) continue;
+    if (!email || seen.has(email.toLowerCase()) || isSelfEmail(email, self)) continue;
     const display = from.match(/^"?([^"<]+)"?\s*</)?.[1]?.trim();
     const blob = `${display ?? ""} ${from} ${m.subject ?? ""}`.toLowerCase();
     const local = (email.split("@")[0] ?? "").toLowerCase();
@@ -288,7 +324,7 @@ export function resolvePerson(
   for (const e of ctx.events ?? []) {
     for (const a of e.attendees ?? []) {
       const email = a.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? (/@/.test(a) ? a : undefined);
-      if (!email || /@ava|athlete|self/i.test(email)) continue;
+      if (!email || isSelfEmail(email, self)) continue;
       if (seen.has(email.toLowerCase())) continue;
       if (emailLocalMatches(email, lower) || a.toLowerCase().includes(lower)) {
         const titleName = (e.title ?? "")
@@ -309,10 +345,17 @@ export function resolvePerson(
     }
     if ((e.title ?? "").toLowerCase().includes(lower)) {
       const emailHit =
-        (e.attendees ?? []).find((a) => /@/.test(a) && emailLocalMatches(a, lower)) ??
-        (e.attendees ?? []).find((a) => /@/.test(a) && !/@ava|athlete|self/i.test(a));
+        (e.attendees ?? []).find((a) => {
+          const em = a.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? "";
+          return em && !isSelfEmail(em, self) && emailLocalMatches(a, lower);
+        }) ??
+        (e.attendees ?? []).find((a) => {
+          const em = a.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? "";
+          return em && !isSelfEmail(em, self);
+        });
       if (emailHit) {
         const email = emailHit.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? emailHit;
+        if (isSelfEmail(email, self)) continue;
         const titleName = (e.title ?? "")
           .split(/[—–\-|]/)
           .map((p) => p.trim())
@@ -322,9 +365,11 @@ export function resolvePerson(
     }
   }
 
-  if (hits.length === 0) return null;
-  if (hits.length === 1) return hits[0]!;
-  return { candidates: hits };
+  // Drop any self that slipped through
+  const filtered = hits.filter((h) => !isSelfEmail(h.email, self));
+  if (filtered.length === 0) return null;
+  if (filtered.length === 1) return filtered[0]!;
+  return { candidates: filtered };
 }
 
 /** Single best hit, or null when 0 or ambiguous. */

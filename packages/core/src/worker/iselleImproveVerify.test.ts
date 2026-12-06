@@ -85,8 +85,8 @@ describe("improve from testing §§7,9,10,11", () => {
     );
     expect(out2.toolUsed).toBe("compose_email");
     const body = String((out2.actionCards[0]?.payload as { body?: string })?.body ?? "");
-    expect(body).toMatch(/whether you can join/i);
-    expect(body).not.toMatch(/whether he can join/i);
+    expect(body).toMatch(/whether you can join|Would you be able to join/i);
+    expect(body).not.toMatch(/whether he can join|if he can join/i);
   });
 
   it("39 email Markus about HydroFuel", () => {

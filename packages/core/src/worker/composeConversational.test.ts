@@ -244,7 +244,7 @@ describe("compose always new (never reuse unless asked)", () => {
       expect(out.actionCards.some((c) => c.type === "send_email"), text).toBe(true);
       const body = String(out.actionCards[0]?.payload.body);
       expect(body, text).not.toMatch(/OLD SENT BODY/);
-      expect(body, text).toMatch(/Dear Markus|Hallo Markus/i);
+      expect(body, text).toMatch(/Dear Markus|Hallo Markus|Hallo Herr Weber/i);
       expect(body, text).toMatch(/travel budget|Reisebudget|budget/i);
     }
   });
@@ -538,7 +538,7 @@ describe("compose improve-from-testing §2 (tests 6–12)", () => {
     expect(String(out.actionCards[0]?.payload.body)).toMatch(/physio|moving/i);
   });
 
-  it("#11 DE frag ob er … hat → du/hast; subject not Er", () => {
+  it("#11 DE frag ob er … hat → Sie form; subject not Er", () => {
     const ctx = emptyCtx();
     let focus = nextConversationState(undefined, runAssistantTurnSync("E-Mail schreiben", ctx));
     const who = runAssistantTurnSync("an meinen Manager", ctx, { focus });
@@ -547,7 +547,7 @@ describe("compose improve-from-testing §2 (tests 6–12)", () => {
     expect(draft.actionCards.some((c) => c.type === "send_email")).toBe(true);
     const body = String(draft.actionCards[0]?.payload.body);
     const subject = String(draft.actionCards[0]?.payload.subject);
-    expect(body).toMatch(/ob du die Reiseunterlagen hast/i);
+    expect(body).toMatch(/Haben Sie die Reiseunterlagen/i);
     expect(body).not.toMatch(/\ber\b.*\bhat\b/i);
     expect(subject).not.toMatch(/^Er\s/i);
     expect(subject).toMatch(/Reiseunterlagen/i);
@@ -713,14 +713,14 @@ describe("compose v3 §2 (tests 6–8)", () => {
       );
       expect(hit, `${text} → ${afterGreet}`).toBeTruthy();
     }
-    // Property: buildComposeBody always capitalises the content sentence
+    // Property: buildComposeBody keeps first-person ich; no 2nd-person rewrite
     const built = buildComposeBody({
       toName: "Pia",
       intent: "ich am Mittwoch erst um 16 Uhr kann",
       langDe: true,
       signOff: "Ava",
     });
-    expect(built.body).toMatch(/Ich kann am Mittwoch erst um 16 Uhr/i);
+    expect(built.body).toMatch(/ich am Mittwoch erst um 16 Uhr kann/i);
     expect(built.body).not.toMatch(/\bkannst\b/i);
     expect(built.subject).not.toMatch(/^Ich\b/i);
   });

@@ -90,6 +90,10 @@ export interface AssistantTurnResult {
   meetingDraft?: import("./meetingFlow.ts").MeetingDraft | null;
   /** Parked meeting draft while composing (“Back to the meeting”). */
   parkedMeetingDraft?: import("./meetingFlow.ts").MeetingDraft | null;
+  /** Parked compose draft while handling a new_request (“Back to the draft”). */
+  parkedComposeDraft?: import("./composeEmail.ts").ComposeDraft | null;
+  /** Parked pending clarification while handling a new_request. */
+  parkedPending?: import("./context/buildTurnContext.ts").PendingClarification | string | null;
   /** Meeting she just created — follow-ups like “make it 1 hour” refer to this. */
   lastCreatedEvent?: import("./editEvent.ts").LastCreatedEvent | null;
   /** Event she just referred to / briefed — persist via nextConversationState. */

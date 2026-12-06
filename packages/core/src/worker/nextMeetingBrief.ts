@@ -173,6 +173,15 @@ export function wantsNextMeetingBrief(text: string): boolean {
     return true;
   }
 
+  // "wann ist mein nächstes Meeting?", "when is my next meeting?"
+  if (
+    /\b(wann ist|when('?s| is))\b/.test(t) &&
+    /\b(nächste[rsn]?|next)\b/.test(t) &&
+    /\b(meeting|call|termin|event)\b/.test(t)
+  ) {
+    return true;
+  }
+
   return false;
 }
 

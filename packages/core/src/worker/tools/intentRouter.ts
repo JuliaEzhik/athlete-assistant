@@ -54,6 +54,14 @@ export interface IntentLlm {
     }>;
     history?: Array<{ role: "user" | "model"; text: string }>;
   }): Promise<{ kind: "text"; text: string } | { kind: "failed"; error: string }>;
+  /**
+   * Write a full email (subject + greeting + body + closing) as JSON.
+   * Optional — compose polish falls back to deterministic rewrite when missing.
+   */
+  compose?(input: {
+    systemPrompt: string;
+    userPrompt: string;
+  }): Promise<{ kind: "json"; json: unknown } | { kind: "failed"; error: string }>;
 }
 
 /** Normalize single/multi tool decisions into a call list. */

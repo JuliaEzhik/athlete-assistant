@@ -148,6 +148,22 @@ export function focusedMessageId(
  * After draft intake: person name → from search; otherwise subject-as-written.
  * “What was the original email about?” → read_email with focused message.
  */
+/** Calendar write / pronoun edits — never cold-paste into draft_reply. */
+function isCalendarWriteUtterance(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  // Bare “cancel” is compose-draft cancel — not a calendar write
+  if (/^(cancel|abbrechen|abort)[!?.]*$/i.test(t)) return false;
+  return (
+    /\b(move|push|shift|reschedule|verschieb(?:en|e)?|schieb(?:e)?|rename|umbenennen|nenn(?:e)?)\b/i.test(
+      t,
+    ) ||
+    ((/\b(cancel|absagen|streich(?:e|en)?)\b/i.test(t) || /\bsag\b[\s\S]{0,80}\bab\b/i.test(t)) &&
+      /\b(meeting|call|termin|event|physio|squad|training|medical|it|that|this|ihn|es|das|den|die)\b/i.test(
+        t,
+      ))
+  );
+}
+
 export function resolveContextRoute(
   userText: string,
   ctx: AssistantContext,
@@ -158,6 +174,9 @@ export function resolveContextRoute(
 
   // Never turn “track reply …” into draft_reply
   if (wantsTrackReply(text)) return null;
+
+  // “move it to 16:30” after a rename must not match an email subject via “move”⊂“moved”
+  if (isCalendarWriteUtterance(text)) return null;
 
   const focus = focusedMessageId(ctx, recentTurns);
   if (isAskingAboutEmailContent(text, { hasFocusedEmail: Boolean(focus) })) {

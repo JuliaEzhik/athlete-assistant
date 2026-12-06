@@ -4,9 +4,24 @@
  * Regex / canned handler text remains the offline fallback.
  */
 
-import type { ActionCard } from "../schemas.ts";
-import type { TurnContext } from "./context/buildTurnContext.ts";
+import type { ActionCard, NormalizedEvent } from "../schemas.ts";
+import type {
+  ConversationFocus,
+  TurnContext,
+} from "./context/buildTurnContext.ts";
 import { sanitizeAssistantMarkdown } from "./formatSections.ts";
+import {
+  curatedUnderstandFewShots,
+  formatUnderstandFewShot,
+} from "./fewShots.ts";
+import { DEFAULT_ATHLETE_PROFILE } from "./profile.ts";
+import {
+  DEFAULT_TZ,
+  addDaysToIsoDate,
+  formatTimeInTz,
+  localDateInTz,
+  localPartsInTz,
+} from "./time.ts";
 import { fewShotFromIntentLog } from "./tools/intentLog.ts";
 import type { IntentLlm, IntentToolCall } from "./tools/intentRouter.ts";
 import type { ToolName } from "./tools/registry.ts";
@@ -25,33 +40,170 @@ export interface LlmWrittenReply {
   source: "llm_write" | "canned_fallback";
 }
 
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function athleteDisplayName(profileName?: string): string {
+  const full = (profileName ?? DEFAULT_ATHLETE_PROFILE.name).trim();
+  return full.split(/\s+/)[0] || full || "the athlete";
+}
+
+/** Short open-state lines for the router (v4 §1.4 / §2). */
+export function formatOpenStateBlock(
+  focus: ConversationFocus | null | undefined,
+): string | null {
+  if (!focus) return null;
+  const lines: string[] = [];
+
+  const draft = focus.composeDraft;
+  if (draft) {
+    const missing: string[] = [];
+    if (!draft.to?.trim() && !draft.toName?.trim()) missing.push("to");
+    if (!draft.intent?.trim() && !draft.subject?.trim()) missing.push("intent");
+    if (!draft.body?.trim()) missing.push("body");
+    const who =
+      draft.toName?.trim() ||
+      draft.recipientHint?.trim() ||
+      draft.to?.trim() ||
+      "?";
+    lines.push(
+      missing.length
+        ? `Compose draft to ${who}, missing: ${missing.join(", ")}`
+        : `Compose draft to ${who} (ready)`,
+    );
+  }
+
+  const md = focus.meetingDraft;
+  if (md && md.status !== "cancelled" && md.status !== "confirmed") {
+    const slot = md.start ? `slot chosen ${md.start}, ` : "";
+    lines.push(`Meeting draft: ${slot}asking: ${md.step}`);
+  }
+
+  const pending = focus.pendingClarification;
+  if (pending) {
+    if (typeof pending === "string") {
+      lines.push(`Pending clarification: ${pending}`);
+    } else {
+      const slot = pending.missingSlot ? ` (slot=${pending.missingSlot})` : "";
+      lines.push(`Pending clarification: ${pending.question}${slot}`);
+    }
+  }
+
+  if (!lines.length) return null;
+  return ["## Open state", ...lines.map((l) => `- ${l}`)].join("\n");
+}
+
+/** Future events in the next 14 days (Berlin local), with ids. */
+export function formatUpcomingEventsBlock(
+  events: NormalizedEvent[] | undefined,
+  now: Date,
+  tz: string = DEFAULT_TZ,
+): string | null {
+  if (!events?.length) return null;
+  const todayIso = localDateInTz(now, tz);
+  const lastIso = addDaysToIsoDate(todayIso, 14);
+  const nowMs = now.getTime();
+
+  const upcoming = events
+    .filter((ev) => {
+      if (ev.status === "cancelled") return false;
+      const startMs = new Date(ev.start).getTime();
+      if (Number.isNaN(startMs) || startMs < nowMs) return false;
+      const day = localDateInTz(new Date(ev.start), tz);
+      return day <= lastIso;
+    })
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .slice(0, 25);
+
+  if (!upcoming.length) return null;
+
+  const lines = upcoming.map((ev) => {
+    const start = new Date(ev.start);
+    const parts = localPartsInTz(start, tz);
+    const dayLabel = `${parts.weekday} ${parts.day} ${MONTH_SHORT[parts.month - 1]}`;
+    const time = ev.isAllDay
+      ? "all-day"
+      : `${formatTimeInTz(ev.start, tz)}–${formatTimeInTz(ev.end, tz)}`;
+    return `- ${ev.sourceEventId} | ${dayLabel} ${time} | ${ev.title}`;
+  });
+
+  return ["## Upcoming events (next 14 days)", ...lines].join("\n");
+}
+
+/** Curated understand shots first, then intent-log corrections; dedupe by user text. */
+export function mergeFewShotPromptLines(): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const shot of curatedUnderstandFewShots()) {
+    const key = shot.user.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(formatUnderstandFewShot(shot));
+  }
+
+  for (const line of fewShotFromIntentLog(8)) {
+    const m = line.match(/User said [“"'](.+?)[”"']/);
+    const key = (m?.[1] ?? line).trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(line);
+  }
+
+  return out;
+}
+
 /** Full Iselle system prompt (tools + answer writing). `{…}` filled from turn context. */
 export function buildIselleSystemPrompt(opts: {
   turnContext: string;
   timeZone?: string;
+  /** Athlete display name from profile (demo: Ava). */
+  profileName?: string;
+  focus?: ConversationFocus | null;
+  events?: NormalizedEvent[];
+  now?: Date;
 }): string {
-  const tz = opts.timeZone ?? "Europe/Berlin";
-  const shots = fewShotFromIntentLog(8);
+  const tz = opts.timeZone ?? DEFAULT_TZ;
+  const name = athleteDisplayName(opts.profileName);
+  const now = opts.now ?? new Date();
+  const openState = formatOpenStateBlock(opts.focus);
+  const upcoming = formatUpcomingEventsBlock(opts.events, now, tz);
+  const shots = mergeFewShotPromptLines();
+
   return [
-    `You are Iselle, Julia's personal chief-of-staff assistant. You help with her calendar, email and reminders.`,
+    `You are Iselle, ${name}'s personal assistant for calendar, email and reminders.`,
     `You are warm, direct and brief. Reply in the language the user writes in (English or German only). Never reply in Russian.`,
     ``,
     opts.turnContext.trim(),
+    openState,
+    upcoming,
     ``,
     `## How to understand her`,
     `- People phrase things casually, short, with typos, or in mixed English and German. Read the meaning, not the keywords.`,
-    `- Use the conversation: short follow-ups ("and Friday?", "what about him?", "make it shorter", "the second one", "und für Montag?") refer to the previous topic, email or draft.`,
+    `- Use the conversation: short follow-ups ("and Friday?", "what about him?", "make it shorter", "the second one") refer to the previous topic, email or draft.`,
     `- Resolve every date or time to an exact YYYY-MM-DD from the date table above before calling a tool. Never invent dates.`,
-    `- Relative days: on a follow-up ("and the day before", "and the day after", "und am Tag danach") count from the last day discussed; otherwise ("in 2 days", "in a week", "next Monday", "übermorgen", "vorgestern", "in einer Woche") count from today. Always resolve to an exact YYYY-MM-DD before calling a tool. If truly ambiguous, ask one short question.`,
-    `- Before asking, check whether any tool can answer with a sensible default. Questions about the past ("did I miss", "what happened", "verpasst", "gestern") use recap. Never reply with only "What would you like to do?".`,
-    `- "did I miss anything", "any open deadlines", "deadlines from yesterday", "was ist offen", "Fristen" → call recap (default from = yesterday). Never answer these with a clarifying question.`,
-    `- Follow-ups about the last briefing or list: email importance → prioritize_emails; "the second one" / "der zweite Termin" / "that meeting" after a calendar list → that event (move_meeting / prep_next_meeting / edit_event), never prioritize_emails for a meeting/slot follow-up. Answer directly. Never ask "What would you like to do?".`,
-    `- "what should i know about next meeting?", "Brief me for my next meeting", "was steht als nächstes an?", "nächster Termin", "what's next?" → prep_next_meeting. Next = earliest timed non-cancelled non-all-day with start > now (if one is in progress, mention it and brief the following). Never treat "my next meeting" as a title. Never reply "What would you like to do?.".`,
-    `- "reply to the first" / "antworte auf die erste" after a list → draft_reply with that message's id from Last result. Always confirm; never send.`,
-    `- You may answer a read-only follow-up from ## Last result and ## Inbox without a tool when the facts are already there. Do not invent.`,
+    `- Relative days: on a follow-up count from the last day discussed; otherwise count from today. If truly ambiguous, ask one short question.`,
+    `- Before asking, check whether any tool can answer with a sensible default. Questions about the past use recap. Never reply with only "What would you like to do?".`,
     `- If you already asked a clarifying question and the user rephrased instead of picking an option, do not ask again. Act on your best guess and say what you assumed.`,
     `- If a person is named, check Contacts (or call find_contact) before asking who they are.`,
     `- When drafting replies, follow “Her writing style” examples and rules in the context.`,
+    ``,
+    `## Slot contract`,
+    `- Always fill slots. Put what the email must say into body_points in the user's words.`,
+    `- Put a reminder's action into reminder_text as a clean imperative.`,
+    `- event_ref.pronoun = true for it/es/den/das.`,
     ``,
     `## Tools`,
     `- Call the tool that gets the facts. Don't guess calendar or email content.`,
@@ -59,8 +211,8 @@ export function buildIselleSystemPrompt(opts: {
     `- Pass dates as YYYY-MM-DD and times as HH:MM in ${tz}. Never pass relative phrases like "day after" as the date argument.`,
     `- Use recap for catch-up / "did I miss" / "was war gestern los" (default from = yesterday). Use daily_briefing for forward-looking day plans (default today).`,
     `- "schedule a meeting", "book a meeting", "Termin anlegen", "Meeting planen" → Scheduler meeting flow (create_meeting / find_free_slots). Never call draft_reply and never show an email draft unless she explicitly asks for an email.`,
-    `- After a plan / daily_briefing, "I need a slot for 1 hour" / "ich brauche einen Termin für eine Stunde" → meeting_draft / find_free_slots with that duration (today or lastDate). Never call daily_briefing again or reprint the same plan.`,
-    `- After a created-event recap, "make it / make the duration 1 hour", "extend to 1 hour", "mach die Dauer 1 Stunde", "verlängere auf eine Stunde", "move to 3pm", "verschieb auf 15 Uhr", "add Anna", "füg Anna hinzu", "rename to X", "nenn es X" → call edit_event with eventId from ## Last created event. Never daily_briefing, recap, create_meeting, or repeat the recap.`,
+    `- After a plan / daily_briefing, "I need a slot for 1 hour" / "ich brauche einen Termin für eine Stunde" → find_free_slots / create_meeting with that duration (today or lastDate). Never call daily_briefing again or reprint the same plan.`,
+    `- After a created-event recap, "make it / make the duration 1 hour", "move to 3pm", "add Anna", "rename to X" → call edit_event with eventId from ## Last created event.`,
     `- Calendar invites are created with the calendar event (attendees on create_meeting), not as an email draft.`,
     `- Use prioritize_emails for email importance / "which email" after a list. Use prep_next_meeting / move_meeting for meeting/Termin ordinals.`,
     `- Use find_contact to resolve names to email / role / org.`,
@@ -68,7 +220,7 @@ export function buildIselleSystemPrompt(opts: {
     ``,
     `## Clarifying`,
     `- When unsure:`,
-    `  - Read-only intent (briefing, recap, search, find free time) and you are fairly confident → act and state the assumption in one short line ("Here's yesterday, Thu 3 Dec:" / "I assumed Friday 11 Dec — tell me if you meant another day").`,
+    `  - Read-only intent (briefing, recap, search, find free time) and you are fairly confident → act and state the assumption in one short line.`,
     `  - Write intent (send, move, cancel, delete) → always confirm; if any required detail is missing, call ask_clarification for that detail only. Calendar invites are create_meeting, not email.`,
     `  - Truly ambiguous → call ask_clarification with your best guess as the first option (2–3 options from real events/emails/contacts/days). Always include best_guess and options — never a bare question.`,
     `  - Never answer with a generic capability list unless the user explicitly asks "what can you do" / "help" / "was kannst du".`,
@@ -100,9 +252,9 @@ export function buildIselleSystemPrompt(opts: {
     `- No walls of text, no raw message/event ids, no JSON, no markdown tables, no headings with #.`,
     `- End with at most one short follow-up offer or question, or omit it.`,
     `- Match the user's language (English or German only).`,
-    shots.length ? `\nCorrected examples:\n${shots.map((s) => `- ${s}`).join("\n")}` : null,
+    shots.length ? `\nExamples:\n${shots.map((s) => `- ${s}`).join("\n")}` : null,
   ]
-    .filter((x) => x !== null)
+    .filter((x) => x !== null && x !== undefined)
     .join("\n");
 }
 
@@ -205,10 +357,23 @@ export function factsFromToolOutputs(
   }));
 }
 
-export function systemPromptForTurn(turnCtx: TurnContext, timeZone?: string): string {
+export function systemPromptForTurn(
+  turnCtx: TurnContext,
+  opts?: {
+    timeZone?: string;
+    profileName?: string;
+    focus?: ConversationFocus | null;
+    events?: NormalizedEvent[];
+    now?: Date;
+  },
+): string {
   return buildIselleSystemPrompt({
     turnContext: turnCtx.toPrompt(),
-    timeZone: timeZone ?? turnCtx.timeZone,
+    timeZone: opts?.timeZone ?? turnCtx.timeZone,
+    profileName: opts?.profileName,
+    focus: opts?.focus,
+    events: opts?.events,
+    now: opts?.now,
   });
 }
 

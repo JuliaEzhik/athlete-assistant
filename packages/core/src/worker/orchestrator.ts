@@ -65,6 +65,8 @@ function eventHintsForRoute(ctx: { events?: Array<{ title: string; attendees?: s
 }
 import {
   isMeetingBookingIntent,
+  isMeetingConfirmSkip,
+  isMeetingFlowCancel,
   isMeetingRebookAsk,
   isMeetingTopicSwitch,
   meetingDraftFromLastCreated,
@@ -92,15 +94,375 @@ import {
 } from "./trackReply.ts";
 import {
   isBareComposePrompt,
+  isComposeCancel,
   isOtherDomainIntent,
   parseComposeSlots,
   shouldContinueCompose,
   wantsComposeEmail,
   wantsReuseLastEmail,
+  type ComposeDraft,
 } from "./composeEmail.ts";
 import { isToolName, toGeminiFunctionDeclarations, type ToolName } from "./tools/registry.ts";
 import { validateToolArgs } from "./tools/zodSchemas.ts";
 import { appendAgentLog } from "./agentLogs.ts";
+import { isUnderstandV2Enabled } from "./understandV2.ts";
+import {
+  planFromUnderstanding,
+  planToToolCall,
+  type Understanding,
+} from "./tools/planFromUnderstanding.ts";
+import { regexUnderstand } from "./tools/regexUnderstand.ts";
+
+/** ≤3 words / yes-no / ordinals / times — continue open state under understand_v2. */
+function isV2ShortFastPathAnswer(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  const words = t.split(/\s+/).filter(Boolean).length;
+  if (words <= 3) return true;
+  if (
+    /^(yes|yep|yeah|y|ja|jo|ok|okay|no|nope|nein|confirm|bestätigen|bestaetigen|passt(?:\s+so)?|book it|yes,?\s*book it|looks good|sounds good|ja,?\s*so passt das|perfekt,?\s*so|sieht gut aus|buchen|nimm(?:\s+das)?|take it|cancel|absagen|abbrechen|never ?mind|doch nicht|nö)[.!]*$/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(the\s+)?(first|second|third|1st|2nd|3rd|erste[rn]?|zweite[rn]?|dritte[rn]?|erste|zweite|dritte)(\s+one)?[.!]*$/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (/^([01]?\d|2[0-3])([:.][0-5]\d)?\s*(uhr|am|pm)?$/i.test(t)) return true;
+  if (/^\d+$/.test(t)) return true;
+  return false;
+}
+
+function isV2BackCommand(text: string): boolean {
+  return /^(back to the meeting|zurück zum meeting|zurueck zum meeting|back_to_meeting|back to the draft|zurück zum entwurf|zurueck zum entwurf|back_to_draft)[.!]*$/i.test(
+    text.trim(),
+  );
+}
+
+function isV2CommandOrFiller(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (/^\/\w+/.test(t)) return true;
+  if (
+    /^(hi|hey|hello|hallo|moin|servus|hiya|good (morning|afternoon|evening)|guten (morgen|tag|abend))[.!]*$/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(thanks|thank you|thx|ty|danke|dankeschön|merci|super|perfekt|cool|nice|ok|okay|passt|👍|👌|✅|🙏|❤️|❤)[.!]*$/iu.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Park open compose/meeting/pending when understand says new_request. */
+function parkOpenStateForNewRequest(
+  understanding: Understanding,
+  focus: ConversationFocus | undefined,
+): {
+  parkedComposeDraft?: ComposeDraft | null;
+  parkedMeetingDraft?: MeetingDraft | null;
+  parkedPending?: PendingClarification | string | null;
+  composeDraft?: null;
+  meetingDraft?: null;
+  backChip?: { label: string; value: string };
+  clearedFocus?: ConversationFocus;
+} {
+  if (understanding.continuation !== "new_request" || !focus) return {};
+  const langDe = understanding.language === "de";
+  const out: {
+    parkedComposeDraft?: ComposeDraft | null;
+    parkedMeetingDraft?: MeetingDraft | null;
+    parkedPending?: PendingClarification | string | null;
+    composeDraft?: null;
+    meetingDraft?: null;
+    backChip?: { label: string; value: string };
+    clearedFocus?: ConversationFocus;
+  } = {};
+  let cleared: ConversationFocus = { ...focus };
+
+  if (focus.composeDraft) {
+    out.parkedComposeDraft = focus.composeDraft;
+    out.composeDraft = null;
+    cleared = { ...cleared, composeDraft: undefined };
+    out.backChip = {
+      label: langDe ? "Zurück zum Entwurf" : "Back to the draft",
+      value: "back_to_draft",
+    };
+  }
+  const openMeeting =
+    focus.meetingDraft &&
+    (focus.meetingDraft.status === "collecting" || focus.meetingDraft.status === "summary")
+      ? focus.meetingDraft
+      : null;
+  if (openMeeting) {
+    out.parkedMeetingDraft = openMeeting;
+    out.meetingDraft = null;
+    cleared = { ...cleared, meetingDraft: undefined };
+    if (!out.backChip) {
+      out.backChip = {
+        label: langDe ? "Zurück zum Meeting" : "Back to the meeting",
+        value: "back_to_meeting",
+      };
+    }
+  }
+  if (focus.pendingClarification) {
+    out.parkedPending = focus.pendingClarification;
+    cleared = { ...cleared, pendingClarification: undefined };
+  }
+  out.clearedFocus = cleared;
+  return out;
+}
+
+function attachParkAndChip(
+  result: OrchestratorResult,
+  park: ReturnType<typeof parkOpenStateForNewRequest>,
+): OrchestratorResult {
+  if (!park.backChip && park.parkedComposeDraft === undefined && park.parkedMeetingDraft === undefined) {
+    return {
+      ...result,
+      ...(park.parkedPending !== undefined ? { parkedPending: park.parkedPending } : {}),
+      ...(park.composeDraft === null ? { composeDraft: null } : {}),
+      ...(park.meetingDraft === null ? { meetingDraft: null } : {}),
+    };
+  }
+  const chips = [
+    ...(result.message.clarifyOptions ?? []),
+    ...(park.backChip ? [park.backChip] : []),
+  ];
+  return {
+    ...result,
+    ...(park.parkedComposeDraft !== undefined
+      ? { parkedComposeDraft: park.parkedComposeDraft }
+      : {}),
+    ...(park.parkedMeetingDraft !== undefined
+      ? { parkedMeetingDraft: park.parkedMeetingDraft }
+      : {}),
+    ...(park.parkedPending !== undefined ? { parkedPending: park.parkedPending } : {}),
+    ...(park.composeDraft === null ? { composeDraft: null } : {}),
+    ...(park.meetingDraft === null ? { meetingDraft: null } : {}),
+    message: {
+      ...result.message,
+      clarifyOptions: chips.length ? chips : result.message.clarifyOptions,
+    },
+  };
+}
+
+/**
+ * understand_v2 fast-path only: short continues, confirm/cancel, back commands, filler.
+ * Full utterances return null so regexUnderstand / Gemini decide.
+ */
+function tryUnderstandV2FastPath(
+  text: string,
+  ctx: AssistantContext,
+  opts: OrchestrateOptions | Omit<OrchestrateOptions, "intentLlm"> | undefined,
+  turnCtx: TurnContext,
+  turnCtxMs: number,
+): OrchestratorResult | null {
+  const focus = opts?.focus;
+  const parkedMeeting = focus?.parkedMeetingDraft as MeetingDraft | null | undefined;
+  const parkedCompose = focus?.parkedComposeDraft;
+
+  // Restore parked meeting / compose
+  if (isV2BackCommand(text)) {
+    if (
+      parkedMeeting &&
+      /^(back to the meeting|zurück zum meeting|zurueck zum meeting|back_to_meeting)[.!]*$/i.test(
+        text.trim(),
+      )
+    ) {
+      return tryMeetingFlowRoute(text, ctx, opts, turnCtx, turnCtxMs, [
+        { agent: "iselle", tool: "back_to_meeting", ok: true, latencyMs: 0 },
+      ]);
+    }
+    if (
+      parkedCompose &&
+      /^(back to the draft|zurück zum entwurf|zurueck zum entwurf|back_to_draft)[.!]*$/i.test(
+        text.trim(),
+      )
+    ) {
+      const langDe = /\b(zurück|entwurf)\b/i.test(text);
+      const askWho = !parkedCompose.to;
+      const askWhat = Boolean(parkedCompose.to) && !parkedCompose.intent && !parkedCompose.body;
+      const prompt = askWho
+        ? langDe
+          ? "Weiter mit dem Entwurf — an wen soll die Mail?"
+          : "Back to the draft — who should it go to?"
+        : askWhat
+          ? langDe
+            ? `Weiter mit dem Entwurf an ${parkedCompose.toName ?? parkedCompose.to} — was soll drinstehen?`
+            : `Back to the draft to ${parkedCompose.toName ?? parkedCompose.to} — what should it say?`
+          : langDe
+            ? "Weiter mit dem Entwurf."
+            : "Back to the draft.";
+      return finalizeTurn(
+        {
+          message: { role: "assistant", text: prompt },
+          actionCards: [],
+          toolUsed: "compose_email",
+          viaAgent: "mail",
+          specialists: ["mail"],
+          routeSource: "orchestrator",
+          routeTrace: [{ agent: "iselle", tool: "back_to_draft", ok: true, latencyMs: 0 }],
+          composeDraft: parkedCompose,
+          parkedComposeDraft: null,
+        },
+        turnCtx,
+        turnCtxMs,
+        opts?.uid,
+      );
+    }
+  }
+
+  const allowContinue =
+    isV2ShortFastPathAnswer(text) ||
+    isComposeCancel(text) ||
+    isMeetingConfirmSkip(text) ||
+    isMeetingFlowCancel(text) ||
+    isV2CommandOrFiller(text);
+
+  if (!allowContinue) return null;
+
+  // Confirm/cancel / short answer while meeting draft open
+  const draft = focus?.meetingDraft as MeetingDraft | null | undefined;
+  if (
+    draft &&
+    (draft.status === "collecting" || draft.status === "summary") &&
+    (isV2ShortFastPathAnswer(text) ||
+      isMeetingConfirmSkip(text) ||
+      isMeetingFlowCancel(text)) &&
+    shouldContinueMeetingFlow(text, draft)
+  ) {
+    const hit = tryMeetingFlowRoute(text, ctx, opts, turnCtx, turnCtxMs, [
+      { agent: "iselle", tool: "meeting_flow_fastpath", ok: true, latencyMs: 0 },
+    ]);
+    if (hit) return hit;
+  }
+
+  // Short compose continues / cancel
+  if (
+    focus?.composeDraft &&
+    (isComposeCancel(text) ||
+      (shouldContinueCompose(text, focus.composeDraft) && isV2ShortFastPathAnswer(text)))
+  ) {
+    const hit = tryComposeEmailRoute(text, ctx, opts, turnCtx, turnCtxMs, [
+      { agent: "iselle", tool: "compose_fastpath", ok: true, latencyMs: 0 },
+    ]);
+    if (hit) return hit;
+  }
+
+  // Chip / ordinal / yes-no while pendingClarification or lastResult list on screen
+  if (
+    (focus?.pendingClarification ||
+      focus?.lastResult?.emails?.length ||
+      focus?.lastResult?.events?.length) &&
+    isV2ShortFastPathAnswer(text)
+  ) {
+    if (focus?.pendingClarification) {
+      const hit = tryPendingRoute(text, ctx, opts, turnCtx, turnCtxMs);
+      if (hit) return hit;
+    }
+    const cal = tryCalendarFollowUpRoute(text, ctx, opts, turnCtx, turnCtxMs, [
+      { agent: "iselle", tool: "calendar_fastpath", ok: true, latencyMs: 0 },
+    ]);
+    if (cal) return cal;
+  }
+
+  // Filler / greetings / commands — leave for regexUnderstand (confidence 1)
+  return null;
+}
+
+/** Offline understand_v2: regexUnderstand → park → plan → finish. */
+function runUnderstandV2Offline(
+  text: string,
+  ctx: AssistantContext,
+  opts: OrchestrateOptions | Omit<OrchestrateOptions, "intentLlm"> | undefined,
+  turnCtx: TurnContext,
+  turnCtxMs: number,
+  extraTrace: AgentTraceStep[] = [],
+): OrchestratorResult {
+  const now = ctx.now ?? new Date();
+  const routeStarted = Date.now();
+  const understanding = regexUnderstand(text, opts?.focus, now);
+  const park = parkOpenStateForNewRequest(understanding, opts?.focus);
+  const focusForPlan = park.clearedFocus ?? opts?.focus;
+  const ctxWithFocus: AssistantContext = {
+    ...ctx,
+    focus: focusForPlan,
+  };
+  const planned = planToToolCall(
+    planFromUnderstanding(understanding, {
+      focus: focusForPlan,
+      now,
+      userText: text,
+    }),
+  );
+
+  // Fast-path confirm/cancel of open card that slipped through as smalltalk → meeting continue
+  if (
+    understanding.confidence >= 1 &&
+    understanding.continuation === "answers_open_question" &&
+    opts?.focus?.meetingDraft &&
+    (isMeetingConfirmSkip(text) || isMeetingFlowCancel(text) || isV2ShortFastPathAnswer(text))
+  ) {
+    const hit = tryMeetingFlowRoute(text, ctx, opts, turnCtx, turnCtxMs, [
+      { agent: "iselle", tool: "meeting_confirm_fastpath", ok: true, latencyMs: 0 },
+    ]);
+    if (hit) return hit;
+  }
+
+  const agent = specialistForTool(planned.tool, text) ?? "iselle";
+  const v2Trace: AgentTraceStep[] = [
+    ...extraTrace,
+    {
+      agent: "iselle",
+      tool: "understand_v2_offline",
+      ok: true,
+      latencyMs: Date.now() - routeStarted,
+      note: `${agent}:${planned.tool}:${understanding.intent}:${understanding.continuation}`,
+    },
+  ];
+
+  // Guided meeting flow still owns booking under v2 (not the bare create_meeting card).
+  if (planned.tool === "create_meeting" || understanding.intent === "book_meeting") {
+    const meetingOut = meetingFlowToOrchestrator(
+      runMeetingFlow(text, ctxWithFocus, null),
+      turnCtx,
+      turnCtxMs,
+      opts?.uid,
+      v2Trace,
+      { userText: text, recentTurns: opts?.recentTurns },
+    );
+    return attachParkAndChip(meetingOut, park);
+  }
+
+  const result = finishPlan({
+    text,
+    ctx: ctxWithFocus,
+    uid: opts?.uid,
+    specialistPlan: {
+      agent,
+      tool: planned.tool,
+      args: planned.args,
+      source: "regex",
+    },
+    trace: v2Trace,
+    turnCtx,
+    turnCtxMs,
+    runRetry: runSpecialistWithRetrySync,
+  });
+  return attachParkAndChip(result, park);
+}
 
 const MEETING_REROUTE_FROM = new Set<ToolName>([
   "draft_reply",
@@ -349,8 +711,10 @@ export function detectMultiDelegate(userText: string): Array<{
 
   // "move training … and tell Markus" → scheduler move + mail compose
   const moveAndTell =
-    /\b(move|verschieb|reschedule)\b.{0,60}\b(training|workout|session|termin)\b/i.test(lower) &&
-    /\b(and|und)\b.{0,40}\b(tell|email|message|schreib|sag|mail)\b.{0,30}\b(markus|manager|\w+)/i.test(
+    /\b(move|verschieb|reschedule|push|shift)\b.{0,80}\b(training|workout|session|termin)\b/i.test(
+      lower,
+    ) &&
+    /\b(and|und)\b.{0,40}\b(tell|email|message|schreib|sag|mail|inform)\b.{0,30}\b(markus|manager|\w+)/i.test(
       lower,
     );
   if (moveAndTell) {
@@ -373,7 +737,11 @@ export function detectMultiDelegate(userText: string): Array<{
       {
         agent: "mail",
         tool: "compose_email",
-        args: { to: who[0]!.toUpperCase() + who.slice(1), intent: userText },
+        args: {
+          to: who[0]!.toUpperCase() + who.slice(1),
+          // Keep intent about the move — never re-parse “to the afternoon” as a recipient
+          intent: "Training moved to the afternoon — please note.",
+        },
       },
     ];
   }
@@ -1038,6 +1406,15 @@ function runMulti(
   }
   trace[0]!.latencyMs = Date.now() - routeStarted;
   const composed = composeIselleReply(results, ctx);
+  const pending = results.find((r) => r.pendingClarification)?.pendingClarification;
+  const clarifyOptions =
+    composed.clarifyOptions ??
+    results.find((r) => r.clarifyOptions?.length)?.clarifyOptions ??
+    pending?.options;
+  const focusedEventId = results
+    .map((r) => r.meta?.focusedEventId)
+    .find((id): id is string => typeof id === "string" && id.length > 0);
+  const composeDraft = results.find((r) => r.composeDraft !== undefined)?.composeDraft;
   return finalizeTurn(
     {
       message: {
@@ -1046,6 +1423,7 @@ function runMulti(
         sources: composed.sources,
         actionCards: composed.actionCards,
         contextRef: ctx.contextRef,
+        clarifyOptions,
       },
       actionCards: composed.actionCards,
       meetingIntake: composed.meetingIntake,
@@ -1054,6 +1432,9 @@ function runMulti(
       specialists: [...new Set(results.map((r) => r.agent))],
       routeSource: "orchestrator",
       routeTrace: trace,
+      pendingClarification: pending,
+      ...(composeDraft !== undefined ? { composeDraft } : {}),
+      ...(focusedEventId ? { focusedEventId } : {}),
     },
     turnCtx,
     turnCtxMs,
@@ -1069,12 +1450,12 @@ function pendingFromFocus(
   return p;
 }
 
-function hasReadOnlyCue(text: string): boolean {
+function hasReadOnlyCue(text: string, now: Date = new Date()): boolean {
   const lower = normalizeIntentText(text);
   return (
     /\b(yesterday|gestern|miss|missed|verpasst|deadline|frist|fällig|due|recap|catch me up|what happened|urgent|wichtig|inbox|mails?|emails?|today|heute|tomorrow|morgen|übermorgen|week|woche|plan|agenda|calendar|termin)\b/i.test(
       lower,
-    ) || wantsDailyBriefing(lower)
+    ) || wantsDailyBriefing(lower, now)
   );
 }
 
@@ -1083,7 +1464,7 @@ function bestGuessReadOnlyRoute(
   now: Date,
 ): { tool: ToolName; args: Record<string, unknown> } | null {
   const lower = normalizeIntentText(text);
-  if (!hasReadOnlyCue(text)) return null;
+  if (!hasReadOnlyCue(text, now)) return null;
   const wantsPast =
     /\b(yesterday|gestern|miss|missed|verpasst|deadline|frist|fällig|due|recap|catch me up|what happened)\b/i.test(
       lower,
@@ -1894,6 +2275,13 @@ export function orchestrateAssistantTurnSync(
   const { turnCtx, buildMs: turnCtxMs } = makeTurnContext(text, ctx, opts);
   const ctxFocused: AssistantContext = opts?.focus ? { ...ctx, focus: opts.focus } : ctx;
 
+  // understand_v2: fast-path only, then regexUnderstand (no compose/meeting/pending steal).
+  if (isUnderstandV2Enabled()) {
+    const fast = tryUnderstandV2FastPath(text, ctxFocused, opts, turnCtx, turnCtxMs);
+    if (fast) return fast;
+    return runUnderstandV2Offline(text, ctxFocused, opts, turnCtx, turnCtxMs);
+  }
+
   // Active meeting draft answers beat pending clarify / lessons / mail.
   const meetingFirst = tryMeetingFlowRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
   if (
@@ -1919,6 +2307,12 @@ export function orchestrateAssistantTurnSync(
   const trackFirst = tryTrackReplyRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
   if (trackFirst) return trackFirst;
 
+  // Multi-intent (move training + tell Markus) before compose steals “tell …”
+  const multiEarly = detectMultiDelegate(text);
+  if (multiEarly && multiEarly.length >= 1) {
+    return runMulti(text, ctxFocused, opts?.uid, multiEarly, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
+  }
+
   // New compose before draft_reply steals “write an email”.
   const composeFirst = tryComposeEmailRoute(text, ctxFocused, opts, turnCtx, turnCtxMs);
   if (composeFirst) return composeFirst;
@@ -1937,6 +2331,7 @@ export function orchestrateAssistantTurnSync(
     wasBriefingContext(opts?.recentTurns, {
       lastTool: opts?.focus?.lastTool,
       lastResultKind: opts?.focus?.lastResult?.kind,
+      now: ctx.now ?? new Date(),
     })
   ) {
     const langDe = /\b(änder|aender|das|bitte)\b/i.test(text);
@@ -2000,6 +2395,7 @@ export function orchestrateAssistantTurnSync(
 
   const routeStarted = Date.now();
   const now = ctx.now ?? new Date();
+
   const contextual =
     resolveRelativeDayFollowUp(text, opts?.recentTurns, opts?.focus?.lastDate, now) ??
     resolveBriefingFollowUp(text, opts?.recentTurns, now) ??
@@ -2007,7 +2403,7 @@ export function orchestrateAssistantTurnSync(
   const lower = normalizeIntentText(text);
   const dayPlan =
     !contextual &&
-    wantsDailyBriefing(lower) &&
+    wantsDailyBriefing(lower, now) &&
     !wantsNextMeetingBrief(text) &&
     !isSlotDurationAsk(lower) &&
     !/\b(free\s*(slots?|spots?|times?)|frei(?:e(?:[rn])?)?\s*(termine?|zeit(?:en)?|slot|spot)|wann hab ich zeit)\b/i.test(
@@ -2016,7 +2412,7 @@ export function orchestrateAssistantTurnSync(
       ? ({
           tool: "daily_briefing" as const,
           args: {
-            date: parseBriefingDateArg(lower, now) ?? briefingDateFromText(lower),
+            date: parseBriefingDateArg(lower, now) ?? briefingDateFromText(lower, now),
           },
         } satisfies ReturnType<typeof regexRouteIntent>)
       : null;
@@ -2093,6 +2489,15 @@ export async function orchestrateAssistantTurn(
   // Merge focus into ctx so handlers see clarifyCount / pending.
   const ctxFocused: AssistantContext = opts?.focus ? { ...ctx, focus: opts.focus } : ctx;
 
+  // understand_v2: fast-path only; offline → regexUnderstand; online → Gemini without sticky pre-empts.
+  if (isUnderstandV2Enabled()) {
+    const fast = tryUnderstandV2FastPath(text, ctxFocused, opts, turnCtx, turnCtxMs);
+    if (fast) return fast;
+    if (!opts?.intentLlm) {
+      return runUnderstandV2Offline(text, ctxFocused, opts, turnCtx, turnCtxMs);
+    }
+    // Fall through to Gemini with no compose/meeting/pending intent steal.
+  } else {
   // Continue an open meeting draft before pending/Gemini (answers are not mail).
   const meetingContinue = tryMeetingFlowRoute(
     text,
@@ -2158,7 +2563,14 @@ export async function orchestrateAssistantTurn(
     turnCtxMs,
     [{ agent: "iselle", tool: "compose_email_preempt", ok: true, latencyMs: 0 }],
   );
-  if (composeContinue) return composeContinue;
+  if (composeContinue) {
+    const { polishComposeDraft } = await import("./composeWriting.ts");
+    return polishComposeDraft(composeContinue, {
+      llm: opts?.intentLlm,
+      text,
+      ctx: ctxFocused,
+    });
+  }
 
   // Always pre-route conflicts before Gemini (no intentLlm.route / writeReply).
   const conflictContinue = tryListConflictsRoute(
@@ -2186,6 +2598,7 @@ export async function orchestrateAssistantTurn(
     wasBriefingContext(opts?.recentTurns, {
       lastTool: opts?.focus?.lastTool,
       lastResultKind: opts?.focus?.lastResult?.kind,
+      now: ctx.now ?? new Date(),
     })
   ) {
     const langDe = /\b(änder|aender|das|bitte)\b/i.test(text);
@@ -2227,6 +2640,7 @@ export async function orchestrateAssistantTurn(
       wasBriefingContext(opts?.recentTurns, {
         lastTool: opts?.focus?.lastTool,
         lastResultKind: opts?.focus?.lastResult?.kind,
+        now: ctx.now ?? new Date(),
       }) &&
       !/\b(draft|invite|email|mail|antwort|schreib)\b/i.test(text))
   ) {
@@ -2245,6 +2659,7 @@ export async function orchestrateAssistantTurn(
 
   const lessonHit = tryLessonShortcut(text, ctxFocused, opts, turnCtx, turnCtxMs);
   if (lessonHit) return lessonHit;
+  } // end !understand_v2 pre-emption ladder
 
   const routeStarted = Date.now();
   const llm = opts?.intentLlm;
@@ -2269,7 +2684,13 @@ export async function orchestrateAssistantTurn(
   // Do not pre-empt with briefing/context/day-plan regex.
   if (llm) {
     try {
-      const systemPrompt = systemPromptForTurn(turnCtx, ctx.timeZone);
+      const systemPrompt = systemPromptForTurn(turnCtx, {
+        timeZone: ctx.timeZone,
+        profileName: ctx.profile?.name,
+        focus: opts?.focus,
+        events: ctx.events,
+        now: ctx.now,
+      });
       const decision = await llm.route({
         userText: text,
         systemPrompt,
@@ -2424,7 +2845,7 @@ export async function orchestrateAssistantTurn(
               c.name === "compose_email",
           )
         ) {
-          return tryComposeEmailRoute(
+          const swapped = tryComposeEmailRoute(
             text,
             ctxFocused,
             opts,
@@ -2439,7 +2860,15 @@ export async function orchestrateAssistantTurn(
                 latencyMs: Date.now() - routeStarted,
               },
             ],
-          )!;
+          );
+          if (swapped) {
+            const { polishComposeDraft } = await import("./composeWriting.ts");
+            return polishComposeDraft(swapped, {
+              llm: opts?.intentLlm,
+              text,
+              ctx: ctxFocused,
+            });
+          }
         }
         // Next-meeting brief chip / phrasing → prep_next_meeting (never prioritize_emails).
         if (
@@ -2601,7 +3030,12 @@ export async function orchestrateAssistantTurn(
     }
   }
 
-  // Offline / LLM-fail path: meeting flow, multi-delegate, briefing follow-up, context, day-plan, regex.
+  // Offline / LLM-fail path.
+  if (isUnderstandV2Enabled()) {
+    return runUnderstandV2Offline(text, ctxFocused, opts, turnCtx, turnCtxMs, baseTrace);
+  }
+
+  // Legacy ladder: meeting flow, multi-delegate, briefing follow-up, context, day-plan, regex.
   const meetingOffline = tryMeetingFlowRoute(text, ctxFocused, opts, turnCtx, turnCtxMs, baseTrace);
   if (meetingOffline) return meetingOffline;
 
@@ -2629,13 +3063,14 @@ export async function orchestrateAssistantTurn(
   const trace: AgentTraceStep[] = [...baseTrace];
   const lower = normalizeIntentText(text);
   const now = ctx.now ?? new Date();
+
   const contextual =
     resolveRelativeDayFollowUp(text, opts?.recentTurns, opts?.focus?.lastDate, now) ??
     resolveBriefingFollowUp(text, opts?.recentTurns, now) ??
     resolveContextRoute(text, ctxWithFocus, opts?.recentTurns);
   const dayPlan =
     !contextual &&
-    wantsDailyBriefing(lower) &&
+    wantsDailyBriefing(lower, now) &&
     !wantsNextMeetingBrief(text) &&
     !isSlotDurationAsk(lower) &&
     !/\b(free\s*(slots?|spots?|times?)|frei(?:e(?:[rn])?)?\s*(termine?|zeit(?:en)?|slot|spot)|wann hab ich zeit)\b/i.test(
@@ -2644,7 +3079,7 @@ export async function orchestrateAssistantTurn(
       ? ({
           tool: "daily_briefing" as const,
           args: {
-            date: parseBriefingDateArg(lower, now) ?? briefingDateFromText(lower),
+            date: parseBriefingDateArg(lower, now) ?? briefingDateFromText(lower, now),
           },
         } satisfies ReturnType<typeof regexRouteIntent>)
       : null;

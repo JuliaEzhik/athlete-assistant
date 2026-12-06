@@ -48,7 +48,7 @@ describe("§4 paraphrases (tests 20–24)", () => {
     ];
     for (const text of en) {
       const routed =
-        wantsDailyBriefing(text) ||
+        wantsDailyBriefing(text, ANCHOR) ||
         regexRouteIntent(text, { now: ANCHOR }).tool === "daily_briefing";
       expect(routed, text).toBe(true);
       const out = runAssistantTurnSync(text, seedCtx());
@@ -92,7 +92,7 @@ describe("§4 paraphrases (tests 20–24)", () => {
   });
 
   it("23 am I busy Thursday at 3 → Yes/No", () => {
-    expect(wantsAvailabilityCheck("am I busy on Thursday at 3?")).toBe(true);
+    expect(wantsAvailabilityCheck("am I busy on Thursday at 3?", ANCHOR)).toBe(true);
     const out = runAssistantTurnSync("am I busy on Thursday at 3?", seedCtx());
     expect(out.toolUsed).toBe("check_attendee_availability");
     expect(out.message.text).toMatch(/^(Yes|No)\b/);

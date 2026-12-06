@@ -9,6 +9,7 @@ export const DEMO_PEOPLE: PersonDoc[] = [
     emails: ["anna@clinic.example"],
     role: "physio",
     org: "Clinic Nord",
+    formality: "du",
     facts: [
       {
         text: "Prefers afternoon slots after training",
@@ -24,6 +25,7 @@ export const DEMO_PEOPLE: PersonDoc[] = [
     emails: [DEFAULT_ATHLETE_PROFILE.managerEmail],
     role: "manager",
     org: "Weber Mgmt",
+    formality: "sie",
     facts: [],
     lastContactAt: "2026-12-02T09:00:00.000Z",
   },
@@ -32,6 +34,7 @@ export const DEMO_PEOPLE: PersonDoc[] = [
     emails: ["t.berger@apexwear.example"],
     role: "sponsor contact",
     org: "ApexWear",
+    formality: "sie",
     facts: [],
     lastContactAt: "2026-12-02T16:00:00.000Z",
   },
@@ -40,6 +43,7 @@ export const DEMO_PEOPLE: PersonDoc[] = [
     emails: ["camp@nike.example"],
     role: "sponsor",
     org: "Nike",
+    formality: "sie",
     facts: [],
   },
   {
@@ -47,6 +51,7 @@ export const DEMO_PEOPLE: PersonDoc[] = [
     emails: ["pia.hofmann@physio-muc.example"],
     role: "physio",
     org: "Physio MUC",
+    formality: "du",
     facts: [],
     lastContactAt: "2026-12-01T11:00:00.000Z",
   },

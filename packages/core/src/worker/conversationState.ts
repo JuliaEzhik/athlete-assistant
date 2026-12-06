@@ -42,6 +42,8 @@ export function nextConversationState(
     | "lastResult"
     | "meetingDraft"
     | "parkedMeetingDraft"
+    | "parkedComposeDraft"
+    | "parkedPending"
     | "lastCreatedEvent"
     | "focusedEventId"
     | "pendingTrackReply"
@@ -153,6 +155,20 @@ export function nextConversationState(
         ? result.parkedMeetingDraft
         : prev?.parkedMeetingDraft;
 
+  const parkedComposeDraft =
+    result.parkedComposeDraft === null
+      ? undefined
+      : result.parkedComposeDraft !== undefined
+        ? result.parkedComposeDraft
+        : prev?.parkedComposeDraft;
+
+  const parkedPending =
+    result.parkedPending === null
+      ? undefined
+      : result.parkedPending !== undefined
+        ? result.parkedPending
+        : prev?.parkedPending;
+
   const lastCreatedEvent =
     result.lastCreatedEvent === null
       ? undefined
@@ -217,6 +233,10 @@ export function nextConversationState(
     ...(parkedMeetingDraft !== undefined
       ? { parkedMeetingDraft }
       : { parkedMeetingDraft: undefined }),
+    ...(parkedComposeDraft !== undefined
+      ? { parkedComposeDraft }
+      : { parkedComposeDraft: undefined }),
+    ...(parkedPending !== undefined ? { parkedPending } : { parkedPending: undefined }),
     ...(lastCreatedEvent !== undefined
       ? { lastCreatedEvent }
       : { lastCreatedEvent: undefined }),

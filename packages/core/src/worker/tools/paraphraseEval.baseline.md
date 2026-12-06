@@ -1,6 +1,6 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-06T16:48:33.106Z
+Generated: 2026-12-06T17:26:42.314Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 
@@ -179,7 +179,7 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
 | "did I miss anything yesterday" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
-| "does there any open deadlines from yesterday?" | recap | daily_briefing | 2026-12-05 |  |  | ✗ | tool want recap got daily_briefing; date want 2026-12-02|yesterday got 2026-12-05; reply missing expected text |
+| "does there any open deadlines from yesterday?" | recap | daily_briefing | 2026-12-02 |  |  | ✗ | tool want recap got daily_briefing; date want 2026-12-02|yesterday got 2026-12-02; reply missing expected text |
 | "any open deadlines?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
 | "gibt es offene Fristen von gestern?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |
 | "was ist fällig?" | recap | recap | 2026-12-02 |  |  | ✓ | ok |

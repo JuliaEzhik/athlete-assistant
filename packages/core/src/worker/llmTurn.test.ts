@@ -16,12 +16,53 @@ describe("llmTurn", () => {
     const prompt = buildIselleSystemPrompt({
       turnContext: "## Now\nCurrent time: test",
       timeZone: "Europe/Berlin",
+      profileName: "Ava Lindgren",
+      now: ANCHOR,
+      focus: {
+        composeDraft: { toName: "Markus", to: "markus@weber-mgmt.example" },
+        meetingDraft: {
+          status: "collecting",
+          step: "title",
+          start: "08:00",
+          attendees: [],
+          askedSteps: ["date", "time"],
+        },
+      },
+      events: [
+        {
+          source: "google",
+          accountId: "g",
+          sourceEventId: "ev_training_fri",
+          iCalUID: "uid-training-fri",
+          title: "Training",
+          start: "2026-12-04T15:00:00.000Z",
+          end: "2026-12-04T16:00:00.000Z",
+          timeZone: "Europe/Berlin",
+          isAllDay: false,
+          attendees: [],
+          status: "confirmed",
+          sequence: 0,
+          lastModified: ANCHOR.toISOString(),
+        },
+      ],
     });
-    expect(prompt).toContain("You are Iselle");
+    expect(prompt).toContain("You are Iselle, Ava's personal assistant");
+    expect(prompt).not.toContain("Julia's personal chief-of-staff");
+    expect(prompt).not.toContain("meeting_draft");
+    expect(prompt).toContain("## Open state");
+    expect(prompt).toContain("Compose draft to Markus, missing:");
+    expect(prompt).toContain("Meeting draft: slot chosen 08:00, asking: title");
+    expect(prompt).toContain("## Upcoming events (next 14 days)");
+    expect(prompt).toContain("ev_training_fri");
+    expect(prompt).toContain("## Slot contract");
+    expect(prompt).toContain("body_points");
+    expect(prompt).toContain("reminder_text");
+    expect(prompt).toContain("event_ref.pronoun");
+    expect(prompt).toContain("understand_turn");
+    expect(prompt).toContain("drop Pia a line that I'm running 5 minutes late");
     expect(prompt).toContain("approve to send/save");
     expect(prompt).toContain("Never show a generic");
     expect(prompt).toContain("Never reply in Russian");
-    expect(prompt).toContain("last day discussed");
     expect(prompt).toContain("ask_clarification");
     expect(prompt).toContain("Never answer with a generic capability list");
     expect(prompt).toContain('Never reply with only "What would you like to do?"');

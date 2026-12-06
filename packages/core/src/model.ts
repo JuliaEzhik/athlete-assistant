@@ -126,6 +126,8 @@ export interface PersonDoc {
   emails: string[];
   org?: string;
   role?: string;
+  /** DE address form; Sie for manager/sponsor/federation, du for physio/coach. */
+  formality?: "du" | "sie";
   facts: PersonFact[];
   lastContactAt?: string;
 }

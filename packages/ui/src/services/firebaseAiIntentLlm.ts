@@ -19,35 +19,72 @@ import {
 
 const DOMAIN_TOOL_NAME_SET = new Set<string>(TOOL_NAMES);
 
-function jsonSchemaToFirebaseSchema(parameters: {
+type JsonSchemaNode = {
+  type?: string;
+  description?: string;
+  enum?: string[];
+  properties?: Record<string, unknown>;
+  required?: string[];
+  items?: JsonSchemaNode | JsonSchemaNode[];
+};
+
+/** Recursively map JSON Schema → Firebase AI Schema (arrays/objects/bool/int). */
+export function jsonSchemaToFirebaseSchema(parameters: {
   type: string;
   properties: Record<string, unknown>;
   required?: string[];
 }): ReturnType<typeof Schema.object> {
-  const props: Record<string, ReturnType<typeof Schema.string>> = {};
-  for (const [key, raw] of Object.entries(parameters.properties)) {
-    const p = raw as {
-      type?: string;
-      description?: string;
-      enum?: string[];
-    };
-    if (p.type === "number") {
-      props[key] = Schema.number({ description: p.description }) as never;
-    } else if (p.enum?.length) {
-      props[key] = Schema.enumString({
-        description: p.description,
-        enum: p.enum,
-      }) as never;
-    } else {
-      props[key] = Schema.string({ description: p.description });
-    }
+  return schemaNodeToFirebase({
+    type: "object",
+    properties: parameters.properties,
+    required: parameters.required,
+  }) as ReturnType<typeof Schema.object>;
+}
+
+function schemaNodeToFirebase(raw: JsonSchemaNode): ReturnType<typeof Schema.string> {
+  const description = raw.description;
+
+  if (raw.enum?.length) {
+    return Schema.enumString({
+      description,
+      enum: raw.enum,
+    }) as never;
   }
-  return Schema.object({
-    properties: props,
-    optionalProperties: Object.keys(props).filter(
-      (k) => !(parameters.required ?? []).includes(k),
-    ),
-  });
+
+  const type = (raw.type ?? "string").toLowerCase();
+
+  if (type === "number") {
+    return Schema.number({ description }) as never;
+  }
+  if (type === "integer") {
+    return Schema.integer({ description }) as never;
+  }
+  if (type === "boolean") {
+    return Schema.boolean({ description }) as never;
+  }
+  if (type === "array") {
+    const itemsRaw = Array.isArray(raw.items) ? raw.items[0] : raw.items;
+    const items = schemaNodeToFirebase(
+      (itemsRaw as JsonSchemaNode | undefined) ?? { type: "string" },
+    );
+    return Schema.array({ description, items: items as never }) as never;
+  }
+  if (type === "object") {
+    const propsIn = raw.properties ?? {};
+    const props: Record<string, ReturnType<typeof Schema.string>> = {};
+    for (const [key, child] of Object.entries(propsIn)) {
+      props[key] = schemaNodeToFirebase((child as JsonSchemaNode) ?? { type: "string" });
+    }
+    return Schema.object({
+      description,
+      properties: props,
+      optionalProperties: Object.keys(props).filter(
+        (k) => !(raw.required ?? []).includes(k),
+      ),
+    }) as never;
+  }
+
+  return Schema.string({ description });
 }
 
 function toContentHistory(
@@ -133,6 +170,50 @@ export function createFirebaseIntentLlm(app: FirebaseApp, modelName = "gemini-2.
       const text = result.response.text?.() ?? "";
       if (text.trim()) return { kind: "text", text: text.trim() };
       return { kind: "failed", error: "empty_write_reply" };
+    },
+
+    async compose({ systemPrompt, userPrompt }) {
+      // Build responseSchema directly — do not flatten via jsonSchemaToFirebaseSchema.
+      const responseSchema = Schema.object({
+        properties: {
+          subject: Schema.string(),
+          greeting: Schema.string(),
+          body: Schema.string({
+            description: "2-4 sentences, no greeting, no closing",
+          }),
+          closing: Schema.string(),
+          language: Schema.enumString({ enum: ["en", "de"] }),
+        },
+        optionalProperties: [],
+      });
+      try {
+        const model = getGenerativeModel(ai, {
+          model: modelName,
+          systemInstruction: systemPrompt,
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: "application/json",
+            responseSchema,
+          } as never,
+        });
+        const result = await model.generateContent(userPrompt);
+        const raw = result.response.text?.() ?? "";
+        if (!raw.trim()) return { kind: "failed", error: "empty_compose" };
+        let json: unknown;
+        try {
+          json = JSON.parse(raw);
+        } catch {
+          const fence = raw.match(/\{[\s\S]*\}/);
+          if (!fence) return { kind: "failed", error: "compose_not_json" };
+          json = JSON.parse(fence[0]!);
+        }
+        return { kind: "json", json };
+      } catch (e) {
+        return {
+          kind: "failed",
+          error: e instanceof Error ? e.message : "compose_failed",
+        };
+      }
     },
   };
 }

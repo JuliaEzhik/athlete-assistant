@@ -65,6 +65,10 @@ export function composeIselleReply(
   const sources = [...new Set(results.flatMap((r) => r.sources))];
   const actionCards = results.flatMap((r) => r.actionCards);
   const meetingIntake = results.find((r) => r.meetingIntake)?.meetingIntake;
+  const clarifyOptions =
+    results.find((r) => r.clarifyOptions?.length)?.clarifyOptions ??
+    results.find((r) => r.pendingClarification?.options?.length)?.pendingClarification
+      ?.options;
 
   return {
     text: [`I pulled this together from ${results.map((r) => AGENT_LABEL[r.agent]).join(" + ")}:`, "", ...parts].join(
@@ -73,5 +77,6 @@ export function composeIselleReply(
     sources,
     actionCards,
     meetingIntake,
+    clarifyOptions,
   };
 }

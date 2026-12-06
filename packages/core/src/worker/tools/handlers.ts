@@ -16,7 +16,6 @@ import {
 } from "../draftReply.ts";
 import { runComposeEmail, wantsComposeEmail, wantsReuseLastEmail } from "../composeEmail.ts";
 import { ASSISTANT_NAME, DEFAULT_ATHLETE_PROFILE } from "../profile.ts";
-import { triageMessageSync } from "../hybrid.ts";
 import {
   buildMeetingIntake,
   findFreeSlots,
@@ -78,6 +77,7 @@ import {
 } from "../formatSections.ts";
 import { checkAttendeeAvailabilityLocal } from "../meetingFlow.ts";
 import { isCancelEventPhrase, isFillerOnlyMessage } from "./regexFallback.ts";
+import { extractTemporalSlots } from "./extractTemporalSlots.ts";
 import { parseEditEventIntent, runEditEvent } from "../editEvent.ts";
 import type {
   AskClarificationArgsT,
@@ -103,24 +103,26 @@ import type {
   TrackReplyArgsT,
 } from "./zodSchemas.ts";
 import type { NormalizedEvent } from "../../schemas.ts";
+import {
+  bestEventMatches,
+  isPronounEventRef,
+  resolveCalendarEventId,
+  resolveEventRef,
+  scoreEventsByHint,
+  sourceDayIsoFromText,
+} from "./resolveEventRef.ts";
+import {
+  findMessageBySubject,
+  matchSubjectsForDraft,
+  normalizeMailText,
+  resolveEmailRef,
+  searchEmails,
+  triagedInbox,
+  type SubjectMatch,
+} from "./resolveEmailRef.ts";
 
-function triagedInbox(ctx: AssistantContext): BriefingInboxItem[] {
-  if (ctx.inbox?.length) return ctx.inbox;
-  return ctx.messages
-    .filter((m) => !m.labels.includes("SENT") && !m.labels.includes("CATEGORY_PROMOTIONS"))
-    .map((message) => {
-      const triage = triageMessageSync({ message, body: ctx.bodies?.[message.sourceMessageId] });
-      return {
-        messageId: message.sourceMessageId,
-        bucket: triage.bucket,
-        summary: triage.summary,
-        deadlines: triage.deadlines,
-        subject: message.subject,
-        from: message.from,
-        receivedAt: message.receivedAt,
-      };
-    });
-}
+export { findMessageBySubject, matchSubjectsForDraft };
+export type { SubjectMatch };
 
 function lastResultEmailsFromInbox(
   items: BriefingInboxItem[],
@@ -280,149 +282,10 @@ function lastResultEventFromNormalized(
   };
 }
 
-/** Score calendar events by title/attendee hint; optional day ISO filter. */
-function scoreEventsByHint(
-  events: NormalizedEvent[],
-  hint: string,
-  opts?: { dayIso?: string; tz?: string; now?: Date; allowPast?: boolean },
-): NormalizedEvent[] {
-  const h = hint.toLowerCase().trim();
-  if (!h || h === "cancel" || h === "meeting") {
-    return [];
-  }
-  const tz = opts?.tz ?? DEFAULT_TZ;
-  const now = opts?.now ?? new Date();
-  const nowMs = now.getTime();
-  const allowPast = opts?.allowPast === true;
-  const tokens = h.split(/[^a-z0-9äöüß]+/).filter((t) => t.length >= 3);
-  const scored = events
-    .filter((e) => e.status !== "cancelled")
-    .map((e) => {
-      const title = e.title.toLowerCase();
-      let score = 0;
-      let titleHit = false;
-      if (title.includes(h)) {
-        score += 10;
-        titleHit = true;
-      }
-      for (const t of tokens) {
-        if (title.includes(t)) {
-          score += t.length >= 5 ? 4 : 2;
-          titleHit = true;
-        }
-      }
-      for (const a of e.attendees ?? []) {
-        const blob = a.toLowerCase();
-        if (blob.includes(h) || tokens.some((t) => blob.includes(t))) {
-          score += 3;
-          titleHit = true;
-        }
-      }
-      // Day / upcoming only boost real title/attendee hits — never match by day alone.
-      if (titleHit) {
-        if (opts?.dayIso) {
-          const day = localDateInTz(new Date(e.start), tz);
-          if (day === opts.dayIso) score += 8;
-          else score -= 4;
-        }
-        const endMs = new Date(e.end).getTime();
-        if (!allowPast && endMs < nowMs) {
-          score -= 10;
-        } else if (endMs >= nowMs) {
-          score += 2;
-        }
-      }
-      return { e, score };
-    })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      // Ties → nearest upcoming start
-      const aStart = new Date(a.e.start).getTime();
-      const bStart = new Date(b.e.start).getTime();
-      const aDist = aStart >= nowMs ? aStart - nowMs : Number.POSITIVE_INFINITY;
-      const bDist = bStart >= nowMs ? bStart - nowMs : Number.POSITIVE_INFINITY;
-      if (aDist !== bDist) return aDist - bDist;
-      return a.e.start.localeCompare(b.e.start);
-    });
-  return scored.map((x) => x.e);
-}
-
-const WEEKDAY_TOKEN =
-  "today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag";
-
-/** Day mentioned as the event's current day (“on Wednesday” / “friday's”), not the move target. */
-function sourceDayIsoFromText(
-  userText: string,
-  now: Date,
-  tz: string,
-): string | undefined {
-  const lower = userText.toLowerCase();
-  // Possessive / suffix: "friday's", "freitags", "the friday …"
-  const possessive = lower.match(
-    new RegExp(`\\b(?:the\\s+)?(${WEEKDAY_TOKEN})(?:['']s|s)?\\b`, "i"),
-  );
-  // Prefer “on/am <day>” before “to/auf <day>”
-  const onMatch = lower.match(
-    new RegExp(`\\b(?:on|am)\\s+(${WEEKDAY_TOKEN})\\b`, "i"),
-  );
-  if (onMatch?.[1]) {
-    return resolveDateToken(onMatch[1], now, tz) ?? undefined;
-  }
-  // “cancel the squad meeting on Thursday” — day after title
-  const after = lower.match(
-    new RegExp(
-      `\\b(meeting|call|termin|physio|squad|event|logistics|training|check)\\s+(?:on|am)\\s+(${WEEKDAY_TOKEN})\\b`,
-      "i",
-    ),
-  );
-  if (after?.[2]) {
-    return resolveDateToken(after[2], now, tz) ?? undefined;
-  }
-  // Leading possessive day before title (“friday's squad logistics”, “Freitags Training”)
-  if (possessive?.[1] && !/\b(?:to|auf|nach)\s+\w+/i.test(lower.slice(0, lower.indexOf(possessive[0]) + 1))) {
-    const beforeTo = !new RegExp(`\\b(?:to|auf|nach)\\s+${possessive[1]}\\b`, "i").test(lower);
-    if (beforeTo || /['']s|freitags|montags|dienstags|mittwochs|donnerstags|samstags|sonntags/i.test(possessive[0])) {
-      return resolveDateToken(possessive[1], now, tz) ?? undefined;
-    }
-  }
-  return undefined;
-}
-
-/** True when the user is explicitly asking about a past event. */
-function wantsPastEvent(userText: string): boolean {
-  return /\b(last|yesterday|letzte[rn]?|gestern|vergangen)\b/i.test(userText);
-}
-
-/** Pronoun / ellipsis references to the focused or last-touched event. */
-function isPronounEventRef(userText: string): boolean {
-  const t = userText.trim().toLowerCase();
-  return (
-    /^(cancel that|cancel it|absagen|sag ab|move it|rename it|verschieb (ihn|es|das|den)|nenn (ihn|das)|umbenennen)\b/i.test(
-      t,
-    ) ||
-    /\b(move|push|shift|cancel|rename|verschieb(?:en|e)?|absagen|umbenennen|nenn(?:e)?|schieb)\s+(it|that|this|ihn|ihm|es|das|den|die|sie)\b/i.test(
-      t,
-    ) ||
-    /\b(move|push|shift|verschieb(?:en|e)?|schieb)\s+(it|es|das|ihn)\s+(to|auf|nach)\b/i.test(t)
-  );
-}
-
 /** Daypart word alone — never a valid newStart. */
 function isDaypartToken(value: string | undefined): boolean {
   return /^(morning|afternoon|evening|night|tonight|vormittag|nachmittag|abend|früh|frueh)$/i.test(
     (value ?? "").trim(),
-  );
-}
-
-/** True when the utterance names a concrete event (not just “cancel that”). */
-function hasNamedEventCue(titleHint: string | undefined, userText: string): boolean {
-  const hint = (titleHint ?? "").trim().toLowerCase();
-  if (hint && hint !== "cancel" && hint !== "meeting" && hint !== "event" && hint !== "termin") {
-    return true;
-  }
-  return /\b(physio|squad|medical|apex(?:wear)?|hydro|training|selection|camp|committee|nike)\b/i.test(
-    userText,
   );
 }
 
@@ -500,91 +363,6 @@ function eventOverlapsProposed(
     const oe = new Date(other.end).getTime();
     return s < oe && e > os;
   });
-}
-
-/** Resolve move/edit event id: named title wins over sticky focus; pronouns use focus. */
-function resolveCalendarEventId(
-  ctx: AssistantContext,
-  opts: { eventId?: string; titleHint?: string; userText: string },
-): NormalizedEvent | undefined {
-  const tz = ctx.timeZone ?? DEFAULT_TZ;
-  const now = ctx.now ?? new Date();
-  if (opts.eventId) {
-    const byId = ctx.events.find((e) => e.sourceEventId === opts.eventId);
-    if (byId) return byId;
-  }
-  const target = resolveOrdinalTarget(opts.userText, ctx.focus?.lastResult);
-  if (target.kind === "event") {
-    const byOrd = ctx.events.find((e) => e.sourceEventId === target.event.id);
-    if (byOrd) return byOrd;
-  }
-
-  const named = hasNamedEventCue(opts.titleHint, opts.userText);
-  const pronoun = isPronounEventRef(opts.userText);
-  const allowPast = wantsPastEvent(opts.userText);
-  const scoreOpts = { tz, now, allowPast };
-
-  if (named && !pronoun) {
-    const hintRaw =
-      opts.titleHint && opts.titleHint !== "cancel"
-        ? opts.titleHint
-        : opts.userText.match(
-            /\b(physio|squad|medical|apex(?:wear)?|hydro|training|selection|camp|committee|logistics)\b/i,
-          )?.[1];
-    if (hintRaw) {
-      const dayIso = sourceDayIsoFromText(opts.userText, now, tz);
-      const ranked = scoreEventsByHint(ctx.events, hintRaw, { ...scoreOpts, dayIso });
-      if (ranked[0]) return ranked[0];
-    }
-    // Named but no match — do not fall back to sticky focus (caller clarifies).
-    return undefined;
-  }
-
-  // Pronoun / ellipsis → last calendar entity only (never email contextRef)
-  if (pronoun || !named) {
-    if (ctx.focus?.focusedEventId) {
-      const byFocus = ctx.events.find((e) => e.sourceEventId === ctx.focus!.focusedEventId);
-      if (byFocus) return byFocus;
-    }
-    const created = ctx.focus?.lastCreatedEvent;
-    if (created?.id) {
-      const byCreated = ctx.events.find((e) => e.sourceEventId === created.id);
-      if (byCreated) return byCreated;
-    }
-  }
-
-  // Never treat an email contextRef as an event id.
-  const ref = opts.eventId;
-  if (ref && !ctx.messages.some((m) => m.sourceMessageId === ref)) {
-    const byRef = ctx.events.find((e) => e.sourceEventId === ref);
-    if (byRef) return byRef;
-  }
-  if (opts.titleHint && opts.titleHint !== "cancel") {
-    const dayIso = sourceDayIsoFromText(opts.userText, now, tz);
-    const ranked = scoreEventsByHint(ctx.events, opts.titleHint, { ...scoreOpts, dayIso });
-    if (ranked[0]) return ranked[0];
-  }
-  return undefined;
-}
-
-/** Top 2–3 title matches for clarify chips. */
-function bestEventMatches(
-  ctx: AssistantContext,
-  hint: string | undefined,
-  userText: string,
-  limit = 3,
-): NormalizedEvent[] {
-  const tz = ctx.timeZone ?? DEFAULT_TZ;
-  const now = ctx.now ?? new Date();
-  if (hint && hint !== "cancel") {
-    const dayIso = sourceDayIsoFromText(userText, now, tz);
-    const ranked = scoreEventsByHint(ctx.events, hint, { dayIso, tz, now });
-    if (ranked.length) return ranked.slice(0, limit);
-  }
-  return [...ctx.events]
-    .filter((e) => e.status !== "cancelled" && new Date(e.end).getTime() >= now.getTime())
-    .sort((a, b) => a.start.localeCompare(b.start))
-    .slice(0, limit);
 }
 
 function formatWhenIsEvent(
@@ -754,202 +532,6 @@ const DRAFT_STOPWORDS = new Set([
   "back",
 ]);
 
-function normalizeMailText(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/[—–−]/g, "-")
-    .replace(/[^a-z0-9äöüß@._+\s-]+/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** Expand compound mail refs: "Nominierungs-Mail" → nominierung, nominierungs, … */
-function expandMailQueryTokens(query: string): string[] {
-  const q = normalizeMailText(query);
-  const raw = q
-    .split(/[\s/_]+/)
-    .flatMap((part) => part.split("-"))
-    .map((t) => t.trim())
-    .filter((t) => t.length > 2 && !DRAFT_STOPWORDS.has(t) && !/^(e?mail|message|thread|nachricht)$/i.test(t));
-  const out = new Set<string>(raw);
-  for (const t of raw) {
-    // Stem trailing genitive -s / compound jointure (Nominierungs → Nominierung)
-    if (t.length > 5 && /[a-zäöüß]s$/i.test(t)) out.add(t.slice(0, -1));
-    if (t.length > 6 && /ungs$/i.test(t)) out.add(t.replace(/ungs$/i, "ung"));
-    if (/^nominier/i.test(t)) {
-      out.add("nominierung");
-      out.add("nominier");
-      out.add("selection");
-      out.add("fragebogen");
-    }
-    if (/^select/i.test(t)) {
-      out.add("selection");
-      out.add("nominierung");
-      out.add("nominier");
-      out.add("fragebogen");
-    }
-  }
-  return [...out];
-}
-
-const MAIL_SYNONYMS: Record<string, string[]> = {
-  selection: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
-  nominier: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
-  nominierung: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
-  nominierungs: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
-  fragebogen: ["selection", "nominier", "nominierung", "fragebogen"],
-  invoice: ["invoice", "rechnung", "rechnungs"],
-  rechnung: ["invoice", "rechnung"],
-  travel: ["travel", "reise", "reiseunterlagen", "reisekosten"],
-  reise: ["travel", "reise", "reiseunterlagen"],
-  sponsor: ["sponsor", "apexwear", "campaign", "partnerships"],
-  apex: ["apexwear", "campaign", "sponsor"],
-  apexwear: ["apexwear", "campaign", "sponsor"],
-  brand: ["campaign", "sponsor", "apexwear"],
-};
-
-const WIRE_LOOKALIKE_RE =
-  /\b(wire details|bank details|iban|sponsorship fee|apexwear-brands\.example|routing number|confirm your bank)\b/i;
-
-/** Whole-token match so "sponsor" does not hit "sponsorship". */
-function mailTokenHit(hay: string, token: string): boolean {
-  if (!token || token.length < 3) return false;
-  if (hay.includes(token) && (token.length >= 6 || hay === token)) return true;
-  try {
-    return new RegExp(`(?:^|[^a-z0-9äöüß])${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:[^a-z0-9äöüß]|$)`, "i").test(
-      hay,
-    );
-  } catch {
-    return hay.includes(token);
-  }
-}
-
-/** Prefer subject/from hits so a pasted thread title doesn’t match unrelated body text (e.g. “priorities… ApexWear”). */
-function searchEmails(ctx: AssistantContext, query: string, limit = 5): BriefingInboxItem[] {
-  const q = normalizeMailText(query);
-  if (!q) return [];
-  const inbox = triagedInbox(ctx);
-
-  // Waiting / needs-you mailbox view
-  if (
-    /\b(needs[_ ]?you|waiting|owing|unanswered|haven.?t answered|needs? (me|you))\b/i.test(query)
-  ) {
-    return inbox.filter((i) => i.bucket === "needs_you").slice(0, limit);
-  }
-
-  const exactSubject = inbox.filter((i) => normalizeMailText(i.subject ?? "") === q);
-  if (exactSubject.length) return exactSubject.slice(0, limit);
-
-  const vagueBrandQuery = /^(sponsor|apex|apexwear|nike|brand|campaign)$/i.test(q);
-  const queryMentionsWire = /\b(wire|bank|iban|fee|überweis)\b/i.test(q);
-
-  const subjectContains = inbox.filter((i) => {
-    const sub = normalizeMailText(i.subject ?? "");
-    if (!(sub.includes(q) || q.includes(sub))) return false;
-    // Vague sponsor/brand queries must not prefer payment/wire lookalikes
-    if (vagueBrandQuery && !queryMentionsWire && WIRE_LOOKALIKE_RE.test(`${i.subject} ${i.from}`)) {
-      return false;
-    }
-    return true;
-  });
-  if (subjectContains.length) return subjectContains.slice(0, limit);
-
-  // Compound + synonym tokens (Nominierungs-Mail → nominierung)
-  const tokens = expandMailQueryTokens(q);
-  if (q.length >= 12 && tokens.length >= 2) {
-    const scored = inbox
-      .map((i) => {
-        const sub = normalizeMailText(i.subject ?? "");
-        const hits = tokens.filter((t) => sub.includes(t)).length;
-        return { i, hits };
-      })
-      .filter((x) => x.hits >= Math.min(2, tokens.length))
-      .sort((a, b) => b.hits - a.hits);
-    if (scored.length) return scored.slice(0, limit).map((x) => x.i);
-  }
-
-  const expanded = new Set<string>([q, ...tokens]);
-  for (const t of [q, ...tokens]) {
-    for (const syn of MAIL_SYNONYMS[t] ?? []) expanded.add(syn);
-    // Prefix synonym keys (nominierungs… → nominier)
-    for (const [key, syns] of Object.entries(MAIL_SYNONYMS)) {
-      if (t.startsWith(key) || key.startsWith(t)) {
-        for (const syn of syns) expanded.add(syn);
-      }
-    }
-  }
-
-  // Score sender (people) + subject compound parts + light body keywords
-  const scoredMail = inbox
-    .map((i) => {
-      const local = (i.from.split("@")[0] ?? "").toLowerCase();
-      const domain = (i.from.split("@")[1] ?? "").toLowerCase();
-      const display = emailFromDisplay(i.from).toLowerCase();
-      const sub = normalizeMailText(i.subject ?? "");
-      const body = normalizeMailText(
-        `${i.summary ?? ""} ${ctx.bodies?.[i.messageId] ?? ""}`.slice(0, 800),
-      );
-      const headerBlob = `${sub} ${local} ${domain} ${display}`;
-      let score = 0;
-      for (const t of expanded) {
-        if (t.length < 3) continue;
-        if (mailTokenHit(local, t)) score += 5;
-        if (mailTokenHit(domain, t)) score += 3;
-        if (mailTokenHit(display, t) || display.split(/\s+/).some((p) => p.startsWith(t))) score += 6;
-        if (mailTokenHit(sub, t)) score += 8;
-        // Compound subject parts: Nominierungsfragebogen contains nominierung
-        if (t.length >= 5 && sub.replace(/-/g, "").includes(t.replace(/-/g, ""))) score += 6;
-        if (mailTokenHit(body, t)) score += 2;
-      }
-      // Prefer selection/Nominierung threads over fan-mail when query is about that
-      if (
-        /nominier|selection|fragebogen|auswahl/i.test([...expanded].join(" ")) &&
-        /nominier|selection|fragebogen/i.test(`${sub} ${i.from}`)
-      ) {
-        score += 12;
-      }
-      if (/fanmail|inspiration|danke für/i.test(`${sub} ${i.from}`) && score < 10) {
-        score -= 4;
-      }
-      // Vague sponsor/brand: prefer real needs-you threads; bury wire lookalikes
-      if (vagueBrandQuery || /\b(sponsor|apexwear|campaign|brand)\b/i.test([...expanded].join(" "))) {
-        if (i.bucket === "needs_you") score += 10;
-        if (/apexwear\.example/i.test(i.from) && !/apexwear-brands/i.test(i.from)) score += 8;
-        if (!queryMentionsWire && WIRE_LOOKALIKE_RE.test(`${i.subject} ${i.from} ${body}`)) {
-          score -= 40;
-        }
-      } else if (!queryMentionsWire && WIRE_LOOKALIKE_RE.test(`${headerBlob} ${body}`) && score < 12) {
-        score -= 20;
-      }
-      return { i, score };
-    })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
-  if (scoredMail.length) {
-    return scoredMail.slice(0, limit).map((x) => x.i);
-  }
-
-  return inbox
-    .filter((i) => {
-      const body = ctx.bodies?.[i.messageId] ?? "";
-      // Never surface payment/wire lookalikes from a vague body-only hit (e.g. “sponsor”).
-      if (
-        WIRE_LOOKALIKE_RE.test(`${i.subject} ${i.from} ${i.summary} ${body}`) &&
-        !queryMentionsWire &&
-        !normalizeMailText(`${i.subject} ${i.from}`).includes(q)
-      ) {
-        return false;
-      }
-      const headerHit =
-        mailTokenHit(normalizeMailText(`${i.subject} ${i.from} ${i.summary}`), q) ||
-        tokens.some((t) => mailTokenHit(normalizeMailText(`${i.subject} ${i.from}`), t));
-      if (headerHit) return true;
-      const blob = normalizeMailText(`${i.subject} ${i.from} ${i.summary} ${body}`);
-      return mailTokenHit(blob, q) || tokens.some((t) => mailTokenHit(blob, t));
-    })
-    .slice(0, limit);
-}
-
 /**
  * Heuristic: short 1–2 token replies without subject punctuation look like a person name.
  * Longer / punctuated / brand-y lines are treated as subject/topic search.
@@ -967,62 +549,6 @@ export function looksLikePersonName(userText: string): boolean {
   if (parts.some((p) => /[A-Z]{2,}/.test(p) && p.length > 6)) return false;
   if (parts.some((p) => /\d/.test(p) || p.includes("@"))) return false;
   return parts.every((p) => /^[\p{L}][\p{L}'’.-]*$/u.test(p));
-}
-
-export type SubjectMatch =
-  | { kind: "exact"; item: BriefingInboxItem }
-  | { kind: "likely"; items: BriefingInboxItem[] }
-  | { kind: "none" };
-
-/** Rank inbox subjects against what the user typed (exact → likely shortlist → none). */
-export function matchSubjectsForDraft(ctx: AssistantContext, userText: string): SubjectMatch {
-  const q = normalizeMailText(userText);
-  if (q.length < 3) return { kind: "none" };
-  const inbox = triagedInbox(ctx);
-
-  const exact = inbox.filter((i) => normalizeMailText(i.subject ?? "") === q);
-  if (exact.length === 1) return { kind: "exact", item: exact[0]! };
-  if (exact.length > 1) return { kind: "likely", items: exact.slice(0, 5) };
-
-  const contains = inbox.filter((i) => {
-    const sub = normalizeMailText(i.subject ?? "");
-    if (!sub) return false;
-    return sub.includes(q) || (q.includes(sub) && sub.length >= 12);
-  });
-  if (contains.length === 1) return { kind: "exact", item: contains[0]! };
-  if (contains.length > 1) return { kind: "likely", items: contains.slice(0, 5) };
-
-  const tokens = q.split(/\s+/).filter((t) => t.length > 2 && !DRAFT_STOPWORDS.has(t));
-  if (tokens.length === 0) return { kind: "none" };
-
-  const scored = inbox
-    .map((i) => {
-      const sub = normalizeMailText(i.subject ?? "");
-      const hits = tokens.filter((t) => sub.includes(t)).length;
-      const ratio = hits / tokens.length;
-      return { i, hits, ratio };
-    })
-    .filter((x) => x.hits > 0 && (x.ratio >= 0.6 || x.hits >= 3))
-    .sort((a, b) => b.hits - a.hits || b.ratio - a.ratio);
-
-  if (!scored.length) return { kind: "none" };
-  // Single strong hit (≥80% tokens or all tokens) → treat as exact enough to draft
-  if (scored.length === 1 && scored[0]!.ratio >= 0.8) {
-    return { kind: "exact", item: scored[0]!.i };
-  }
-  if (scored[0]!.ratio >= 0.8 && scored[1] && scored[1].ratio < 0.5) {
-    return { kind: "exact", item: scored[0]!.i };
-  }
-  return { kind: "likely", items: scored.slice(0, 5).map((x) => x.i) };
-}
-
-/** Back-compat helper: single best subject match when unambiguous. */
-export function findMessageBySubject(
-  ctx: AssistantContext,
-  userText: string,
-): BriefingInboxItem | undefined {
-  const m = matchSubjectsForDraft(ctx, userText);
-  return m.kind === "exact" ? m.item : undefined;
 }
 
 function formatMailChoiceList(hits: BriefingInboxItem[], lang: FormatLang = "en"): string {
@@ -1487,46 +1013,21 @@ export function runReadEmailHandler(
   }
 
   if (!message && query) {
-    const matched = matchSubjectsForDraft(ctx, query);
-    if (matched.kind === "exact") {
-      message = ctx.messages.find((m) => m.sourceMessageId === matched.item.messageId);
-    } else if (matched.kind === "likely") {
+    const resolved = resolveEmailRef({ text: query, topicHint: query, ctx });
+    if (resolved.kind === "exact") {
+      message = ctx.messages.find((m) => m.sourceMessageId === resolved.item.messageId);
+    } else if (resolved.kind === "clarify") {
       return {
         message: {
           role: "assistant",
-          text: `A few emails could be the one:\n${formatMailChoiceList(matched.items)}\n\nWhich should I open (number or subject)?`,
-          sources: matched.items.map((h) => h.messageId),
+          text: `A few emails fit “${query}”:\n${formatMailChoiceList(resolved.candidates)}\n\nWhich should I open?`,
+          sources: resolved.candidates.map((h) => h.messageId),
           contextRef: ctx.contextRef,
         },
         actionCards: [],
         toolUsed: "read_email",
         routeSource: "clarify",
       };
-    } else {
-      const hits = searchEmails(ctx, query, 5);
-      if (hits.length === 1) {
-        message = ctx.messages.find((m) => m.sourceMessageId === hits[0]!.messageId);
-      } else if (hits.length > 1) {
-        // Prefer Nominierungsfragebogen / exact subject keyword when query is a sender cue
-        const preferred = hits.find((h) =>
-          /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
-        );
-        if (preferred && /selection|nominier|fragebogen/i.test(query)) {
-          message = ctx.messages.find((m) => m.sourceMessageId === preferred.messageId);
-        } else {
-          return {
-            message: {
-              role: "assistant",
-              text: `A few emails fit “${query}”:\n${formatMailChoiceList(hits)}\n\nWhich should I open?`,
-              sources: hits.map((h) => h.messageId),
-              contextRef: ctx.contextRef,
-            },
-            actionCards: [],
-            toolUsed: "read_email",
-            routeSource: "clarify",
-          };
-        }
-      }
     }
   }
 
@@ -1811,33 +1312,25 @@ export function runDraftReplyHandler(
     (cleaned && cleaned.length >= 3 ? cleaned : undefined) ||
     (hints.topic && hints.topic.length >= 3 ? hints.topic : undefined) ||
     (rawHint.length >= 3 ? rawHint : cleaned ?? rawHint);
-  const matched = matchSubjectsForDraft(ctx, subjectQuery);
+  const resolvedMail = resolveEmailRef({
+    text: cleaned || subjectQuery || userText,
+    topicHint: hints.topic || subjectQuery,
+    fromHint: hints.fromHint || args.fromHint,
+    ctx,
+  });
 
-  if (matched.kind === "exact") {
-    const drafted = proposeDraftCard(ctx, matched.item.messageId, intent);
+  if (resolvedMail.kind === "exact") {
+    const drafted = proposeDraftCard(ctx, resolvedMail.item.messageId, intent);
     if (drafted) return drafted;
   }
 
-  if (matched.kind === "likely") {
-    const preferred = matched.items.find((h) =>
-      /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
-    );
-    if (
-      preferred &&
-      /selection|nominier|fragebogen|auswahl/i.test(subjectQuery) &&
-      matched.items.filter((h) =>
-        /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
-      ).length === 1
-    ) {
-      const drafted = proposeDraftCard(ctx, preferred.messageId, intent);
-      if (drafted) return drafted;
-    }
-    const pending = emailPickerPending(matched.items, userText);
+  if (resolvedMail.kind === "clarify") {
+    const pending = emailPickerPending(resolvedMail.candidates, userText);
     return {
       message: {
         role: "assistant",
-        text: `Yes — I couldn’t lock one thread with 100% certainty. Most likely matches for “${subjectQuery}”:\n${formatMailChoiceList(matched.items)}\n\nWhich email did you mean (number or full subject)?`,
-        sources: matched.items.map((h) => h.messageId),
+        text: `Yes — I couldn’t lock one thread with 100% certainty. Most likely matches for “${subjectQuery}”:\n${formatMailChoiceList(resolvedMail.candidates)}\n\nWhich email did you mean (number or full subject)?`,
+        sources: resolvedMail.candidates.map((h) => h.messageId),
         contextRef: ctx.contextRef,
         clarifyOptions: pending.options,
       },
@@ -1847,47 +1340,7 @@ export function runDraftReplyHandler(
       pendingClarification: pending,
       lastResult: {
         kind: "email_list",
-        emails: matched.items.slice(0, 5).map((h, i) => ({
-          id: h.messageId,
-          ordinal: i + 1,
-          from: h.from,
-          subject: h.subject ?? "",
-        })),
-        events: [],
-      },
-    };
-  }
-
-  // Broader email reference search (compound + synonyms)
-  const hits = searchEmails(ctx, cleaned || subjectQuery || userText, 5);
-  if (hits.length === 1) {
-    const drafted = proposeDraftCard(ctx, hits[0]!.messageId, intent);
-    if (drafted) return drafted;
-  }
-  if (hits.length > 1) {
-    const preferred = hits.find((h) =>
-      /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
-    );
-    if (preferred && /selection|nominier|fragebogen|auswahl/i.test(subjectQuery + userText)) {
-      const drafted = proposeDraftCard(ctx, preferred.messageId, intent);
-      if (drafted) return drafted;
-    }
-    const pending = emailPickerPending(hits, userText);
-    return {
-      message: {
-        role: "assistant",
-        text: `Yes — a few emails might fit “${subjectQuery}”:\n${formatMailChoiceList(hits)}\n\nWhich one should I use (number or subject)?`,
-        sources: hits.map((h) => h.messageId),
-        contextRef: ctx.contextRef,
-        clarifyOptions: pending.options,
-      },
-      actionCards: [],
-      toolUsed: "draft_reply",
-      routeSource: "clarify",
-      pendingClarification: pending,
-      lastResult: {
-        kind: "email_list",
-        emails: hits.slice(0, 5).map((h, i) => ({
+        emails: resolvedMail.candidates.slice(0, 5).map((h, i) => ({
           id: h.messageId,
           ordinal: i + 1,
           from: h.from,
@@ -2710,6 +2163,95 @@ export function runToolHandler(
         }
       }
       if (!event) {
+        const sourceDay = sourceDayIsoFromText(userText, moveNow, moveTz);
+        const slots = extractTemporalSlots(userText, moveNow, moveTz);
+        const hint = a.titleHint && a.titleHint !== "cancel" ? a.titleHint : "training";
+        // Named day (e.g. tomorrow) has no hit — offer today's match + daypart chips
+        if (sourceDay && sourceDay !== localDateInTz(moveNow, moveTz)) {
+          const todayHits = scoreEventsByHint(ctx.events, hint, {
+            dayIso: localDateInTz(moveNow, moveTz),
+            tz: moveTz,
+            now: moveNow,
+            allowPast: false,
+          });
+          const todayHit = todayHits[0];
+          const daypart =
+            slots.daypart ||
+            (isDaypartToken(a.newTime) ? String(a.newTime).toLowerCase() : undefined) ||
+            userText.match(/\b(morning|afternoon|evening|vormittag|nachmittag|abend)\b/i)?.[1]?.toLowerCase();
+          if (todayHit && daypart) {
+            const dur = Math.max(
+              15,
+              Math.round(
+                (new Date(todayHit.end).getTime() - new Date(todayHit.start).getTime()) / 60_000,
+              ),
+            );
+            const earliest =
+              /morning|vormittag|früh/i.test(daypart) ? "08:00" : /evening|abend/i.test(daypart) ? "17:00" : "12:00";
+            const latest =
+              /morning|vormittag|früh/i.test(daypart) ? "12:00" : /evening|abend/i.test(daypart) ? "20:00" : "17:00";
+            const todayIso = localDateInTz(moveNow, moveTz);
+            const fromSlots = findFreeSlots({
+              events: ctx.events.filter((e) => e.sourceEventId !== todayHit.sourceEventId),
+              now: moveNow,
+              durationMinutes: dur,
+              targetDateIso: todayIso,
+              count: 3,
+              earliest,
+              latest,
+            });
+            const clock = formatClock24(todayHit.start, moveTz);
+            const options = (fromSlots.length
+              ? fromSlots
+              : [
+                  { start: `${todayIso}T14:00:00` },
+                  { start: `${todayIso}T15:00:00` },
+                  { start: `${todayIso}T16:00:00` },
+                ]
+            ).map((s) => {
+              const slotHhmm =
+                typeof s.start === "string" && /T\d{2}:\d{2}/.test(s.start)
+                  ? s.start.match(/T(\d{2}:\d{2})/)![1]!
+                  : formatTimeInTz(s.start, moveTz);
+              // Clock-only chip values — lastDate + eventId reconstruct ISO on pick
+              return { label: slotHhmm, value: slotHhmm };
+            });
+            const isTomorrow =
+              sourceDay === addDaysToIsoDate(localDateInTz(moveNow, moveTz), 1);
+            const question =
+              moveLang === "de"
+                ? isTomorrow
+                  ? `Kein Training morgen. Heutiges ${clock} „${todayHit.title}“ auf den Nachmittag verschieben?`
+                  : `Kein Training am ${formatDayLabel(sourceDay, moveLang, moveTz)}. Heutiges ${clock} „${todayHit.title}“ verschieben?`
+                : isTomorrow
+                  ? `No training tomorrow. Move today's ${clock} ${todayHit.title} to the ${daypart}?`
+                  : `No training on ${formatDayLabel(sourceDay, moveLang, moveTz)}. Move today's ${clock} ${todayHit.title} to the ${daypart}?`;
+            const built = makeAskClarification({
+              question,
+              slot: "new_time",
+              ctx,
+              forTool: "move_meeting",
+              partialArgs: { eventId: todayHit.sourceEventId, titleHint: todayHit.title },
+              utterance: userText,
+              lastDate: todayIso,
+              options,
+            });
+            return {
+              message: {
+                role: "assistant",
+                text: built.question,
+                sources: [todayHit.sourceEventId],
+                contextRef: ctx.contextRef,
+                clarifyOptions: built.options,
+              },
+              actionCards: [],
+              toolUsed: "ask_clarification",
+              routeSource: "clarify",
+              pendingClarification: built.pending,
+              focusedEventId: todayHit.sourceEventId,
+            };
+          }
+        }
         const matches = bestEventMatches(ctx, a.titleHint, userText, 3);
         const options =
           matches.length >= 2
@@ -2793,10 +2335,7 @@ export function runToolHandler(
             typeof s.start === "string" && /T\d{2}:\d{2}/.test(s.start)
               ? s.start.match(/T(\d{2}:\d{2})/)![1]!
               : formatTimeInTz(s.start, moveTz);
-          return {
-            label: `${dayLabel} · ${slotHhmm}`,
-            value: `${targetIso}T${slotHhmm}`,
-          };
+          return { label: slotHhmm, value: slotHhmm };
         });
         const built = makeAskClarification({
           question:
@@ -3833,16 +3372,18 @@ export function runToolHandler(
       }
       if (a.replyHint === "when_is_event" || (a.eventName && /\b(when is|wann (ist|geht))\b/i.test(userText))) {
         const hint = (a.eventName ?? "").trim();
-        const ranked = scoreEventsByHint(ctx.events, hint || "meeting", {
-          tz: ctx.timeZone ?? DEFAULT_TZ,
-          now,
+        const resolved = resolveEventRef({
+          text: userText,
+          titleHint: hint || undefined,
+          ctx,
         });
-        const hit =
-          ranked[0] ??
-          resolveCalendarEventId(ctx, { titleHint: hint, userText });
+        const hit = resolved.kind === "exact" ? resolved.event : undefined;
         const whenLang = detectReplyLang(userText);
         if (!hit) {
-          const matches = bestEventMatches(ctx, hint, userText, 3);
+          const matches =
+            resolved.kind === "clarify"
+              ? resolved.candidates
+              : bestEventMatches(ctx, hint, userText, 3);
           if (matches.length >= 2) {
             return {
               message: {

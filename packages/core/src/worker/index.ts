@@ -47,6 +47,19 @@ export {
   type ActionExecutor,
 } from "./approvalGate.ts";
 export {
+  rewriteComposeEmail,
+  type ComposeRewriteInput,
+  type ComposeRewriteResult,
+} from "./composeRewrite.ts";
+export {
+  polishComposeDraft,
+  validateEmailBody,
+  assembleComposeBody,
+  buildComposeWritingSystemPrompt,
+  ComposeWrittenSchema,
+  type ComposeWritten,
+} from "./composeWriting.ts";
+export {
   runAssistantTurn,
   runAssistantTurnSync,
   type AssistantContext,
@@ -81,6 +94,9 @@ export {
   toGeminiFunctionDeclarations,
   isToolName,
   regexRouteIntent,
+  regexUnderstand,
+  planFromUnderstanding,
+  planToToolCall,
   routeAndRunAssistantTurn,
   buildIntentSystemPrompt,
   normalizeToolCalls,
@@ -93,7 +109,17 @@ export {
   type ToolName,
   type IntentToolCall,
   type IntentLogEntry,
+  type Understanding,
+  type UnderstandIntent,
+  type PlanFromUnderstandingResult,
 } from "./tools/index.ts";
+export {
+  UNDERSTAND_FEW_SHOTS,
+  curatedUnderstandFewShots,
+  MAX_UNDERSTAND_FEW_SHOTS,
+  type UnderstandFewShot,
+} from "./fewShots.ts";
+export { isUnderstandV2Enabled } from "./understandV2.ts";
 export {
   startFollowup,
   applyReplyArrival,

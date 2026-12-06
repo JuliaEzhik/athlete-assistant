@@ -22,9 +22,9 @@ describe("briefing follow-up from chat history", () => {
   });
 
   it("detects day follow-ups", () => {
-    expect(isBriefingDayFollowUp("and for 5th of december")).toBe(true);
-    expect(isBriefingDayFollowUp("what about monday")).toBe(true);
-    expect(isBriefingDayFollowUp("remind me tomorrow")).toBe(false);
+    expect(isBriefingDayFollowUp("and for 5th of december", NOW)).toBe(true);
+    expect(isBriefingDayFollowUp("what about monday", NOW)).toBe(true);
+    expect(isBriefingDayFollowUp("remind me tomorrow", NOW)).toBe(false);
   });
 
   it("continues briefing when prior assistant reply was a day plan", () => {
@@ -56,7 +56,7 @@ describe("briefing follow-up from chat history", () => {
         text: "Tomorrow · Thu 4 Dec\n\nSchedule\n• 09:00 Physio",
       },
     ];
-    expect(isBriefingDayFollowUp("can we move the sponsor call to Monday?")).toBe(false);
+    expect(isBriefingDayFollowUp("can we move the sponsor call to Monday?", NOW)).toBe(false);
     expect(
       resolveBriefingFollowUp("can we move the sponsor call to Monday?", recent, NOW),
     ).toBeNull();

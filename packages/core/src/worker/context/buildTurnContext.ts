@@ -56,6 +56,10 @@ export interface ConversationFocus {
   meetingDraft?: import("../meetingFlow.ts").MeetingDraft | null;
   /** Meeting draft parked while composing mail (“Back to the meeting”). */
   parkedMeetingDraft?: import("../meetingFlow.ts").MeetingDraft | null;
+  /** Compose draft parked while handling a new_request (“Back to the draft”). */
+  parkedComposeDraft?: import("../composeEmail.ts").ComposeDraft | null;
+  /** Pending clarification parked while handling a new_request. */
+  parkedPending?: PendingClarification | string | null;
   /** Meeting she just created — follow-ups like “make it 1 hour” refer to this. */
   lastCreatedEvent?: import("../editEvent.ts").LastCreatedEvent | null;
   /** Track-reply choose/confirm step (which email to watch). */

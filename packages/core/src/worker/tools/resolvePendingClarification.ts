@@ -17,6 +17,28 @@ const ORDINAL: Array<[RegExp, number]> = [
 const RECAP_REPHRASE =
   /\b(miss|missed|catch me up|recap|what happened|anything important|open (deadlines?|tasks?|items?)|deadlines?|due|overdue|verpasst|zusammenfassung|fristen?|fällig(e|en)?|offen(e|en)? (fristen|aufgaben))\b/i;
 
+/**
+ * Full new request (verb + object + optional date) while a pending picker is open —
+ * never treat as an answer to the old chips (e.g. cancel Fri Training ≠ pick Wed option).
+ */
+export function isFullNewRequest(userText: string): boolean {
+  const t = normalizeIntentText(userText);
+  if (!t || t.split(/\s+/).length < 3) return false;
+  const hasVerb =
+    /\b(cancel|absagen|streich(?:e|en)?|move|verschieb(?:en|e)?|rename|umbenennen|book|schedule|remind|erinnere|compose|schreib|sag)\b/i.test(
+      t,
+    ) || /\bsag\b[\s\S]{0,80}\bab\b/i.test(t);
+  const hasObject =
+    /\b(training|meeting|call|termin|event|physio|squad|medical|medizin|apex|mail|email|erinnerung)\b/i.test(
+      t,
+    );
+  const hasDate =
+    /\b(today|tomorrow|tonight|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i.test(
+      t,
+    );
+  return hasVerb && (hasObject || hasDate);
+}
+
 /** True when the user clearly changed topic away from the pending question. */
 export function isTopicChange(userText: string, pending: PendingClarification): boolean {
   const t = normalizeIntentText(userText);
@@ -25,9 +47,13 @@ export function isTopicChange(userText: string, pending: PendingClarification): 
   if (/^(never ?mind|cancel|forget it|egal|abbruch|lass mal)\b/i.test(t)) return true;
   // Catch-up / deadline rephrase after an intent clarify → not an option answer
   if (pending.missingSlot === "intent" && RECAP_REPHRASE.test(t)) return true;
+  // Full cancel/move/… with its own object/date → new request
+  if (isFullNewRequest(userText)) return true;
   // Strong new intents that aren't answering the slot
   if (
-    /\b(what('?s| is) on|was steht|brief|thanks|danke|hi\b|hallo|help|was kannst)\b/i.test(t) &&
+    /\b(what('?s| is) on|was steht|brief|thanks|danke|hi\b|hallo|help|was kannst|wann ist|when is|bin ich|am i)\b/i.test(
+      t,
+    ) &&
     pending.missingSlot !== "intent"
   ) {
     return true;
@@ -53,15 +79,19 @@ function matchOption(
     if (re.test(t) && pending.options[idx]) return pending.options[idx]!;
   }
 
-  // Fuzzy: option label / value fragment
-  for (const o of pending.options) {
-    const label = o.label.toLowerCase();
-    const title = label.split("·")[0]?.trim() ?? label;
-    if (title.length >= 3 && t.includes(title)) return o;
-    if (o.value.length >= 4 && t.includes(o.value.toLowerCase())) return o;
-    // Name token from label
-    const nameTok = title.split(/\s+/)[0] ?? "";
-    if (nameTok.length >= 3 && new RegExp(`\\b${escapeRe(nameTok)}\\b`, "i").test(t)) return o;
+  // Fuzzy: option label / value fragment — skip when utterance is a full new request
+  if (!isFullNewRequest(userText)) {
+    for (const o of pending.options) {
+      const label = o.label.toLowerCase();
+      const title = label.split("·")[0]?.trim() ?? label;
+      if (title.length >= 3 && t.includes(title)) return o;
+      if (o.value.length >= 4 && t.includes(o.value.toLowerCase())) return o;
+      // Name token from label — only for short answers (≤ 4 words)
+      if (t.split(/\s+/).length <= 4) {
+        const nameTok = title.split(/\s+/)[0] ?? "";
+        if (nameTok.length >= 3 && new RegExp(`\\b${escapeRe(nameTok)}\\b`, "i").test(t)) return o;
+      }
+    }
   }
 
   // Bare "yes" / "ja" → best guess

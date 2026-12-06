@@ -251,7 +251,7 @@ const WEEKDAY =
 /** Day token for daily_briefing from casual phrasing (today/tomorrow/weekend/week; weekdays via slots). */
 export function briefingDateFromText(
   lower: string,
-  now: Date = new Date(),
+  now: Date,
   tz = DEFAULT_TZ,
 ): string {
   const slots = extractTemporalSlots(lower, now, tz);
@@ -279,9 +279,9 @@ const CAL_QUESTION_SHAPE =
   /\b(what|what's|whats|how|how's|hows|anything|any|is|am|do|does|did|can|could|give|show|tell|was|wie|hab|habe|bin|gibt|muss|sieht)\b/i;
 
 /** Noun + question shape + temporal → day/week briefing (not free-slot / booking). */
-export function wantsTemporalBriefing(text: string, now: Date = new Date(), tz = DEFAULT_TZ): boolean {
+export function wantsTemporalBriefing(text: string, now: Date, tz = DEFAULT_TZ): boolean {
   const t = normalizeIntentText(text);
-  if (!t || isBriefingExcluded(t)) return false;
+  if (!t || isBriefingExcluded(t, now, tz)) return false;
   const slots = extractTemporalSlots(t, now, tz);
   if (!hasTemporalSlots(slots) && !slots.range) return false;
   // Need a day / range cue (daypart alone is not enough without a day)
@@ -479,10 +479,10 @@ export function meetingDateFromText(lower: string): string {
   return "today";
 }
 
-function isBriefingExcluded(lower: string): boolean {
+function isBriefingExcluded(lower: string, now: Date, tz = DEFAULT_TZ): boolean {
   if (/\bremind(er| me)?\b|\berinner/i.test(lower)) return true;
   // Yes/no free/busy with a clock → availability, not day plan
-  if (wantsAvailabilityCheck(lower)) return true;
+  if (wantsAvailabilityCheck(lower, now, tz)) return true;
   // Recap / catch-up — not today's briefing
   if (
     /\b(miss|missed|catch me up|recap|what happened|verpasst|zusammenfassung)\b/i.test(lower) ||
@@ -550,7 +550,7 @@ export type RegexEventHint = {
 };
 
 const EVENT_LOOKUP_CUES =
-  /\b(call|meeting|termin|event|physio|squad|apex(?:wear)?|hydro|camp|interview|medical|committee)\b/i;
+  /\b(call|meeting|termin|event|physio|squad|apex(?:wear)?|hydro|camp|interview|medical|committee|training|logistics)\b/i;
 
 /** EN cancel / DE absagen / “sag … ab”. */
 export function isCancelEventPhrase(text: string): boolean {
@@ -590,10 +590,19 @@ export function extractEventTitleHint(
     }
     scored.sort((a, b) => b.score - a.score);
     if (scored[0] && scored[0].score >= 2) {
-      // Prefer a short distinctive fragment from the best title
       const best = scored[0].title;
+      // Prefer a title token that actually appears in the utterance (never “camp” from
+      // “Training camp” when she said “Training”). Skip generic meeting/call/event —
+      // “Squad-Meeting” must yield “squad”, not “meeting”.
+      const GENERIC_TITLE =
+        /^(with|block|from|the|call|meeting|termin|event|session|check)$/i;
+      const uttered = best
+        .toLowerCase()
+        .split(/[^a-z0-9äöüß]+/)
+        .filter((w) => w.length >= 4 && lower.includes(w) && !GENERIC_TITLE.test(w));
       const frag =
-        best.match(/\b(apexwear|physio|squad|hydro|nike|medical|selection|camp)\b/i)?.[0] ??
+        uttered.sort((a, b) => b.length - a.length)[0] ??
+        best.match(/\b(apexwear|physio|squad|hydro|nike|medical|selection|training|logistics|camp)\b/i)?.[0] ??
         best.split(/[—–-]/)[0]?.trim() ??
         best;
       return frag.slice(0, 80);
@@ -602,11 +611,13 @@ export function extractEventTitleHint(
 
   const named =
     lower.match(
-      /\b(?:the\s+)?((?:apex(?:wear)?|physio|squad|hydro(?:fuel)?|nike|federation|medical|selection|camp)(?:\s+(?:call|meeting|termin|check|committee))?)/i,
+      /\b(?:the\s+|das\s+|den\s+|die\s+)?((?:apex(?:wear)?|physio|squad|hydro(?:fuel)?|nike|federation|medical|selection|camp|training|logistics)(?:\s+(?:call|meeting|termin|check|committee|block))?)/i,
     )?.[1] ??
     lower.match(
-      /\b(?:rename|cancel|move|push|reschedule|verschieb(?:en|e)?|schieb(?:e)?|absagen|umbenennen)\s+(?:the\s+)?(.+?)(?:\s+on\s+|\s+am\s+|\s+to\s+|\s+auf\s+|\s+to\b|$)/i,
-    )?.[1];
+      /\b(?:rename|cancel|move|push|reschedule|verschieb(?:en|e)?|schieb(?:e)?|absagen|umbenennen|streich(?:e|en)?)\s+(?:the\s+|das\s+|den\s+|die\s+)?(.+?)(?:\s+on\s+|\s+am\s+|\s+to\s+|\s+auf\s+|\s+to\b|$)/i,
+    )?.[1] ??
+    // DE “sag das Training am Freitag ab”
+    lower.match(/\bsag\s+(?:das\s+|den\s+|die\s+)?(.+?)\s+am\s+\w+/i)?.[1];
   if (named) {
     return named
       .replace(/\b(on|am|to|auf|the|den|die|das)\b.*$/i, "")
@@ -831,9 +842,9 @@ export function wantsSetReminder(text: string): boolean {
 /**
  * Day-plan / agenda asks — require plan/agenda sense; bare “today” / “what's up” alone are not enough.
  */
-export function wantsDailyBriefing(lower: string, now: Date = new Date(), tz = DEFAULT_TZ): boolean {
+export function wantsDailyBriefing(lower: string, now: Date, tz = DEFAULT_TZ): boolean {
   const text = normalizeIntentText(lower);
-  if (isBriefingExcluded(text)) return false;
+  if (isBriefingExcluded(text, now, tz)) return false;
 
   // Shared temporal + calendar-question routing
   if (wantsTemporalBriefing(text, now, tz)) return true;
@@ -942,7 +953,7 @@ export function wantsDailyBriefing(lower: string, now: Date = new Date(), tz = D
 /** Free-time / availability check (read-only Scheduler). */
 export function wantsAvailabilityCheck(
   text: string,
-  now: Date = new Date(),
+  now: Date,
   tz = DEFAULT_TZ,
 ): boolean {
   const t = normalizeIntentText(text);
@@ -999,7 +1010,7 @@ export function wantsAvailabilityCheck(
 /** free/fit + duration → find_free_slots (never legacy intake). */
 export function wantsDurationSlotSearch(
   text: string,
-  now: Date = new Date(),
+  now: Date,
   tz = DEFAULT_TZ,
 ): boolean {
   const t = normalizeIntentText(text);
@@ -1040,7 +1051,7 @@ export function wantsCancelReminder(text: string): boolean {
 /** Resolve recap from/to (Europe/Berlin). Defaults to yesterday. */
 export function resolveRecapArgs(
   lower: string,
-  now: Date = new Date(),
+  now: Date,
   tz = DEFAULT_TZ,
 ): { from: string; to?: string } {
   const today = localDateInTz(now, tz);
@@ -1052,6 +1063,10 @@ export function resolveRecapArgs(
 
   if (/\byesterday\b|\bgestern\b/.test(lower)) {
     return { from: yesterday };
+  }
+
+  if (/\btoday\b|\bheute\b|\btonight\b|\bheute\s*abend\b/.test(lower)) {
+    return { from: today, to: today };
   }
 
   const weekdays: Array<[RegExp, number]> = [

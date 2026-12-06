@@ -31,7 +31,7 @@ export function lastUserText(recentTurns?: RecentTurn[]): string | undefined {
 /** Prior turn was a read-only calendar answer (briefing, week, conflicts, next-meeting). */
 export function wasBriefingContext(
   recentTurns?: RecentTurn[],
-  opts?: { lastTool?: string | null; lastResultKind?: string | null },
+  opts?: { lastTool?: string | null; lastResultKind?: string | null; now?: Date },
 ): boolean {
   if (
     opts?.lastResultKind === "briefing" ||
@@ -65,7 +65,7 @@ export function wasBriefingContext(
     }
   }
   const lastUser = lastUserText(recentTurns);
-  if (lastUser && wantsDailyBriefing(lastUser)) return true;
+  if (lastUser && opts?.now && wantsDailyBriefing(lastUser, opts.now)) return true;
   return false;
 }
 
@@ -102,7 +102,7 @@ const MONTH_INDEX: Record<string, number> = {
  * Parse a calendar day from casual follow-ups:
  * "5th of december", "december 5", "5.12", "2026-12-05", "monday", "tomorrow".
  */
-export function parseBriefingDateArg(userText: string, now: Date = new Date()): string | null {
+export function parseBriefingDateArg(userText: string, now: Date): string | null {
   const text = normalizeIntentText(userText);
   // übermorgen / day after tomorrow BEFORE morgen (morgen is a substring of übermorgen)
   if (
@@ -224,7 +224,7 @@ export function isAmbiguousPlanChangeAsk(text: string): boolean {
 }
 
 /** Short continuations after a briefing: "and for 5th of december", "what about monday". */
-export function isBriefingDayFollowUp(userText: string, now: Date = new Date()): boolean {
+export function isBriefingDayFollowUp(userText: string, now: Date): boolean {
   const text = normalizeIntentText(userText);
   if (!text || text.length > 100) return false;
   if (isBriefingExcludedFollowUp(text)) return false;
@@ -255,10 +255,10 @@ export function isBriefingDayFollowUp(userText: string, now: Date = new Date()):
 export function resolveBriefingFollowUp(
   userText: string,
   recentTurns: RecentTurn[] | undefined,
-  now: Date = new Date(),
+  now: Date,
   opts?: { lastTool?: string | null; lastResultKind?: string | null },
 ): RegexRoute | null {
-  if (!wasBriefingContext(recentTurns, opts)) return null;
+  if (!wasBriefingContext(recentTurns, { ...opts, now })) return null;
   if (!isBriefingDayFollowUp(userText, now)) return null;
   const slots = extractTemporalSlots(userText, now);
   const date =
@@ -433,7 +433,7 @@ export function resolveRelativeDayFollowUp(
   userText: string,
   recentTurns: RecentTurn[] | undefined,
   lastDate: string | undefined,
-  now: Date = new Date(),
+  now: Date,
   tz = DEFAULT_TZ,
 ): RegexRoute | null {
   const base =

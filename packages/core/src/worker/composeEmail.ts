@@ -13,6 +13,10 @@ import {
 } from "./profile.ts";
 import { detectDraftTone, isDraftRefineRequest } from "./draftReply.ts";
 import {
+  rewriteComposeEmail,
+  type ComposeRewriteInput,
+} from "./composeRewrite.ts";
+import {
   resolvePerson,
   resolvePersonBest,
   type ResolvedPerson,
@@ -43,19 +47,41 @@ export function wantsComposeEmail(text: string): boolean {
   if (/\bsag\b[\s\S]{0,80}\bab\b/i.test(t) || /\b(absagen|streich(?:e|en)?)\b/i.test(t)) {
     return false;
   }
-  // Explicit reply / thread draft / read-about stays draft_reply / read_email
+  // Multi-intent calendar move + tell/email stays with detectMultiDelegate (not compose alone)
   if (
-    /\b(reply|respond|antwort|antworte)\b/i.test(t) ||
+    /\b(move|verschieb|reschedule|push|shift)\b.{0,80}\b(training|workout|session|meeting|termin|physio|squad)\b/i.test(
+      t,
+    ) &&
+    /\b(and|und)\b.{0,40}\b(tell|email|message|schreib|sag|mail)\b/i.test(t)
+  ) {
+    return false;
+  }
+  // Bare calendar verbs / pronoun edits are never compose
+  if (
+    /\b(move|push|shift|reschedule|verschieb(?:en|e)?|schieb(?:e)?)\b/i.test(t) &&
+    /\b(it|that|this|ihn|ihm|es|das|den|die|sie|training|meeting|termin)\b/i.test(t) &&
+    !/\b(tell|email|message|schreib|mail)\b/i.test(t)
+  ) {
+    return false;
+  }
+  // Explicit thread reply / draft-reply / read-about stays draft_reply / read_email.
+  // Do NOT treat content like "tell Tom I'll reply by Friday" as a thread reply.
+  const threadReply =
+    /\b(reply to|respond to|antwort(?:e)? auf|antworte)\b/i.test(t) ||
     /\b(draft|write).{0,40}\b(reply|antwort)\b/i.test(t) ||
-    /\b(draft of|write draft|a draft)\b/i.test(t) ||
-    /\bdraft\b.{0,40}\b(e-?mail|mail)\b/i.test(t) ||
     /\b(to this email|to that email|auf diese mail|auf diese e-?mail|this thread|that thread)\b/i.test(
       t,
-    ) ||
+    );
+  const readAbout =
     /\b(original|that|this|which|what('?s| is)?)\b.{0,40}\b(e-?mail|mail|message)\b/i.test(t) ||
     /\b(e-?mail|mail|message)\s+(is|about|was|from|most|say|says)\b/i.test(t) ||
     /\b(check|open|read|show)\b.{0,20}\b(e-?mail|mail|inbox|message)\b/i.test(t) ||
-    /\bwhat does (the |this |that )?(e-?mail|mail|message)\b/i.test(t)
+    /\bwhat does (the |this |that )?(e-?mail|mail|message)\b/i.test(t);
+  if (
+    threadReply ||
+    readAbout ||
+    /\b(draft of|write draft|a draft)\b/i.test(t) ||
+    (/\bdraft\b.{0,40}\b(e-?mail|mail)\b/i.test(t) && !/\b(note|message)\s+to\b/i.test(t))
   ) {
     return false;
   }
@@ -132,6 +158,17 @@ export function wantsComposeEmail(text: string): boolean {
   ) {
     return true;
   }
+  // “shoot X an email …”, “drop X a line …”, “send X a thank-you …”
+  if (
+    /\b(shoot|drop)\s+[a-zäöü.][\wäöüß.\-]{1,40}\s+(an?\s+)?(e-?mail|mail|line|note|message)\b/i.test(
+      t,
+    ) ||
+    /\bsend\s+[a-zäöü.][\wäöüß.\-]{1,40}\s+a\s+(quick\s+)?(thank[- ]?you|note|message|e-?mail|mail)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -200,6 +237,18 @@ export function isOtherDomainIntent(text: string): boolean {
     return true;
   }
   if (
+    /\b(move|push|shift|reschedule|verschieb(?:en|e)?|schieb(?:e)?|rename|umbenennen)\b/i.test(t)
+  ) {
+    return true;
+  }
+  // Named calendar cancel — not bare “cancel” (compose draft cancel)
+  if (
+    (/\b(cancel|absagen|streich(?:e|en)?)\b/i.test(t) || /\bsag\b[\s\S]{0,80}\bab\b/i.test(t)) &&
+    /\b(meeting|call|termin|event|physio|squad|training|medical|it|that|this|ihn|das|den)\b/i.test(t)
+  ) {
+    return true;
+  }
+  if (
     /\b(brief(?: me)? for|prep(?: me)? for|what should i know about next|was steht als nächstes|nächster termin)\b/i.test(
       t,
     )
@@ -211,6 +260,30 @@ export function isOtherDomainIntent(text: string): boolean {
   ) {
     return true;
   }
+  // Next meeting / free-time / availability / reminders / any clear question
+  if (
+    /\b(next meeting|nächste[rsn]?\s+(meeting|termin)|wann ist mein|when('?s| is) my next)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(free|frei|availability|zeit|slot|open)\b/i.test(t) &&
+    /\b(am|on|at|um|morgen|heute|tomorrow|today|mittwoch|donnerstag|freitag|thursday|wednesday|friday)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(remind(?:er| me)?|ping me|nudge me|don'?t let me forget|erinnere?\s*mich|denk dran)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (/\?/.test(t) && t.split(/\s+/).length >= 3) return true;
   if (/\b(write a draft reply|reply to this|antworte auf diese)\b/i.test(t)) return true;
   return false;
 }
@@ -267,7 +340,7 @@ const ASK_EMAIL_DE = (name: string) =>
 
 /** Words that must never become a recipient name. */
 const NON_RECIPIENT_NAME =
-  /^(e-?mails?|mails?|send|schicken|schick|ask|frag(?:e|en)?|asking|message|ping|schreib(?:e)?|geschrieben|compose|write|the|a|an|eine?|einer?|der|die|das|den|dem|my|mein(?:en|e|em)?|to|für|und|and|about|wegen|zu|ob|nach|that|dass|saying|nachricht|note|short|bitte|please|kannst|schauen)$/i;
+  /^(e-?mails?|mails?|send|schicken|schick|ask|frag(?:e|en)?|asking|message|ping|schreib(?:e)?|geschrieben|compose|write|the|a|an|eine?|einer?|der|die|das|den|dem|my|mein(?:en|e|em)?|to|für|und|and|about|wegen|zu|ob|nach|that|dass|saying|nachricht|note|short|bitte|please|kannst|schauen|morning|afternoon|evening|tonight|vormittag|nachmittag|abend|früh|frueh|today|tomorrow|heute|morgen|move|reschedule|shift|push|invite|block|cancel|absagen|verschieb(?:en|e)?)$/i;
 
 /** Stop-words that appear as false recipient captures ("E-Mail an", "mail to"). */
 const RECIPIENT_STOP_WORDS =
@@ -320,10 +393,87 @@ function profileOf(ctx: AssistantContext): AthleteProfile {
   return ctx.profile ?? DEFAULT_ATHLETE_PROFILE;
 }
 
-export type ComposeRecipientHit = { email: string; name: string };
+export type ComposeRecipientHit = {
+  email: string;
+  name: string;
+  formality?: "du" | "sie";
+  role?: string;
+  fullName?: string;
+};
+
+function formalityFromPerson(p: PersonDoc | undefined): "du" | "sie" | undefined {
+  if (!p) return undefined;
+  if (p.formality === "du" || p.formality === "sie") return p.formality;
+  const role = (p.role ?? "").toLowerCase();
+  if (/\b(physio|coach|trainer)\b/i.test(role)) return "du";
+  if (/\b(manager|sponsor|federation|agent)\b/i.test(role)) return "sie";
+  return undefined;
+}
+
+function hitFromPersonDoc(hit: PersonDoc, email: string): ComposeRecipientHit {
+  return {
+    email,
+    name: firstName(hit.names[0] ?? email, hit.names),
+    formality: formalityFromPerson(hit),
+    role: hit.role,
+    fullName: hit.names.find((n) => n.includes(" ")) ?? hit.names[0],
+  };
+}
 
 function hitFromResolved(p: ResolvedPerson): ComposeRecipientHit {
-  return { email: p.email, name: firstName(p.displayName || p.name, [p.name]) };
+  const people = DEMO_PEOPLE;
+  const match = people.find((x) =>
+    x.emails.some((e) => e.toLowerCase() === p.email.toLowerCase()),
+  );
+  return {
+    email: p.email,
+    name: firstName(p.displayName || p.name, [p.name]),
+    formality: formalityFromPerson(match),
+    role: match?.role,
+    fullName: match?.names.find((n) => n.includes(" ")) ?? p.displayName ?? p.name,
+  };
+}
+
+/** EN dear vs hi; DE greeting display name (Herr Weber for Sie + last name). */
+export function composeRegisterFor(
+  hit: ComposeRecipientHit | null | undefined,
+  langDe: boolean,
+): { register: "dear" | "hi"; formality: "du" | "sie"; recipientName: string; recipientFirst: string } {
+  const first = hit?.name?.trim() || "there";
+  // Enrich from demo contacts when caller only passed a display name.
+  const fromDemo: PersonDoc | undefined =
+    hit?.formality || hit?.role
+      ? undefined
+      : DEMO_PEOPLE.find(
+          (p) =>
+            (hit?.email &&
+              p.emails.some((e) => e.toLowerCase() === hit.email.toLowerCase())) ||
+            p.names.some((n) => n.toLowerCase() === first.toLowerCase()) ||
+            p.names.some((n) => n.toLowerCase().startsWith(first.toLowerCase() + " ")),
+        );
+
+  const role = (hit?.role ?? fromDemo?.role ?? "").toLowerCase();
+  const formality: "du" | "sie" =
+    hit?.formality ??
+    formalityFromPerson(fromDemo) ??
+    (/\b(physio|coach|trainer)\b/i.test(role) ? "du" : "sie");
+  const register: "dear" | "hi" =
+    formality === "du" || /\b(physio|coach|trainer)\b/i.test(role) ? "hi" : "dear";
+
+  let recipientName = first;
+  if (langDe && formality === "sie") {
+    const full =
+      hit?.fullName ??
+      fromDemo?.names.find((n) => n.includes(" ")) ??
+      fromDemo?.names[0] ??
+      "";
+    const parts = full.split(/\s+/).filter(Boolean);
+    const last = parts.length >= 2 ? parts[parts.length - 1]! : "";
+    if (last && !isNameInitial(last)) {
+      recipientName = `Herr ${last.charAt(0).toUpperCase()}${last.slice(1)}`;
+    }
+  }
+  return { register, formality, recipientName, recipientFirst: first };
 }
 
 /** Collect recipient candidates via shared resolvePerson (contacts → mail → attendees). */
@@ -348,7 +498,7 @@ export function findComposeRecipients(
       const email = hit.emails[0];
       if (!email || seen.has(email.toLowerCase())) continue;
       seen.add(email.toLowerCase());
-      out.push({ email, name: firstName(hit.names[0] ?? email, hit.names) });
+      out.push(hitFromPersonDoc(hit, email));
     }
     return out;
   }
@@ -512,6 +662,31 @@ export function collectRecipientCandidates(
         "i",
       ),
     ),
+  );
+  // “shoot Markus an email”, “drop Pia a line”, “send Anna a thank-you”
+  pushRaw(
+    t.match(
+      /\b(?:shoot|drop)\s+([a-zäöü][\wäöüß.\-]{1,40})\s+(?:an?\s+)?(?:e-?mail|mail|line|note|message)\b/i,
+    ),
+  );
+  pushRaw(
+    t.match(
+      /\bsend\s+([a-zäöü][\wäöüß.\-]{1,40})\s+a\s+(?:quick\s+)?(?:thank[- ]?you|note|message|e-?mail|mail)\b/i,
+    ),
+  );
+  // “tell Tom …”, “let Pia know …”, “ask Pia if …” — never “ask if/whether/ob”
+  pushRaw(
+    t.match(
+      /\b(?:tell|inform)\s+(?!me\b|us\b|him\b|her\b|them\b)([a-zäöü][\wäöüß.\-]{1,40})\b/i,
+    ),
+  );
+  pushRaw(
+    t.match(
+      /\bask\s+(?!me\b|us\b|him\b|her\b|them\b|if\b|whether\b|ob\b)([a-zäöü][\wäöüß.\-]{1,40})\b/i,
+    ),
+  );
+  pushRaw(
+    t.match(/\blet\s+(?!me\b|us\b)([a-zäöü][\wäöüß.\-]{1,40})\s+know\b/i),
   );
 
   const cleaned = rawHits
@@ -830,8 +1005,17 @@ function politeRewriteIntent(intent: string, langDe: boolean): string {
   return s.replace(/[?.!]+$/, "") + ".";
 }
 
-/** Short noun-phrase subject — never a pronoun-starting fragment. */
+const SUBJECT_TRAIL_PREP = /^(on|am|at|um|für|for|to|with|mit|about|wegen)$/i;
+const WEEKDAY_WORD =
+  /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i;
+
+/** Short noun-phrase subject — never a pronoun-starting fragment or trailing prep. */
 function subjectFromIntent(intent: string, langDe: boolean): string {
+  const isQuestion =
+    /\?/.test(intent) ||
+    /^(ask(?:ing)?|frag(?:e|en)?)\b/i.test(intent.trim()) ||
+    /\b(ob|whether|if)\b/i.test(intent);
+
   let short = intent
     .replace(/^(ask(?:ing)?(?:\s+him|\s+her)?(?:\s+if|\s+whether)?\s+)/i, "")
     .replace(/^(frag(?:e|en)?(?:\s+ihn|\s+sie)?(?:\s*,?\s*ob)?\s+)/i, "")
@@ -840,6 +1024,7 @@ function subjectFromIntent(intent: string, langDe: boolean): string {
     .replace(/^(about|wegen|zu)\s+/i, "")
     .replace(/^(if|whether)\s+/i, "")
     .replace(/^(to\s+)/i, "")
+    .replace(/[?]+$/g, "")
     .trim();
 
   // "I can't make the squad meeting on Thursday" → "Squad meeting on Thursday"
@@ -849,49 +1034,65 @@ function subjectFromIntent(intent: string, langDe: boolean): string {
     .replace(/^ich\s+am\s+\w+\s+nicht\s+(zum|zur|zu dem|zu der)\s+/i, "")
     .trim();
 
+  // "'re a yes for the spring campaign" / "Reviewed the ApexWear offer, I'm …"
+  short = short
+    .replace(/^'?re\s+a\s+yes\s+for\s+(the\s+)?/i, "")
+    .replace(/^yes\s+for\s+(the\s+)?/i, "")
+    .replace(/,?\s*i'?m\b.*$/i, "")
+    .replace(/\breviewed\b\s+/i, "")
+    .trim();
+
   // Strip leading pronouns / finite verbs (never “Ich am Mittwoch…”, “Er die…”)
   short = short
     .replace(/^(i|we|ich|wir|he|she|they|you|er|sie|du)\s+/i, "")
     .replace(/^(can|could|will|would|hat|hast|habe|kann|kannst|könnte|have|has)\s+/i, "")
     .trim();
 
-  // Drop trailing finite verbs left from subordinate clauses
+  // Drop trailing finite verbs left from subordinate clauses (statements keep object)
   short = short
     .replace(/\s+(habe|hast|hat|ist|bist|kann|kannst|wurde|wird|wirst|gelesen|unterschrieben)\s*$/i, "")
     .trim();
 
   if (langDe) {
-    // "am Mittwoch erst um 16 Uhr" → "Mittwoch erst ab 16 Uhr"
     short = short
       .replace(/^am\s+/i, "")
       .replace(/\berst\s+um\s+/i, "erst ab ")
       .replace(/^(der|die|das|den|dem|ein|eine|einen)\s+/i, "")
       .replace(/\s+(schon|bereits)\s+/i, " ")
       .trim();
-    // Prefer object nouns (Vertrag, Mittwoch, …)
-    const words = short.split(/\s+/).filter(Boolean).slice(0, 5);
-    short = words.join(" ");
-    if (short && !/[?]$/.test(short) && /\b(unterschrieben|hat|frage|vertrag|termin)\b/i.test(intent)) {
-      short = `${short}?`;
-    } else if (short && !/[?]$/.test(short) && words.length <= 3) {
-      // Availability / time subjects stay without forced "?"
-    }
   } else {
-    // Keep a tight noun phrase (≈ 2–5 words); keep “on Thursday” etc.
-    const words = short
-      .replace(/^(the|a|an)\s+/i, "")
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 5);
-    short = words.join(" ");
-    if (/\b(signed|join|available|confirm)\b/i.test(short) && !/[?]$/.test(short)) {
-      short = `${short}?`;
+    short = short.replace(/^(the|a|an)\s+/i, "").trim();
+  }
+
+  // Keep weekday + object; never end on a hanging preposition ("… call on?")
+  const words = short.split(/\s+/).filter(Boolean);
+  let kept = words.slice(0, 6);
+  while (kept.length && SUBJECT_TRAIL_PREP.test(kept[kept.length - 1]!)) {
+    // Prefer extending one more token (weekday) over dropping the prep
+    if (words.length > kept.length && WEEKDAY_WORD.test(words[kept.length]!)) {
+      kept = words.slice(0, kept.length + 1);
+      break;
     }
+    kept.pop();
+  }
+  // If weekday was beyond the window, pull it in
+  if (!kept.some((w) => WEEKDAY_WORD.test(w))) {
+    const wdIdx = words.findIndex((w) => WEEKDAY_WORD.test(w));
+    if (wdIdx >= 0) {
+      const start = Math.max(0, wdIdx - 4);
+      kept = words.slice(start, wdIdx + 1).slice(-6);
+    }
+  }
+  short = kept.join(" ");
+
+  // "?" only when the intent is actually a question — never for statements
+  if (isQuestion && short && !/[?]$/.test(short)) {
+    short = `${short}?`;
   }
 
   // Never allow a pronoun-leading subject
   short = short.replace(/^(ich|er|sie|du|i|he|she|you|we|wir)\b[\s,]*/i, "").trim();
-  short = short.slice(0, 48).trim();
+  short = short.slice(0, 56).trim();
   return short
     ? short.charAt(0).toUpperCase() + short.slice(1)
     : langDe
@@ -906,9 +1107,13 @@ export function buildComposeBody(input: {
   signOff: string;
   baseBody?: string;
   refineIntent?: string;
+  /** Full user utterance — preferred for deterministic rewrite. */
+  utterance?: string;
+  recipientHit?: ComposeRecipientHit | null;
+  recipientAliases?: string[];
 }): { subject: string; body: string } {
-  const subject = subjectFromIntent(input.intent, input.langDe);
   if (input.baseBody?.trim()) {
+    const subject = subjectFromIntent(input.intent, input.langDe);
     let body = input.baseBody.trim();
     const refine = input.refineIntent ?? "";
     const tone = detectDraftTone(refine);
@@ -934,13 +1139,17 @@ export function buildComposeBody(input: {
         .replace(/^Hallo\b/i, "Hi")
         .replace(/^Sehr geehrte\/r\b/i, "Hi")
         .replace(/\bI wanted to kindly check whether\b/gi, "Just wanted to check if")
+        .replace(/\bI was wondering whether\b/gi, "Just wondering if")
         .replace(/\bIch wollte dich freundlich fragen, ob\b/gi, "Kurze Frage —")
         .replace(/\nKind regards,/i, "\nWarmly,")
-        .replace(/\nViele Grüße,/i, "\nLiebe Grüße,");
+        .replace(/\nViele Grüße,/i, "\nLiebe Grüße,")
+        .replace(/\nMit freundlichen Grüßen,/i, "\nLiebe Grüße,");
     } else if (tone === "concise" || /\b(short|shorter|kürzer)\b/i.test(refine)) {
       body = body
         .replace(/\nI hope you are doing well!\n?/i, "\n")
+        .replace(/\nHope you're doing well!\n?/i, "\n")
         .replace(/\nIch hoffe, dir geht.?s gut!\n?/i, "\n")
+        .replace(/\nIch hoffe, es geht Ihnen gut!\n?/i, "\n")
         .replace(/\n{3,}/g, "\n\n")
         .replace(/(\n\n)\s+/g, "$1")
         .trim();
@@ -957,16 +1166,46 @@ export function buildComposeBody(input: {
     return { subject, body: body.trim() };
   }
 
+  const reg = composeRegisterFor(
+    input.recipientHit ?? { email: "", name: input.toName },
+    input.langDe,
+  );
+  const rewriteInput: ComposeRewriteInput = {
+    utterance: (input.utterance ?? input.intent).trim(),
+    recipientName: reg.recipientName,
+    recipientFirst: reg.recipientFirst || input.toName,
+    recipientAliases: input.recipientAliases,
+    langDe: input.langDe,
+    formality: reg.formality,
+    register: reg.register,
+    senderFirst: input.signOff,
+  };
+  const rewritten = rewriteComposeEmail(rewriteInput);
+  if (rewritten.ok) {
+    return { subject: rewritten.subject, body: rewritten.body };
+  }
+
+  // Fallback to legacy templates if rewrite cannot classify.
+  const subject = subjectFromIntent(input.intent, input.langDe);
   const polite = politeRewriteIntent(input.intent, input.langDe);
   if (input.langDe) {
+    const hope =
+      reg.formality === "sie"
+        ? "Ich hoffe, es geht Ihnen gut!"
+        : "Ich hoffe, dir geht's gut!";
+    const close =
+      reg.formality === "sie" ? "Mit freundlichen Grüßen," : "Viele Grüße,";
     return {
       subject,
-      body: `Hallo ${input.toName},\n\nIch hoffe, dir geht's gut! ${polite}\n\nViele Grüße,\n${input.signOff}`,
+      body: `Hallo ${reg.recipientName},\n\n${hope} ${polite}\n\n${close}\n${input.signOff}`,
     };
   }
+  const hope =
+    reg.register === "dear" ? "I hope you are doing well!" : "Hope you're doing well!";
+  const greet = reg.register === "dear" ? "Dear" : "Hi";
   return {
     subject,
-    body: `Dear ${input.toName},\n\nI hope you are doing well! ${polite}\n\nKind regards,\n${input.signOff}`,
+    body: `${greet} ${input.toName},\n\n${hope} ${polite}\n\nKind regards,\n${input.signOff}`,
   };
 }
 
@@ -1288,11 +1527,37 @@ export function runComposeEmail(
     };
   }
 
+  const people: PersonDoc[] = ctx.people?.length ? ctx.people : DEMO_PEOPLE;
+  const personDoc = people.find((p) =>
+    p.emails.some((e) => e.toLowerCase() === resolved.email.toLowerCase()),
+  );
+  const hit: ComposeRecipientHit = {
+    ...resolved,
+    formality: resolved.formality ?? formalityFromPerson(personDoc),
+    role: resolved.role ?? personDoc?.role,
+    fullName:
+      resolved.fullName ??
+      personDoc?.names.find((n) => n.includes(" ")) ??
+      personDoc?.names[0],
+  };
+  const aliases = [
+    ...(personDoc?.names ?? []),
+    "my manager",
+    "mein Manager",
+    "meinem Manager",
+    "meinen Manager",
+    hit.fullName,
+    hit.name,
+  ].filter((x): x is string => Boolean(x));
+
   const built = buildComposeBody({
     toName: resolved.name,
     intent,
     langDe,
     signOff,
+    utterance: userText,
+    recipientHit: hit,
+    recipientAliases: aliases,
   });
   // Always build from current intent — never reuse router/stale body or subject.
   const draft: ComposeDraft = {

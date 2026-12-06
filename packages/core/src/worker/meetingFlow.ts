@@ -204,6 +204,33 @@ export function isMeetingTopicSwitch(text: string): boolean {
   ) {
     return true;
   }
+  // Availability / free-time / next-meeting questions while a draft is open
+  if (
+    /\b(bin ich|am i|habe ich zeit|when am i free|is .{0,40} open|frei)\b/i.test(t) &&
+    /\b(am|on|at|um|mittwoch|donnerstag|freitag|wednesday|thursday|friday|vormittag|nachmittag|morning|afternoon)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(wann ist mein nächste|when('?s| is) my next|nächste[rsn]?\s+(meeting|termin)|next meeting)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  // Long questions usually leave the draft — but slot refine stays in-flow
+  // (“sonst wann am Nachmittag?”, “any other time in the afternoon?”).
+  if (
+    /\?/.test(t) &&
+    t.split(/\s+/).length >= 4 &&
+    !/\b(sonst wann|other time|another time|andere zeit|nachmittags?|vormittags?|afternoon|morning|evening|after\s+\d|ab\s+\d)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
   if (
     /\b(what's urgent|whats urgent|what's on|whats on|was steht heute|daily briefing|recap|verpasst|catch me up)\b/i.test(
       t,
@@ -234,7 +261,7 @@ export function isMeetingFiller(text: string): boolean {
 
 /** Confirm / book-it words that skip optional title/agenda → summary. */
 export function isMeetingConfirmSkip(text: string): boolean {
-  return /^(yes|yep|yeah|y|ja|jo|book it|yes,?\s*book it|confirm|bestätigen|bestaetigen|passt so|buchen|buch(?:e)?(?:\s+(?:es|das))?|nimm(?:\s+das)?|take it)[.!]*$/i.test(
+  return /^(yes|yep|yeah|y|ja|jo|book it|yes,?\s*book it|confirm|bestätigen|bestaetigen|passt so|buchen|buch(?:e)?(?:\s+(?:es|das))?|nimm(?:\s+das)?|take it|looks good|sounds good|ja,?\s*so passt das|yes,?\s*book it|perfekt,?\s*so|sieht gut aus)[.!]*$/i.test(
     text.trim(),
   );
 }
@@ -332,20 +359,32 @@ function formatDayLabel(iso: string, langDe: boolean, now: Date, tz: string): st
   return formatInTz(`${iso}T12:00:00.000Z`, { weekday: "short", day: "numeric", month: "short" }, tz);
 }
 
+const ATTENDEE_STOP =
+  /^(am|on|at|um|für|for|next|nächsten?|tomorrow|today|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|afternoon|morning|evening|nachmittag|vormittag|abend|me|myself|mir|mich|ava)$/i;
+
 function resolvePerson(
   name: string,
   ctx: AssistantContext,
 ): MeetingDraftAttendee {
-  const shared = resolvePersonShared(name, ctx);
-  if (shared && !("candidates" in shared)) {
-    return { name: shared.name, email: shared.email };
+  const cleaned = name
+    .trim()
+    .split(/\s+/)
+    .filter((w) => !ATTENDEE_STOP.test(w))
+    .join(" ")
+    .trim();
+  // Prefer one-word first name ("Anna") before multi-token leftovers ("anna am")
+  const oneWord = cleaned.split(/\s+/)[0] ?? cleaned;
+  for (const tryName of [oneWord, cleaned].filter((n, i, a) => n && a.indexOf(n) === i)) {
+    const shared = resolvePersonShared(tryName, ctx);
+    if (shared && !("candidates" in shared)) {
+      return { name: shared.name, email: shared.email };
+    }
+    // Ambiguous → clarify later; never silently pick candidates[0] (can be Ava)
+    if (shared && "candidates" in shared) {
+      return { name: tryName };
+    }
   }
-  if (shared && "candidates" in shared && shared.candidates[0]) {
-    const c = shared.candidates[0];
-    return { name: c.name, email: c.email };
-  }
-  // Name-only fallback when shared resolver finds nothing
-  return { name };
+  return { name: oneWord || name.trim() };
 }
 
 function constraintFromPartOfDay(
@@ -491,7 +530,7 @@ function slotRangeIso(
   return { start: startDt.toISOString(), end: endDt.toISOString() };
 }
 
-function extractFromUtterance(
+export function extractFromUtterance(
   text: string,
   now: Date,
   tz: string,
@@ -545,10 +584,15 @@ function extractFromUtterance(
     out.blockForSelf = true;
     out.attendees = [];
   } else {
-    const withMatch = lower.match(
-      /\b(?:with|mit)\s+((?:my\s+|mein(?:en|e|em)?\s+)?(?:[a-zäöü]\.\s*)?[a-zäöü][a-zäöüß\-]+(?:\s+(?:[a-zäöü]\.\s*)?[a-zäöü][a-zäöüß\-]+)?)(?=\s+(?:am|on|at|um|tomorrow|today|heute|morgen|für|for|about|wegen|re|übermorgen|next|nächsten?|called|titled|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|afternoon|morning|evening|nachmittag|vormittag|abend)\b|\s*$|,)/i,
-    );
-    if (withMatch?.[1] && !/^(me|myself|mir|mich)$/i.test(withMatch[1])) {
+    // Capture one name token first; stop before am/on/weekdays (never "anna am")
+    const withMatch =
+      lower.match(
+        /\b(?:with|mit)\s+((?:my\s+|mein(?:en|e|em)?\s+)?(?:[a-zäöü]\.\s*)?[a-zäöüß][a-zäöüß\-]+)(?=\s+(?:am|on|at|um|tomorrow|today|heute|morgen|für|for|about|wegen|re|übermorgen|next|nächsten?|called|titled|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|afternoon|morning|evening|nachmittag|vormittag|abend)\b|\s*$|,)/i,
+      ) ??
+      lower.match(
+        /\b(?:with|mit)\s+((?:my\s+|mein(?:en|e|em)?\s+)?(?:[a-zäöü]\.\s*)?[a-zäöüß][a-zäöüß\-]+(?:\s+[a-zäöüß][a-zäöüß\-]+)?)/i,
+      );
+    if (withMatch?.[1] && !/^(me|myself|mir|mich|ava)$/i.test(withMatch[1].trim())) {
       out.attendees = [resolvePerson(withMatch[1].trim(), ctx)];
       out.blockForSelf = false;
     }
@@ -1553,7 +1597,7 @@ function pickOfferedSlotOrdinal(
 }
 
 const AGENDA_SKIP_RE =
-  /^(skip|überspringen|no|nein|confirm|bestätigen|passt|weiter|ok|okay|yes|ja|no agenda|keine agenda|ohne agenda|looks good|passt so|sieht gut aus)[.!?]*$/i;
+  /^(skip|überspringen|no|nein|weiter|no agenda|keine agenda|ohne agenda|none|nichts)[.!?]*$/i;
 
 /** True when the utterance looks like a meeting title, not a time/who answer. */
 function looksLikeTitleAnswer(text: string): boolean {
@@ -1573,7 +1617,7 @@ function looksLikeTitleAnswer(text: string): boolean {
 }
 
 function looksLikeAgendaSkip(text: string): boolean {
-  return /^(no agenda|keine agenda|ohne agenda|skip|überspringen|looks good|passt so|sieht gut aus|none|nichts)[.!?]*$/i.test(
+  return /^(no agenda|keine agenda|ohne agenda|skip|überspringen|none|nichts)[.!?]*$/i.test(
     text.trim(),
   );
 }
@@ -2072,7 +2116,11 @@ export function runMeetingFlow(
     }
 
     if (step === "summary") {
-      if (/^(confirm|yes|ok|okay|bestätigen|passt|ja)[.!?]*$/i.test(lower) || lower === "confirm") {
+      if (
+        isMeetingConfirmSkip(text) ||
+        /^(confirm|yes|ok|okay|bestätigen|passt|ja)[.!?]*$/i.test(lower) ||
+        lower === "confirm"
+      ) {
         const result = confirmCreate(draft, langDe, now, tz);
         stampLog(text, result, result.meetingDraft);
         return result;
