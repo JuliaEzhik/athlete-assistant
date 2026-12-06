@@ -120,15 +120,7 @@ export {
   type UnderstandFewShot,
 } from "./fewShots.ts";
 export { isUnderstandV2Enabled } from "./understandV2.ts";
-export {
-  createRecordedIntentLlm,
-  stripVolatilePrompt,
-  recordingHash,
-  defaultRecordingsDir,
-  type CreateRecordedIntentLlmOpts,
-  type RecordingPayload,
-  type RouteInput as RecordedRouteInput,
-} from "./testing/recordedIntentLlm.ts";
+// recordedIntentLlm stays Node/test-only (node:fs) — do not re-export into the UI barrel.
 export {
   startFollowup,
   applyReplyArrival,
