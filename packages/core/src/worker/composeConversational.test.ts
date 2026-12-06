@@ -104,7 +104,7 @@ describe("compose conversational fallback", () => {
 
     const who = runAssistantTurnSync("to my manager", ctx, { focus });
     expect(who.actionCards.length).toBe(0);
-    expect(who.message.text).toMatch(/What should the email say|Was soll in der Mail/i);
+    expect(who.message.text).toMatch(/What should the email(?: to \w+)? say|Was soll in der Mail/i);
     expect(who.message.text).not.toMatch(/Who should it go to, and what should it say/i);
     expect(who.composeDraft?.to).toMatch(/markus@weber-mgmt\.example/i);
     focus = nextConversationState(focus, who);
@@ -184,7 +184,7 @@ describe("compose always new (never reuse unless asked)", () => {
       runAssistantTurnSync("Write an email", ctx),
     );
     const who = runAssistantTurnSync("to my manager", ctx, { focus });
-    expect(who.message.text).toMatch(/What should the email say/i);
+    expect(who.message.text).toMatch(/What should the email(?: to \w+)? say/i);
     for (const c of who.message.clarifyOptions ?? []) {
       expect(c.value.toLowerCase()).not.toMatch(/sponsor/);
     }
@@ -509,7 +509,7 @@ describe("compose improve-from-testing §2 (tests 6–12)", () => {
     let focus = nextConversationState(undefined, runAssistantTurnSync("Write an email", ctx));
     const who = runAssistantTurnSync("to Anna", ctx, { focus });
     expect(who.composeDraft?.to).toMatch(/anna@clinic\.example/i);
-    expect(who.message.text).toMatch(/What should the email say/i);
+    expect(who.message.text).toMatch(/What should the email(?: to \w+)? say/i);
     focus = nextConversationState(focus, who);
 
     const draft = runAssistantTurnSync("ask her to send me the physio invoice", ctx, { focus });
@@ -560,7 +560,169 @@ describe("compose improve-from-testing §2 (tests 6–12)", () => {
     expect(who.composeDraft?.to).toBeTruthy();
     const labels = (who.message.clarifyOptions ?? []).map((c) => c.label);
     expect(labels.some((l) => /manager/i.test(l))).toBe(false);
-    expect(who.message.text).toMatch(/What should the email say/i);
+    expect(who.message.text).toMatch(/What should the email(?: to \w+)? say/i);
+  });
+});
+
+describe("compose v3 §2 (tests 6–8)", () => {
+  const DE_SHAPES: Array<{ text: string; to: RegExp; bodyNo: RegExp; subjectNo: RegExp }> = [
+    {
+      text: "Schreib eine E-Mail an Markus und frag, ob der Vertrag schon unterschrieben ist",
+      to: /markus@weber-mgmt\.example/i,
+      bodyNo: /\bkannst\b|\bhast\b/i,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Schreib Pia, dass ich am Mittwoch erst um 16 Uhr kann",
+      to: /pia\.hofmann@physio-muc\.example/i,
+      bodyNo: /\bkannst\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Hallo! Schreib Markus, dass ich den Vertrag gelesen habe",
+      to: /markus@weber-mgmt\.example/i,
+      bodyNo: /\bhast\b|\bkannst\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Schreib an meinen Manager und frag, ob er den Sponsor-Termin schon gebucht hat",
+      to: /markus@weber-mgmt\.example/i,
+      bodyNo: /\ber\b.*\bhat\b/i,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Mail an Markus wegen dem Vertrag",
+      to: /markus@weber-mgmt\.example/i,
+      bodyNo: /\bkannst\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Schreib Anna, dass ich den Physio-Termin verschieben muss",
+      to: /anna@clinic\.example/i,
+      bodyNo: /\bkannst\b|\bmusst\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "E-Mail an Pia und frag ob der Termin noch frei ist",
+      to: /pia\.hofmann@physio-muc\.example/i,
+      bodyNo: /^Dear T\./,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Schreib Markus: ich habe den Vertrag gelesen",
+      to: /markus@weber-mgmt\.example/i,
+      bodyNo: /\bhast\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Schreib an meinen Manager: ob der Vertrag unterschrieben ist",
+      to: /markus@weber-mgmt\.example/i,
+      bodyNo: /\bkannst\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Schreib eine Mail an Anna und frag, ob sie am Freitag Zeit hat",
+      to: /anna@clinic\.example/i,
+      bodyNo: /\bsie\b.*\bhat\b/i,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Mail an Pia wegen Mittwoch 16 Uhr",
+      to: /pia\.hofmann@physio-muc\.example/i,
+      bodyNo: /\bkannst\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+    {
+      text: "Schreib Markus, dass ich am Freitag nicht kann",
+      to: /markus@weber-mgmt\.example/i,
+      bodyNo: /\bkannst\b/,
+      subjectNo: /^(Ich|Er|Sie)\b/,
+    },
+  ];
+
+  function seedCtx() {
+    const seed = generateSeed({ anchor: NOW });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    return {
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      events,
+      conflicts: detectConflicts(events),
+      now: NOW,
+      timeZone: "Europe/Berlin" as const,
+    };
+  }
+
+  it("6) DE compose shapes → correct to; no kannst/hast for ich; subject not Ich/Er/Sie", () => {
+    const ctx = seedCtx();
+    for (const row of DE_SHAPES) {
+      const out = runAssistantTurnSync(row.text, ctx);
+      expect(out.toolUsed, row.text).toBe("compose_email");
+      expect(out.actionCards.some((c) => c.type === "send_email"), row.text).toBe(true);
+      const card = out.actionCards.find((c) => c.type === "send_email")!;
+      expect(String(card.payload.to), row.text).toMatch(row.to);
+      const body = String(card.payload.body);
+      const subject = String(card.payload.subject);
+      // ich-clauses must not be rewritten to 2nd person
+      if (/\bdass ich\b|\bich habe\b|\bich am\b/i.test(row.text)) {
+        expect(body, row.text).not.toMatch(/\bkannst\b|\bhast\b|\bmusst\b/i);
+        expect(body, row.text).toMatch(/\bich\b/i);
+      }
+      expect(subject, row.text).not.toMatch(row.subjectNo);
+    }
+  });
+
+  it("7) write to T. Berger / mail an Pia → no card; asks for content", () => {
+    for (const text of ["write to T. Berger", "mail an Pia"]) {
+      const out = runAssistantTurnSync(text, seedCtx());
+      expect(out.toolUsed, text).toBe("compose_email");
+      expect(out.actionCards.length, text).toBe(0);
+      expect(out.message.text, text).toMatch(
+        /What should the email to |Was soll in der Mail an /i,
+      );
+      expect(out.message.text, text).not.toMatch(/Draft ready|Entwurf an/i);
+      expect(out.message.text, text).not.toMatch(/T\.\./);
+    }
+  });
+
+  it("8) every send_email body has a capitalised finite-verb sentence after the greeting", async () => {
+    const { buildComposeBody } = await import("./composeEmail.ts");
+    const samples = [
+      "Schreib Markus, dass ich den Vertrag gelesen habe",
+      "Schreib Pia, dass ich am Mittwoch erst um 16 Uhr kann",
+      "Schreib eine E-Mail an Markus und frag, ob der Vertrag schon unterschrieben ist",
+      "write to Markus that I can't make the squad meeting on Thursday",
+    ];
+    for (const text of samples) {
+      const out = runAssistantTurnSync(text, seedCtx());
+      const body = String(out.actionCards[0]?.payload.body ?? "");
+      expect(body, text).toBeTruthy();
+      // After greeting line, find a sentence that starts with a capital and contains a finite verb
+      const afterGreet = body.replace(/^Hallo[^\n]*\n+|Dear[^\n]*\n+/i, "").trim();
+      const sentences = afterGreet
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 8 && !/^(Ich hoffe|I hope|Viele Grüße|Kind regards|Liebe Grüße)/i.test(s));
+      expect(sentences.length, text).toBeGreaterThan(0);
+      const hit = sentences.find(
+        (s) =>
+          /^[A-ZÄÖÜ]/.test(s) &&
+          /\b(habe|hast|hat|kann|kannst|ist|bist|muss|will|wollte|wanted|can't|cannot|check|fragen|frage)\b/i.test(
+            s,
+          ),
+      );
+      expect(hit, `${text} → ${afterGreet}`).toBeTruthy();
+    }
+    // Property: buildComposeBody always capitalises the content sentence
+    const built = buildComposeBody({
+      toName: "Pia",
+      intent: "ich am Mittwoch erst um 16 Uhr kann",
+      langDe: true,
+      signOff: "Ava",
+    });
+    expect(built.body).toMatch(/Ich kann am Mittwoch erst um 16 Uhr/i);
+    expect(built.body).not.toMatch(/\bkannst\b/i);
+    expect(built.subject).not.toMatch(/^Ich\b/i);
   });
 });
 

@@ -225,6 +225,7 @@ function liveCtx(
       { names: ["Anna"], emails: ["anna@example.com"], facts: [] },
       { names: ["Markus", "Markus Weber"], emails: ["markus@weber-mgmt.example"], facts: [] },
       { names: ["T. Berger", "Berger", "Tom Berger"], emails: ["tom@apexwear.example"], facts: [] },
+      { names: ["Pia", "Pia Hofmann"], emails: ["pia.hofmann@physio-muc.example"], facts: [] },
     ],
     profile: {
       name: "Ava Lindgren",
@@ -490,5 +491,127 @@ describe("meeting flow improve v2 §3 (tests 13–19)", () => {
       expect(s >= "12:00", `slot ${s} vs afternoon`).toBe(true);
       expect(s >= floor.slice(0, 5) || s >= "12:00", `slot ${s} vs floor ${floor}`).toBe(true);
     }
+  });
+});
+
+describe("meeting flow v3 §5 (tests 14–17)", () => {
+  it("14) ordinals EN/DE (last, letzte, third, dritte, the 16:30 one) pick the right slot", () => {
+    const c = liveCtx();
+    const booking = runAssistantTurnSync(
+      "book a 45 minute call with Markus on Thursday afternoon",
+      c,
+    );
+    const offered = booking.meetingDraft?.offeredSlots ?? [];
+    expect(offered.length).toBeGreaterThanOrEqual(2);
+    let focus = nextConversationState(undefined, booking);
+
+    const cases: Array<{ text: string; expectIdx: number | "clock" }> = [
+      { text: "the last one", expectIdx: offered.length - 1 },
+      { text: "die letzte", expectIdx: offered.length - 1 },
+      { text: "the third one", expectIdx: Math.min(2, offered.length - 1) },
+      { text: "die dritte", expectIdx: Math.min(2, offered.length - 1) },
+    ];
+    for (const row of cases) {
+      const out = runAssistantTurnSync(row.text, c, {
+        focus: {
+          ...focus,
+          meetingDraft: {
+            ...(focus.meetingDraft as MeetingDraft),
+            start: undefined,
+            step: "time",
+            offeredSlots: offered,
+          },
+        },
+      });
+      const want =
+        typeof row.expectIdx === "number" ? offered[row.expectIdx] : offered[0];
+      expect(out.meetingDraft?.start, row.text).toBe(want);
+    }
+
+    // Clock match against an offered slot
+    const clockSlot = offered.find((s) => s >= "15:00") ?? offered[offered.length - 1]!;
+    const clockOut = runAssistantTurnSync(`the ${clockSlot} one`, c, {
+      focus: {
+        ...focus,
+        meetingDraft: {
+          ...(focus.meetingDraft as MeetingDraft),
+          start: undefined,
+          step: "time",
+          offeredSlots: offered,
+        },
+      },
+    });
+    expect(clockOut.meetingDraft?.start).toBe(clockSlot);
+  });
+
+  it("15) DE booking family → guided flow with day/daypart/duration/attendee", () => {
+    const phrases = [
+      "Plan ein 30-minütiges Gespräch mit Pia am Donnerstagvormittag",
+      "Leg einen Termin mit Anna am Freitagnachmittag an",
+      "Vereinbar ein Treffen mit Markus am Mittwochvormittag",
+    ];
+    for (const phrase of phrases) {
+      const out = runAssistantTurnSync(phrase, liveCtx());
+      expect(out.meetingDraft?.status, phrase).toBe("collecting");
+      expect(out.meetingDraft, phrase).toBeTruthy();
+      expect(out.toolUsed, phrase).not.toBe("daily_briefing");
+      expect(out.message.text, phrase).not.toMatch(/What's urgent|Was steht heute/i);
+      if (/Donnerstag|donnerstag/i.test(phrase)) {
+        expect(out.meetingDraft?.date, phrase).toBe("2026-12-10");
+        expect(out.meetingDraft?.partOfDay, phrase).toBe("morning");
+      }
+      if (/30-minütig/i.test(phrase)) {
+        expect(out.meetingDraft?.durationMinutes, phrase).toBe(30);
+      }
+      if (/Pia/i.test(phrase)) {
+        expect(
+          out.meetingDraft?.attendees.some((a) => /pia/i.test(a.name)),
+          phrase,
+        ).toBe(true);
+      }
+      if (/Anna/i.test(phrase)) {
+        expect(
+          out.meetingDraft?.attendees.some((a) => /anna/i.test(a.name)),
+          phrase,
+        ).toBe(true);
+      }
+      if (/Markus/i.test(phrase)) {
+        expect(
+          out.meetingDraft?.attendees.some((a) => /markus/i.test(a.name)),
+          phrase,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("16) no two consecutive identical meeting-flow replies", () => {
+    const c = liveCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync(
+        "set up a 1 hour meeting with Anna on Friday afternoon",
+        c,
+      ),
+    );
+    expect(focus.meetingDraft?.step).toBe("time");
+    const replies: string[] = [];
+    for (const ans of ["the last one", "Rehab check", "no agenda", "looks good"]) {
+      const out = runAssistantTurnSync(ans, c, { focus });
+      replies.push(out.message.text);
+      focus = nextConversationState(focus, out);
+    }
+    for (let i = 1; i < replies.length; i++) {
+      expect(replies[i], `reply ${i} vs ${i - 1}`).not.toBe(replies[i - 1]);
+    }
+  });
+
+  it("17) push the selection committee to 11 → update_event Wed 9 Dec 11:00", () => {
+    const out = runAssistantTurnSync("push the selection committee to 11", liveCtx());
+    const card = out.actionCards.find((c) => c.type === "update_event");
+    expect(card).toBeTruthy();
+    expect(String(card?.payload.newStart ?? card?.payload.start ?? "")).toMatch(
+      /2026-12-09T11:00/,
+    );
+    expect(String(card?.title ?? card?.payload.title ?? "")).toMatch(/Selection committee/i);
   });
 });

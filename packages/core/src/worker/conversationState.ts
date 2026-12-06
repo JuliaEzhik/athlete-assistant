@@ -49,6 +49,7 @@ export function nextConversationState(
     | "composeDraft"
     | "lastSentEmail"
     | "reminders"
+    | "openReplyDraft"
   >,
   opts?: {
     pinnedMessageId?: string;
@@ -194,6 +195,15 @@ export function nextConversationState(
         ? result.reminders
         : prev?.reminders;
 
+  const openReplyDraft =
+    result.openReplyDraft === null
+      ? undefined
+      : result.openReplyDraft !== undefined
+        ? result.openReplyDraft
+        : tool === "draft_reply"
+          ? prev?.openReplyDraft
+          : undefined;
+
   return {
     focusedMessageId,
     focusedEventId,
@@ -217,5 +227,6 @@ export function nextConversationState(
     ...(composeDraft !== undefined ? { composeDraft } : { composeDraft: undefined }),
     ...(lastSentEmail !== undefined ? { lastSentEmail } : { lastSentEmail: undefined }),
     ...(reminders !== undefined ? { reminders } : {}),
+    ...(openReplyDraft !== undefined ? { openReplyDraft } : { openReplyDraft: undefined }),
   };
 }

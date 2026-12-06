@@ -83,10 +83,41 @@ export function isDraftRefineRequest(text?: string): boolean {
     /\b(make (it|this|the draft)|rewrite|rephrase|reword|adjust|tweak|change|soften|harden|tone|wording|sound|sounds|feels|feeling|too (blunt|harsh|cold|stiff|long|short|formal|casual|soft)|a bit |bit more|bit less|can you|could you|please)\b/i.test(
       t,
     ) ||
-    /^(nicer|softer|warmer|cooler|tighter|gentler|harsher|better|again|shorter|kürzer|formal|concise)\b/i.test(
+    /\b(warmer|friendlier|shorter|more formal|wärmer|freundlicher|kürzer|förmlicher)\b/i.test(t) ||
+    /^(nicer|softer|warmer|wärmer|cooler|tighter|gentler|harsher|better|again|shorter|kürzer|formal|förmlicher|freundlicher|concise)\b/i.test(
       t,
     )
   );
+}
+
+/** Detect thread language from subject/body (reply should match the thread). */
+export function detectThreadLang(text: string): "de" | "en" {
+  const t = text.slice(0, 2000);
+  const deHits = (
+    t.match(
+      /\b(der|die|das|und|ich|bitte|welche|was|wie|für|nicht|einen|eine|termin|frist|antwort|betreff|soll|zeig|meine|woche|danke|liegt|haben|habe|ausfüllen|fragebogen|nominierung|grüße|freundlichen)\b/gi,
+    ) ?? []
+  ).length;
+  const enHits = (
+    t.match(
+      /\b(the|and|please|which|what|how|for|not|meeting|deadline|reply|subject|should|show|my|week|thanks|have|fill|questionnaire|regards)\b/gi,
+    ) ?? []
+  ).length;
+  return deHits > enHits ? "de" : "en";
+}
+
+/** Core sentences in a draft body (excludes greeting + sign-off). */
+export function draftCoreSentenceCount(body: string): number {
+  const stripped = body
+    .replace(/^(hi|hello|dear|hallo|liebe)[^\n]*,?\s*/i, "")
+    .replace(/\n*(best|thanks|thank you|warmly|kind regards|best regards|viele grüße|liebe grüße|mit freundlichen grüßen),?\n[\s\S]*$/i, "")
+    .trim();
+  if (!stripped) return 0;
+  const sentences = stripped
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  return Math.max(1, sentences.length);
 }
 
 /**
@@ -105,8 +136,8 @@ export function detectDraftTone(intent?: string): DraftTone {
   }
 
   if (
-    /\b(formal|formally|oficial|offiziell|steifer|steifer|court(esy)?)\b/.test(t) ||
-    /\btoo casual\b|\bless casual\b|\bmore official\b/.test(t)
+    /\b(formal|formally|oficial|offiziell|förmlicher|steifer|court(esy)?)\b/.test(t) ||
+    /\btoo casual\b|\bless casual\b|\bmore official\b|\bmore formal\b/.test(t)
   ) {
     return "formal";
   }
@@ -126,10 +157,10 @@ export function detectDraftTone(intent?: string): DraftTone {
   }
 
   if (
-    /\b(friendly|friendlier|warm(er)?|kind(er)?|soft(er)?|gentle(r)?|nice(r)?|herzlich|sympath)\b/.test(
+    /\b(friendly|friendlier|warm(er)?|wärmer|kind(er)?|soft(er)?|gentle(r)?|nice(r)?|herzlich|sympath|freundlicher)\b/.test(
       t,
     ) ||
-    /\btoo (cold|harsh|blunt|sharp)\b|\bsoften\b|\blighten\b/.test(t)
+    /\btoo (cold|harsh|blunt|sharp)\b|\bsoften\b|\blighten\b|\ba bit warmer\b/.test(t)
   ) {
     return "friendly";
   }
@@ -199,7 +230,13 @@ function applyTone(body: string, tone: DraftTone, signOff: string): string {
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
-    const core = lines.slice(0, 3).join("\n");
+    // Prefer a single core sentence when shortening.
+    const joined = lines.join(" ");
+    const sentences = joined
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const core = (sentences[0] ?? lines[0] ?? stripped).trim();
     return `${core}\n\nBest,\n${signOff}`;
   }
 
@@ -272,14 +309,23 @@ export function draftReply(input: DraftReplyInput): DraftDoc {
   const profile = input.profile ?? DEFAULT_ATHLETE_PROFILE;
   const message = input.message;
   const text = `${message.subject}\n${message.snippet}\n${input.body ?? ""}`;
+  const threadLang = detectThreadLang(text);
+  const de = threadLang === "de";
   const greetName = replyGreetingName(message, input.body);
-  const hi = greetName ? `Hi ${greetName},` : "Hi,";
+  const hi = de
+    ? greetName
+      ? `Hallo ${greetName},`
+      : "Hallo,"
+    : greetName
+      ? `Hi ${greetName},`
+      : "Hi,";
   const intent = (input.intent ?? "").toLowerCase();
   const signOff = profile.name.split(" ")[0] ?? profile.name;
+  const signBlock = de ? `Viele Grüße,\n${signOff}` : `Best,\n${signOff}`;
   let tone = detectDraftTone(intent);
   // Existing draft + vague refine (“softer”, “nicer please”) → polite/friendly default
   if (input.baseBody?.trim() && tone === "default" && isDraftRefineRequest(intent)) {
-    tone = /\b(soft|nice|gentle|warm|kind|harsh|blunt|cold)\b/.test(intent)
+    tone = /\b(soft|nice|gentle|warm|wärm|kind|harsh|blunt|cold|freund)\b/i.test(intent)
       ? "friendly"
       : "natural";
   }
@@ -299,33 +345,55 @@ export function draftReply(input: DraftReplyInput): DraftDoc {
     intent.includes("accept")
   ) {
     if (intent.includes("declin") || /\b(can't|cannot|no thanks)\b/.test(intent)) {
-      body = `${hi}\n\nThanks for reaching out — I can't take this on right now with training load. Happy to revisit after the next block.\n\nBest,\n${signOff}`;
+      body = de
+        ? `${hi}\n\nDanke für die Anfrage — aktuell passt das mit dem Trainingspensum nicht. Gerne später nochmal.\n\n${signBlock}`
+        : `${hi}\n\nThanks for reaching out — I can't take this on right now with training load. Happy to revisit after the next block.\n\n${signBlock}`;
     } else if (/yes\/no|campaign|interested|slot goes/i.test(text) || intent.includes("accept")) {
-      // Campaign yes/no — interested body; never “send the final details”
-      const thanks = greetName ? `Thanks ${greetName}` : "Thanks";
-      body = `${hi}\n\n${thanks} — I'm interested; ${profile.managerName} will confirm details by Friday.\n\nBest,\n${signOff}`;
+      const thanks = greetName
+        ? de
+          ? `Danke ${greetName}`
+          : `Thanks ${greetName}`
+        : de
+          ? "Danke"
+          : "Thanks";
+      body = de
+        ? `${hi}\n\n${thanks} — ich bin interessiert; ${profile.managerName} bestätigt die Details bis Freitag.\n\n${signBlock}`
+        : `${hi}\n\n${thanks} — I'm interested; ${profile.managerName} will confirm details by Friday.\n\n${signBlock}`;
     } else {
-      body = `${hi}\n\nThanks — that works on my side. I'll confirm shortly.\n\nBest,\n${signOff}`;
+      body = de
+        ? `${hi}\n\nDanke — das passt bei mir. Ich bestätige gleich.\n\n${signBlock}`
+        : `${hi}\n\nThanks — that works on my side. I'll confirm shortly.\n\n${signBlock}`;
     }
   } else if (/interview|media|feature/i.test(text)) {
-    body = `${hi}\n\nThanks for the request. I'm looping in my manager (${profile.managerName}) to find a slot that doesn't hit training.\n\nBest,\n${signOff}`;
-  } else if (/contract|agreement|clause/i.test(text)) {
-    body = `${hi}\n\nReceived — ${profile.managerName} will review and come back with redlines.\n\nBest,\n${signOff}`;
+    body = de
+      ? `${hi}\n\nDanke für die Anfrage. Ich hole meinen Manager (${profile.managerName}) dazu, damit wir einen Slot finden, der nicht ins Training fällt.\n\n${signBlock}`
+      : `${hi}\n\nThanks for the request. I'm looping in my manager (${profile.managerName}) to find a slot that doesn't hit training.\n\n${signBlock}`;
+  } else if (/contract|agreement|clause|vertrag/i.test(text)) {
+    body = de
+      ? `${hi}\n\nErhalten — ${profile.managerName} prüft das und meldet sich mit Anmerkungen.\n\n${signBlock}`
+      : `${hi}\n\nReceived — ${profile.managerName} will review and come back with redlines.\n\n${signBlock}`;
   } else if (/lunch\?|sunday|family/i.test(text)) {
-    body = `Hi — yes, Sunday lunch works. See you then.\n\n${signOff}`;
-  } else if (/priorit|apexwear|physio invoice|travel form|weekly priorities/i.test(text)) {
-    // Markus priorities-style: acknowledge concrete asks from the mail
+    body = de
+      ? `Hallo — ja, Sonntagsmittagessen passt. Bis dann.\n\n${signOff}`
+      : `Hi — yes, Sunday lunch works. See you then.\n\n${signOff}`;
+  } else if (
+    /priorit|apexwear|physio invoice|travel form|weekly priorities|fragebogen|nominier/i.test(text)
+  ) {
     const bits: string[] = [];
-    if (/apexwear/i.test(text)) bits.push("ApexWear answer today");
-    if (/physio|invoice|rechnung/i.test(text)) bits.push("physio invoice");
-    if (/travel|reise/i.test(text)) bits.push("travel form by Wed");
+    if (/apexwear/i.test(text)) bits.push(de ? "ApexWear-Antwort heute" : "ApexWear answer today");
+    if (/physio|invoice|rechnung/i.test(text)) bits.push(de ? "Physio-Rechnung" : "physio invoice");
+    if (/travel|reise/i.test(text)) bits.push(de ? "Reiseformular bis Mi" : "travel form by Wed");
+    if (/fragebogen|nominier/i.test(text)) {
+      bits.push(de ? "Nominierungsfragebogen bis Montag" : "selection questionnaire by Monday");
+    }
     const listed =
       bits.length >= 2
-        ? bits.join(", ").replace(/, ([^,]+)$/, " and $1")
-        : bits[0] ?? "the open items";
-    body = `${hi}\n\nThanks — on it: ${listed}.\n\nBest,\n${signOff}`;
+        ? bits.join(", ").replace(/, ([^,]+)$/, de ? " und $1" : " and $1")
+        : bits[0] ?? (de ? "die offenen Punkte" : "the open items");
+    body = de
+      ? `${hi}\n\nDanke — ich kümmere mich um: ${listed}.\n\n${signBlock}`
+      : `${hi}\n\nThanks — on it: ${listed}.\n\n${signBlock}`;
   } else {
-    // Draft from listed asks / bullets / questions in the email when no intent given
     const askLines = text
       .split(/\n+/)
       .map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim())
@@ -335,13 +403,17 @@ export function draftReply(input: DraftReplyInput): DraftDoc {
           l.length < 120 &&
           (/[?？]$/.test(l) ||
             /\b(please|bitte|need|deadline|by |bis )\b/i.test(l) ||
-            /^(confirm|send|reply|check|answer)/i.test(l)),
+            /^(confirm|send|reply|check|answer|ausfüll)/i.test(l)),
       )
       .slice(0, 3);
     if (askLines.length >= 2) {
-      body = `${hi}\n\nThanks — on it: ${askLines.map((l) => l.replace(/\?$/, "")).join("; ")}.\n\nBest,\n${signOff}`;
+      body = de
+        ? `${hi}\n\nDanke — ich kümmere mich um: ${askLines.map((l) => l.replace(/\?$/, "")).join("; ")}.\n\n${signBlock}`
+        : `${hi}\n\nThanks — on it: ${askLines.map((l) => l.replace(/\?$/, "")).join("; ")}.\n\n${signBlock}`;
     } else {
-      body = `${hi}\n\nThanks for the note — I'll come back shortly.\n\nBest,\n${signOff}`;
+      body = de
+        ? `${hi}\n\nDanke für die Nachricht — ich melde mich gleich.\n\n${signBlock}`
+        : `${hi}\n\nThanks for the note — I'll come back shortly.\n\n${signBlock}`;
     }
   }
 

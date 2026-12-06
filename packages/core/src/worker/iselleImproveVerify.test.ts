@@ -119,7 +119,8 @@ describe("improve from testing §§7,9,10,11", () => {
     expect(a.when).toMatch(/2026-12-08T10:00/);
     const b = parseReminderSlots("remind me every Monday to send Markus my training plan", ANCHOR);
     expect(b.text).toMatch(/Send Markus my training plan/i);
-    expect(b.when).toMatch(/Every Monday/i);
+    // Canonical recurrence (label localised at card time)
+    expect(b.when).toMatch(/Every Monday|RRULE:FREQ=WEEKLY;BYDAY=MO/i);
     const c = parseReminderSlots("Erinnere mich morgen um 9 an den Fragebogen", ANCHOR);
     expect(c.text).toMatch(/Fragebogen/i);
     expect(c.when).toMatch(/2026-12-08T09:00/);

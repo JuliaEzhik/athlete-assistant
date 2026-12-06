@@ -44,6 +44,22 @@ describe("chat session persistence shape", () => {
     expect(parsed.sessions[0]!.turns).toHaveLength(1);
   });
 
+  it("reminder approve/cancel mutates conversationState.reminders shape", () => {
+    // Mirrors AssistantChat onApprove create_reminder / cancel_reminder
+    type Rem = { id: string; text: string; when: string };
+    let reminders: Rem[] = [];
+    const approveCreate = (payload: { text: string; when: string }) => {
+      reminders = [...reminders, { id: "rem_1", text: payload.text, when: payload.when }];
+    };
+    const approveCancel = (reminderId: string) => {
+      reminders = reminders.filter((r) => r.id !== reminderId);
+    };
+    approveCreate({ text: "Stretch", when: "2026-12-07T18:00" });
+    expect(reminders).toHaveLength(1);
+    approveCancel("rem_1");
+    expect(reminders).toHaveLength(0);
+  });
+
   it("clears stale composeDraft body when no proposed send_email card", () => {
     const session = {
       id: "chat_1",

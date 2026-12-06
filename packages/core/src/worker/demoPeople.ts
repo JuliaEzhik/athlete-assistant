@@ -28,7 +28,7 @@ export const DEMO_PEOPLE: PersonDoc[] = [
     lastContactAt: "2026-12-02T09:00:00.000Z",
   },
   {
-    names: ["T. Berger", "Berger", "ApexWear"],
+    names: ["Tom Berger", "Tom", "T. Berger", "Berger", "ApexWear"],
     emails: ["t.berger@apexwear.example"],
     role: "sponsor contact",
     org: "ApexWear",
@@ -41,6 +41,14 @@ export const DEMO_PEOPLE: PersonDoc[] = [
     role: "sponsor",
     org: "Nike",
     facts: [],
+  },
+  {
+    names: ["Pia", "Pia Hofmann"],
+    emails: ["pia.hofmann@physio-muc.example"],
+    role: "physio",
+    org: "Physio MUC",
+    facts: [],
+    lastContactAt: "2026-12-01T11:00:00.000Z",
   },
 ];
 

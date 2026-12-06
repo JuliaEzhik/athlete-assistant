@@ -33,6 +33,7 @@ export interface SpecialistResult {
   pendingTrackReply?: AssistantTurnResult["pendingTrackReply"];
   replyWatches?: AssistantTurnResult["replyWatches"];
   composeDraft?: AssistantTurnResult["composeDraft"];
+  openReplyDraft?: AssistantTurnResult["openReplyDraft"];
   /** Extra structured bits for Iselle to compose. */
   meta?: Record<string, unknown>;
 }

@@ -124,8 +124,18 @@ export function wantsNextMeetingBrief(text: string): boolean {
   const t = text
     .trim()
     .toLowerCase()
-    .replace(/[’']/g, "'");
+    .replace(/[’']/g, "'")
+    .replace(/^(good\s+)?(morning|evening|afternoon|hi|hello|hey|hallo|moin)[,!—\s-]*/i, "");
   if (!t) return false;
+
+  // "what's my first meeting tomorrow?", "erstes Meeting morgen"
+  if (
+    /\b(first|erstes?|nächste[rsn]?)\b/.test(t) &&
+    /\b(meeting|call|termin|event)\b/.test(t) &&
+    /\b(tomorrow|morgen)\b/.test(t)
+  ) {
+    return true;
+  }
 
   // "brief me for my next meeting", "prep me for the next call"
   if (
@@ -234,14 +244,14 @@ function orgBrandFromAddress(raw: string, lang: "de" | "en" = "en"): string {
   return lang === "de" ? `${brand}-Büro` : `${brand} office`;
 }
 
+/** Nominative label for Who section (“das Verbandsbüro”). */
 function attendeeLabel(raw: string, lang: "de" | "en" = "en"): string {
   const v = raw.trim();
   if (!v) return v;
   if (isRoleMailbox(v)) {
     const org = orgBrandFromAddress(v, lang);
-    // Keep article so "with the Federation office" / "mit dem Verbandsbüro" read cleanly.
     if (lang === "de") {
-      return /^dem\s/i.test(org) ? org : `dem ${org}`;
+      return /^das\s/i.test(org) ? org : `das ${org}`;
     }
     return /^the\s/i.test(org) ? org : `the ${org}`;
   }
@@ -250,6 +260,13 @@ function attendeeLabel(raw: string, lang: "de" | "en" = "en"): string {
     return local.replace(/[._]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
   return v;
+}
+
+/** Dative for “mit dem Verbandsbüro”. */
+function attendeeLabelMit(raw: string, lang: "de" | "en" = "en"): string {
+  const nom = attendeeLabel(raw, lang);
+  if (lang === "de") return nom.replace(/^das\s/i, "dem ");
+  return nom;
 }
 
 export function formatAttendees(
@@ -268,6 +285,21 @@ export function formatAttendees(
     .map((x) => attendeeLabel(x, lang));
   const uniq = [...new Set(names)];
   return uniq.join(", ");
+}
+
+function formatAttendeesMit(
+  event: BriefEvent,
+  selfHints: string[] = DEFAULT_SELF_HINTS,
+  lang: "de" | "en" = "en",
+): string {
+  if (isSelfOnlyBlock(event, selfHints)) {
+    return formatAttendees(event, selfHints, lang);
+  }
+  const names = [...(event.attendees ?? []), event.organizer]
+    .filter((x): x is string => Boolean(x))
+    .filter((x) => !isSelfIdentity(x, selfHints))
+    .map((x) => attendeeLabelMit(x, lang));
+  return [...new Set(names)].join(", ");
 }
 
 /** Event description/notes only. Undefined when empty — never inferred from mail. */
@@ -408,6 +440,7 @@ export function relatedEmailsForEvent(
   event: BriefEvent,
   briefings: StoredEmailBriefing[],
   limit = 3,
+  lang: "de" | "en" = "en",
 ): RelatedEmail[] {
   const keys = [...(event.attendees ?? []), event.organizer]
     .filter((x): x is string => Boolean(x))
@@ -471,8 +504,12 @@ export function relatedEmailsForEvent(
         id: `similar:${first.messageId}`,
         from: first.from,
         subject: orgish
-          ? `+${similarLeft} similar federation updates`
-          : `+${similarLeft} similar updates`,
+          ? lang === "de"
+            ? `+${similarLeft} ähnliche Verbands-Updates`
+            : `+${similarLeft} similar federation updates`
+          : lang === "de"
+            ? `+${similarLeft} ähnliche Updates`
+            : `+${similarLeft} similar updates`,
         receivedAt: first.receivedAt,
         similarCount: similarLeft,
       });
@@ -584,6 +621,8 @@ export function formatNextMeetingBrief(input: {
   lang: "de" | "en";
   now: Date;
   tz?: string;
+  /** User asked specifically for tomorrow's first meeting. */
+  askedTomorrow?: boolean;
 }): string {
   const tz = input.tz ?? DEFAULT_TZ;
   const de = input.lang === "de";
@@ -599,18 +638,21 @@ export function formatNextMeetingBrief(input: {
   const end = formatTimeInTz(event.end, tz);
   const solo = isSelfOnlyBlock(event);
   const who = formatAttendees(event, DEFAULT_SELF_HINTS, input.lang);
+  const whoMit = formatAttendeesMit(event, DEFAULT_SELF_HINTS, input.lang);
   const notes = eventDescription(event);
   // Lead "about …" only when the calendar description has notes. Never invent
   // a topic from a related email; if no description, the title in the lead is enough.
   // Self-only blocks: label Training (solo); never "with Ava".
-  const whoBit = who
+  const whoBit = whoMit
     ? solo
       ? ` (${who})`
       : de
-        ? ` mit ${who}`
-        : ` with ${who}`
+        ? ` mit ${whoMit}`
+        : ` with ${whoMit}`
     : "";
   const aboutBit = notes ? (de ? `, es geht um ${notes}` : `, about ${notes}`) : "";
+  const askedTomorrow = Boolean(input.askedTomorrow);
+  const eventIsTomorrow = Boolean(input.resolution.nextDayIsTomorrow);
 
   const lines: string[] = [];
   if (ongoing) {
@@ -622,7 +664,13 @@ export function formatNextMeetingBrief(input: {
     );
     lines.push("");
   }
-  if (noneLeftToday && nextDayIsTomorrow) {
+  if (askedTomorrow && !eventIsTomorrow) {
+    lines.push(
+      de
+        ? `Morgen nichts — dein nächstes Meeting ist „${event.title}“ ${day} um ${time}${whoBit}${aboutBit}.`
+        : `Nothing tomorrow — your next meeting is “${event.title}” ${day} at ${time}${whoBit}${aboutBit}.`,
+    );
+  } else if (noneLeftToday && nextDayIsTomorrow) {
     lines.push(
       de
         ? `Heute stehen keine weiteren Meetings an. Dein erstes Meeting morgen ist „${event.title}“ um ${time}${whoBit}${aboutBit}.`
@@ -729,11 +777,21 @@ export function runNextMeetingBrief(input: {
 } {
   const tz = input.tz ?? DEFAULT_TZ;
   const lang = detectBriefLang(input.userText);
+  const askedTomorrow = /\b(tomorrow|morgen)\b/i.test(input.userText);
   const resolution = resolveNextMeeting(input.events, input.now, tz, 7);
   const stored = input.briefings ?? briefingsFromMessages(input.messages ?? []);
   const emails =
-    resolution.kind === "found" ? relatedEmailsForEvent(resolution.event, stored) : [];
-  const text = formatNextMeetingBrief({ resolution, emails, lang, now: input.now, tz });
+    resolution.kind === "found"
+      ? relatedEmailsForEvent(resolution.event, stored, 3, lang)
+      : [];
+  const text = formatNextMeetingBrief({
+    resolution,
+    emails,
+    lang,
+    now: input.now,
+    tz,
+    askedTomorrow,
+  });
   if (resolution.kind === "none") {
     return { text, toolUsed: "prep_next_meeting" };
   }

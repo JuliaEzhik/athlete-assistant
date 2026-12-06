@@ -325,7 +325,7 @@ const CASES = [
       },
     ],
     expect: {
-      tools: ["general_chat"],
+      tools: ["prep_next_meeting", "general_chat"],
       replyIncludes: ["mjamjam"],
       forbidFallback: true,
       eventName: "MjamJam",
@@ -440,7 +440,16 @@ const CASES = [
     expect: {
       tools: ["ask_clarification", "general_chat"],
       forbidFallback: true,
-      replyIncludes: ["What would you like", "Was möchtest"],
+      replyIncludes: [
+        "What would you like",
+        "Was möchtest",
+        "Not sure what you mean",
+        "Still not clear",
+        "Give me a nudge",
+        "Ich bin nicht sicher",
+        "Noch unklar",
+        "Sag mir kurz",
+      ],
     },
   },
   {

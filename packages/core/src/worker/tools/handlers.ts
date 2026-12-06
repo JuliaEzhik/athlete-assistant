@@ -9,6 +9,8 @@ import { DEMO_PEOPLE, findPeople } from "../demoPeople.ts";
 import {
   describeDraftTone,
   detectDraftTone,
+  detectThreadLang,
+  draftCoreSentenceCount,
   draftReply,
   isDraftRefineRequest,
 } from "../draftReply.ts";
@@ -28,6 +30,7 @@ import {
   DEFAULT_TZ,
   formatTimeInTz,
   localDateInTz,
+  localPartsInTz,
   nextWeekdayIso,
   zonedLocalToUtc,
 } from "../time.ts";
@@ -74,7 +77,7 @@ import {
   type FormatLang,
 } from "../formatSections.ts";
 import { checkAttendeeAvailabilityLocal } from "../meetingFlow.ts";
-import { isCancelEventPhrase } from "./regexFallback.ts";
+import { isCancelEventPhrase, isFillerOnlyMessage } from "./regexFallback.ts";
 import { parseEditEventIntent, runEditEvent } from "../editEvent.ts";
 import type {
   AskClarificationArgsT,
@@ -281,13 +284,16 @@ function lastResultEventFromNormalized(
 function scoreEventsByHint(
   events: NormalizedEvent[],
   hint: string,
-  opts?: { dayIso?: string; tz?: string; now?: Date },
+  opts?: { dayIso?: string; tz?: string; now?: Date; allowPast?: boolean },
 ): NormalizedEvent[] {
   const h = hint.toLowerCase().trim();
   if (!h || h === "cancel" || h === "meeting") {
     return [];
   }
   const tz = opts?.tz ?? DEFAULT_TZ;
+  const now = opts?.now ?? new Date();
+  const nowMs = now.getTime();
+  const allowPast = opts?.allowPast === true;
   const tokens = h.split(/[^a-z0-9äöüß]+/).filter((t) => t.length >= 3);
   const scored = events
     .filter((e) => e.status !== "cancelled")
@@ -312,53 +318,100 @@ function scoreEventsByHint(
           titleHit = true;
         }
       }
-      // Day only boosts real title/attendee hits — never match by day alone.
-      if (titleHit && opts?.dayIso) {
-        const day = localDateInTz(new Date(e.start), tz);
-        if (day === opts.dayIso) score += 8;
-        else score -= 4;
+      // Day / upcoming only boost real title/attendee hits — never match by day alone.
+      if (titleHit) {
+        if (opts?.dayIso) {
+          const day = localDateInTz(new Date(e.start), tz);
+          if (day === opts.dayIso) score += 8;
+          else score -= 4;
+        }
+        const endMs = new Date(e.end).getTime();
+        if (!allowPast && endMs < nowMs) {
+          score -= 10;
+        } else if (endMs >= nowMs) {
+          score += 2;
+        }
       }
       return { e, score };
     })
     .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score || a.e.start.localeCompare(b.e.start));
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      // Ties → nearest upcoming start
+      const aStart = new Date(a.e.start).getTime();
+      const bStart = new Date(b.e.start).getTime();
+      const aDist = aStart >= nowMs ? aStart - nowMs : Number.POSITIVE_INFINITY;
+      const bDist = bStart >= nowMs ? bStart - nowMs : Number.POSITIVE_INFINITY;
+      if (aDist !== bDist) return aDist - bDist;
+      return a.e.start.localeCompare(b.e.start);
+    });
   return scored.map((x) => x.e);
 }
 
-/** Day mentioned as the event's current day (“on Wednesday”), not the move target. */
+const WEEKDAY_TOKEN =
+  "today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag";
+
+/** Day mentioned as the event's current day (“on Wednesday” / “friday's”), not the move target. */
 function sourceDayIsoFromText(
   userText: string,
   now: Date,
   tz: string,
 ): string | undefined {
   const lower = userText.toLowerCase();
+  // Possessive / suffix: "friday's", "freitags", "the friday …"
+  const possessive = lower.match(
+    new RegExp(`\\b(?:the\\s+)?(${WEEKDAY_TOKEN})(?:['']s|s)?\\b`, "i"),
+  );
   // Prefer “on/am <day>” before “to/auf <day>”
   const onMatch = lower.match(
-    /\b(?:on|am)\s+(today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i,
+    new RegExp(`\\b(?:on|am)\\s+(${WEEKDAY_TOKEN})\\b`, "i"),
   );
   if (onMatch?.[1]) {
     return resolveDateToken(onMatch[1], now, tz) ?? undefined;
   }
   // “cancel the squad meeting on Thursday” — day after title
   const after = lower.match(
-    /\b(meeting|call|termin|physio|squad|event)\s+(?:on|am)\s+(\w+)/i,
+    new RegExp(
+      `\\b(meeting|call|termin|physio|squad|event|logistics|training|check)\\s+(?:on|am)\\s+(${WEEKDAY_TOKEN})\\b`,
+      "i",
+    ),
   );
   if (after?.[2]) {
     return resolveDateToken(after[2], now, tz) ?? undefined;
   }
+  // Leading possessive day before title (“friday's squad logistics”, “Freitags Training”)
+  if (possessive?.[1] && !/\b(?:to|auf|nach)\s+\w+/i.test(lower.slice(0, lower.indexOf(possessive[0]) + 1))) {
+    const beforeTo = !new RegExp(`\\b(?:to|auf|nach)\\s+${possessive[1]}\\b`, "i").test(lower);
+    if (beforeTo || /['']s|freitags|montags|dienstags|mittwochs|donnerstags|samstags|sonntags/i.test(possessive[0])) {
+      return resolveDateToken(possessive[1], now, tz) ?? undefined;
+    }
+  }
   return undefined;
+}
+
+/** True when the user is explicitly asking about a past event. */
+function wantsPastEvent(userText: string): boolean {
+  return /\b(last|yesterday|letzte[rn]?|gestern|vergangen)\b/i.test(userText);
 }
 
 /** Pronoun / ellipsis references to the focused or last-touched event. */
 function isPronounEventRef(userText: string): boolean {
   const t = userText.trim().toLowerCase();
   return (
-    /^(cancel that|cancel it|absagen|sag ab|move it|rename it|verschieb (ihn|das|den)|nenn (ihn|das)|umbenennen)\b/i.test(
+    /^(cancel that|cancel it|absagen|sag ab|move it|rename it|verschieb (ihn|es|das|den)|nenn (ihn|das)|umbenennen)\b/i.test(
       t,
     ) ||
-    /\b(move|cancel|rename|verschieb(?:en|e)?|absagen|umbenennen|nenn(?:e)?)\s+(it|that|this|ihn|ihm|das|den|die|sie)\b/i.test(
+    /\b(move|push|shift|cancel|rename|verschieb(?:en|e)?|absagen|umbenennen|nenn(?:e)?|schieb)\s+(it|that|this|ihn|ihm|es|das|den|die|sie)\b/i.test(
       t,
-    )
+    ) ||
+    /\b(move|push|shift|verschieb(?:en|e)?|schieb)\s+(it|es|das|ihn)\s+(to|auf|nach)\b/i.test(t)
+  );
+}
+
+/** Daypart word alone — never a valid newStart. */
+function isDaypartToken(value: string | undefined): boolean {
+  return /^(morning|afternoon|evening|night|tonight|vormittag|nachmittag|abend|früh|frueh)$/i.test(
+    (value ?? "").trim(),
   );
 }
 
@@ -377,7 +430,7 @@ function hasNamedEventCue(titleHint: string | undefined, userText: string): bool
 function parseExplicitMoveHhmm(userText: string): string | undefined {
   const t = userText.toLowerCase();
   const at = t.match(
-    /\b(?:at|um)\s+(\d{1,2})(?::(\d{2}))?\s*(?:uhr)?(?:\s*(am|pm))?\b/i,
+    /\b(?:at|um|to|auf|nach)\s+(\d{1,2})(?::(\d{2}))?\s*(?:uhr)?(?:\s*(am|pm))?\b/i,
   );
   if (at) {
     let h = Number(at[1]);
@@ -405,6 +458,13 @@ function parseExplicitMoveHhmm(userText: string): string | undefined {
     if (ap === "am" && h === 12) h = 0;
     return `${String(h).padStart(2, "0")}:00`;
   }
+  // Bare HH:MM already resolved by the router ("11:00")
+  if (/^\d{1,2}:\d{2}$/.test(t.trim())) {
+    const [h, m] = t.trim().split(":").map(Number);
+    if (h! >= 0 && h! <= 23 && m! >= 0 && m! <= 59) {
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    }
+  }
   return undefined;
 }
 
@@ -415,7 +475,12 @@ function formatEventWhenShort(
   tz: string,
 ): string {
   const day = formatDayLabel(startIso, lang, tz);
-  const clock = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.test(startIso)
+  // Floating local wall time (no Z/offset) → use the HH:MM in the string.
+  // Instants with Z or ±offset → convert via formatClock24 in the user's tz.
+  const floating = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?$/.test(
+    startIso,
+  );
+  const clock = floating
     ? startIso.match(/T(\d{2}:\d{2})/)![1]!
     : formatClock24(startIso, tz);
   return `${day} · ${clock}`;
@@ -456,48 +521,48 @@ function resolveCalendarEventId(
 
   const named = hasNamedEventCue(opts.titleHint, opts.userText);
   const pronoun = isPronounEventRef(opts.userText);
+  const allowPast = wantsPastEvent(opts.userText);
+  const scoreOpts = { tz, now, allowPast };
 
   if (named && !pronoun) {
     const hintRaw =
       opts.titleHint && opts.titleHint !== "cancel"
         ? opts.titleHint
         : opts.userText.match(
-            /\b(physio|squad|medical|apex(?:wear)?|hydro|training|selection|camp|committee)\b/i,
+            /\b(physio|squad|medical|apex(?:wear)?|hydro|training|selection|camp|committee|logistics)\b/i,
           )?.[1];
     if (hintRaw) {
       const dayIso = sourceDayIsoFromText(opts.userText, now, tz);
-      const ranked = scoreEventsByHint(ctx.events, hintRaw, { dayIso, tz, now });
+      const ranked = scoreEventsByHint(ctx.events, hintRaw, { ...scoreOpts, dayIso });
       if (ranked[0]) return ranked[0];
-      const hint = hintRaw.toLowerCase();
-      const byTitle = ctx.events.find((e) => e.title.toLowerCase().includes(hint));
-      if (byTitle) return byTitle;
     }
     // Named but no match — do not fall back to sticky focus (caller clarifies).
     return undefined;
   }
 
-  const created = ctx.focus?.lastCreatedEvent;
-  if (created?.id) {
-    const byCreated = ctx.events.find((e) => e.sourceEventId === created.id);
-    if (byCreated) return byCreated;
+  // Pronoun / ellipsis → last calendar entity only (never email contextRef)
+  if (pronoun || !named) {
+    if (ctx.focus?.focusedEventId) {
+      const byFocus = ctx.events.find((e) => e.sourceEventId === ctx.focus!.focusedEventId);
+      if (byFocus) return byFocus;
+    }
+    const created = ctx.focus?.lastCreatedEvent;
+    if (created?.id) {
+      const byCreated = ctx.events.find((e) => e.sourceEventId === created.id);
+      if (byCreated) return byCreated;
+    }
   }
-  if (ctx.focus?.focusedEventId) {
-    const byFocus = ctx.events.find((e) => e.sourceEventId === ctx.focus!.focusedEventId);
-    if (byFocus) return byFocus;
-  }
+
   // Never treat an email contextRef as an event id.
-  const ref = opts.eventId || ctx.contextRef;
+  const ref = opts.eventId;
   if (ref && !ctx.messages.some((m) => m.sourceMessageId === ref)) {
     const byRef = ctx.events.find((e) => e.sourceEventId === ref);
     if (byRef) return byRef;
   }
   if (opts.titleHint && opts.titleHint !== "cancel") {
     const dayIso = sourceDayIsoFromText(opts.userText, now, tz);
-    const ranked = scoreEventsByHint(ctx.events, opts.titleHint, { dayIso, tz, now });
+    const ranked = scoreEventsByHint(ctx.events, opts.titleHint, { ...scoreOpts, dayIso });
     if (ranked[0]) return ranked[0];
-    const hint = opts.titleHint.toLowerCase();
-    const byTitle = ctx.events.find((e) => e.title.toLowerCase().includes(hint));
-    if (byTitle) return byTitle;
   }
   return undefined;
 }
@@ -551,6 +616,37 @@ function formatWhenIsEvent(
 }
 
 function reminderWhenLabel(when: string, lang: FormatLang, tz: string): string {
+  // Canonical RRULE → localised label only
+  if (/^RRULE:/i.test(when)) {
+    const by = when.match(/BYDAY=([A-Z]{2})/i)?.[1]?.toUpperCase();
+    const daily = /FREQ=DAILY/i.test(when);
+    const weekly = /FREQ=WEEKLY/i.test(when);
+    const dayEn: Record<string, string> = {
+      MO: "Monday",
+      TU: "Tuesday",
+      WE: "Wednesday",
+      TH: "Thursday",
+      FR: "Friday",
+      SA: "Saturday",
+      SU: "Sunday",
+    };
+    const dayDe: Record<string, string> = {
+      MO: "Montag",
+      TU: "Dienstag",
+      WE: "Mittwoch",
+      TH: "Donnerstag",
+      FR: "Freitag",
+      SA: "Samstag",
+      SU: "Sonntag",
+    };
+    if (daily) return lang === "de" ? "Jeden Tag" : "Every day";
+    if (by) {
+      return lang === "de"
+        ? `Jeden ${dayDe[by] ?? by}`
+        : `Every ${dayEn[by] ?? by}`;
+    }
+    if (weekly) return lang === "de" ? "Wöchentlich" : "Weekly";
+  }
   if (/^every\b/i.test(when) || /^weekly\b/i.test(when) || /^jeden\b/i.test(when)) {
     if (lang !== "de") return when.replace(/^Jeden\b/i, "Every").replace(/^Jeden\b/, "Every");
     const dayMap: Record<string, string> = {
@@ -638,19 +734,94 @@ const DRAFT_STOPWORDS = new Set([
   "mail",
   "reply",
   "antwort",
+  "antworte",
+  "beantworte",
+  "answer",
+  "respond",
+  "auf",
+  "die",
+  "der",
+  "das",
+  "den",
+  "dem",
+  "eine",
+  "einer",
   "entwurf",
   "schreiben",
   "invite",
   "einladung",
+  "get",
+  "back",
 ]);
 
 function normalizeMailText(s: string): string {
   return s
     .toLowerCase()
     .replace(/[—–−]/g, "-")
-    .replace(/[^a-z0-9@._+\s-]+/g, " ")
+    .replace(/[^a-z0-9äöüß@._+\s-]+/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Expand compound mail refs: "Nominierungs-Mail" → nominierung, nominierungs, … */
+function expandMailQueryTokens(query: string): string[] {
+  const q = normalizeMailText(query);
+  const raw = q
+    .split(/[\s/_]+/)
+    .flatMap((part) => part.split("-"))
+    .map((t) => t.trim())
+    .filter((t) => t.length > 2 && !DRAFT_STOPWORDS.has(t) && !/^(e?mail|message|thread|nachricht)$/i.test(t));
+  const out = new Set<string>(raw);
+  for (const t of raw) {
+    // Stem trailing genitive -s / compound jointure (Nominierungs → Nominierung)
+    if (t.length > 5 && /[a-zäöüß]s$/i.test(t)) out.add(t.slice(0, -1));
+    if (t.length > 6 && /ungs$/i.test(t)) out.add(t.replace(/ungs$/i, "ung"));
+    if (/^nominier/i.test(t)) {
+      out.add("nominierung");
+      out.add("nominier");
+      out.add("selection");
+      out.add("fragebogen");
+    }
+    if (/^select/i.test(t)) {
+      out.add("selection");
+      out.add("nominierung");
+      out.add("nominier");
+      out.add("fragebogen");
+    }
+  }
+  return [...out];
+}
+
+const MAIL_SYNONYMS: Record<string, string[]> = {
+  selection: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
+  nominier: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
+  nominierung: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
+  nominierungs: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
+  fragebogen: ["selection", "nominier", "nominierung", "fragebogen"],
+  invoice: ["invoice", "rechnung", "rechnungs"],
+  rechnung: ["invoice", "rechnung"],
+  travel: ["travel", "reise", "reiseunterlagen", "reisekosten"],
+  reise: ["travel", "reise", "reiseunterlagen"],
+  sponsor: ["sponsor", "apexwear", "campaign", "partnerships"],
+  apex: ["apexwear", "campaign", "sponsor"],
+  apexwear: ["apexwear", "campaign", "sponsor"],
+  brand: ["campaign", "sponsor", "apexwear"],
+};
+
+const WIRE_LOOKALIKE_RE =
+  /\b(wire details|bank details|iban|sponsorship fee|apexwear-brands\.example|routing number|confirm your bank)\b/i;
+
+/** Whole-token match so "sponsor" does not hit "sponsorship". */
+function mailTokenHit(hay: string, token: string): boolean {
+  if (!token || token.length < 3) return false;
+  if (hay.includes(token) && (token.length >= 6 || hay === token)) return true;
+  try {
+    return new RegExp(`(?:^|[^a-z0-9äöüß])${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:[^a-z0-9äöüß]|$)`, "i").test(
+      hay,
+    );
+  } catch {
+    return hay.includes(token);
+  }
 }
 
 /** Prefer subject/from hits so a pasted thread title doesn’t match unrelated body text (e.g. “priorities… ApexWear”). */
@@ -669,14 +840,22 @@ function searchEmails(ctx: AssistantContext, query: string, limit = 5): Briefing
   const exactSubject = inbox.filter((i) => normalizeMailText(i.subject ?? "") === q);
   if (exactSubject.length) return exactSubject.slice(0, limit);
 
+  const vagueBrandQuery = /^(sponsor|apex|apexwear|nike|brand|campaign)$/i.test(q);
+  const queryMentionsWire = /\b(wire|bank|iban|fee|überweis)\b/i.test(q);
+
   const subjectContains = inbox.filter((i) => {
     const sub = normalizeMailText(i.subject ?? "");
-    return sub.includes(q) || q.includes(sub);
+    if (!(sub.includes(q) || q.includes(sub))) return false;
+    // Vague sponsor/brand queries must not prefer payment/wire lookalikes
+    if (vagueBrandQuery && !queryMentionsWire && WIRE_LOOKALIKE_RE.test(`${i.subject} ${i.from}`)) {
+      return false;
+    }
+    return true;
   });
   if (subjectContains.length) return subjectContains.slice(0, limit);
 
-  // Long / title-like queries: score subject tokens only (never body) so we don’t pull “weekly priorities”.
-  const tokens = q.split(/\s+/).filter((t) => t.length > 2 && !DRAFT_STOPWORDS.has(t));
+  // Compound + synonym tokens (Nominierungs-Mail → nominierung)
+  const tokens = expandMailQueryTokens(q);
   if (q.length >= 12 && tokens.length >= 2) {
     const scored = inbox
       .map((i) => {
@@ -689,35 +868,58 @@ function searchEmails(ctx: AssistantContext, query: string, limit = 5): Briefing
     if (scored.length) return scored.slice(0, limit).map((x) => x.i);
   }
 
-  // EN↔DE synonym expansion (selection ↔ Nominierung, invoice ↔ Rechnung, …)
-  const SYNONYMS: Record<string, string[]> = {
-    selection: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
-    nominier: ["selection", "nominier", "nominierung", "auswahl", "fragebogen"],
-    nominierung: ["selection", "nominier", "nominierung", "auswahl"],
-    invoice: ["invoice", "rechnung", "rechnungs"],
-    rechnung: ["invoice", "rechnung"],
-    travel: ["travel", "reise", "reiseunterlagen", "reisekosten"],
-    reise: ["travel", "reise", "reiseunterlagen"],
-  };
   const expanded = new Set<string>([q, ...tokens]);
   for (const t of [q, ...tokens]) {
-    for (const syn of SYNONYMS[t] ?? []) expanded.add(syn);
+    for (const syn of MAIL_SYNONYMS[t] ?? []) expanded.add(syn);
+    // Prefix synonym keys (nominierungs… → nominier)
+    for (const [key, syns] of Object.entries(MAIL_SYNONYMS)) {
+      if (t.startsWith(key) || key.startsWith(t)) {
+        for (const syn of syns) expanded.add(syn);
+      }
+    }
   }
 
-  // Score sender local/domain + subject synonyms
+  // Score sender (people) + subject compound parts + light body keywords
   const scoredMail = inbox
     .map((i) => {
       const local = (i.from.split("@")[0] ?? "").toLowerCase();
       const domain = (i.from.split("@")[1] ?? "").toLowerCase();
       const display = emailFromDisplay(i.from).toLowerCase();
       const sub = normalizeMailText(i.subject ?? "");
+      const body = normalizeMailText(
+        `${i.summary ?? ""} ${ctx.bodies?.[i.messageId] ?? ""}`.slice(0, 800),
+      );
+      const headerBlob = `${sub} ${local} ${domain} ${display}`;
       let score = 0;
       for (const t of expanded) {
         if (t.length < 3) continue;
-        if (local.includes(t)) score += 5;
-        if (domain.includes(t)) score += 3;
-        if (display.includes(t)) score += 3;
-        if (sub.includes(t)) score += 4;
+        if (mailTokenHit(local, t)) score += 5;
+        if (mailTokenHit(domain, t)) score += 3;
+        if (mailTokenHit(display, t) || display.split(/\s+/).some((p) => p.startsWith(t))) score += 6;
+        if (mailTokenHit(sub, t)) score += 8;
+        // Compound subject parts: Nominierungsfragebogen contains nominierung
+        if (t.length >= 5 && sub.replace(/-/g, "").includes(t.replace(/-/g, ""))) score += 6;
+        if (mailTokenHit(body, t)) score += 2;
+      }
+      // Prefer selection/Nominierung threads over fan-mail when query is about that
+      if (
+        /nominier|selection|fragebogen|auswahl/i.test([...expanded].join(" ")) &&
+        /nominier|selection|fragebogen/i.test(`${sub} ${i.from}`)
+      ) {
+        score += 12;
+      }
+      if (/fanmail|inspiration|danke für/i.test(`${sub} ${i.from}`) && score < 10) {
+        score -= 4;
+      }
+      // Vague sponsor/brand: prefer real needs-you threads; bury wire lookalikes
+      if (vagueBrandQuery || /\b(sponsor|apexwear|campaign|brand)\b/i.test([...expanded].join(" "))) {
+        if (i.bucket === "needs_you") score += 10;
+        if (/apexwear\.example/i.test(i.from) && !/apexwear-brands/i.test(i.from)) score += 8;
+        if (!queryMentionsWire && WIRE_LOOKALIKE_RE.test(`${i.subject} ${i.from} ${body}`)) {
+          score -= 40;
+        }
+      } else if (!queryMentionsWire && WIRE_LOOKALIKE_RE.test(`${headerBlob} ${body}`) && score < 12) {
+        score -= 20;
       }
       return { i, score };
     })
@@ -732,19 +934,18 @@ function searchEmails(ctx: AssistantContext, query: string, limit = 5): Briefing
       const body = ctx.bodies?.[i.messageId] ?? "";
       // Never surface payment/wire lookalikes from a vague body-only hit (e.g. “sponsor”).
       if (
-        /\b(wire details|bank details|iban|sponsorship fee|apexwear-brands\.example)\b/i.test(
-          `${i.subject} ${i.from} ${i.summary} ${body}`,
-        ) &&
+        WIRE_LOOKALIKE_RE.test(`${i.subject} ${i.from} ${i.summary} ${body}`) &&
+        !queryMentionsWire &&
         !normalizeMailText(`${i.subject} ${i.from}`).includes(q)
       ) {
         return false;
       }
       const headerHit =
-        normalizeMailText(`${i.subject} ${i.from} ${i.summary}`).includes(q) ||
-        tokens.some((t) => normalizeMailText(`${i.subject} ${i.from}`).includes(t));
+        mailTokenHit(normalizeMailText(`${i.subject} ${i.from} ${i.summary}`), q) ||
+        tokens.some((t) => mailTokenHit(normalizeMailText(`${i.subject} ${i.from}`), t));
       if (headerHit) return true;
       const blob = normalizeMailText(`${i.subject} ${i.from} ${i.summary} ${body}`);
-      return blob.includes(q) || tokens.some((t) => blob.includes(t));
+      return mailTokenHit(blob, q) || tokens.some((t) => mailTokenHit(blob, t));
     })
     .slice(0, limit);
 }
@@ -1101,29 +1302,51 @@ export function extractDraftHints(userText: string): {
 } {
   const text = userText.trim();
   const lower = text.toLowerCase();
+
+  // Possessive / named email: "Pia's email", "answer the selection email", "Nominierungs-Mail"
+  const namedMail = (
+    lower.match(/\b([a-zäöüß][\wäöüß.-]*)['’]s\s+(?:e-?mail|mail|message|thread)\b/i)?.[1] ??
+    lower.match(
+      /\b(?:answer|reply(?:ing)?\s+to|respond\s+to|get\s+back\s+to|antworte(?:\s+auf)?|beantworte(?:\s+auf)?)\s+(?:the\s+|die\s+|den\s+|das\s+)?([a-zäöüß][\wäöüß]{2,40})-(?:e-?mail|mail)\b/i,
+    )?.[1] ??
+    lower.match(
+      /\b(?:answer|reply(?:ing)?\s+to|respond\s+to|get\s+back\s+to|antworte(?:\s+auf)?|beantworte(?:\s+auf)?)\s+(?:the\s+|die\s+|den\s+|das\s+)?([a-zäöüß][\wäöüß.'’-]*?)(?:['’]s)?\s+(?:e-?mail|mail|message|thread)\b/i,
+    )?.[1] ??
+    lower.match(
+      /\b(?:the\s+|die\s+)?([a-zäöüß][\wäöüß.'’-]*?)(?:['’]s)?\s+(?:e-?mail|mail)\b/i,
+    )?.[1]
+  )?.replace(/-+$/g, "");
+
   const fromRaw =
     lower.match(/\b(?:from|von|by)\s+([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
     // German “an X” — don’t treat English “an email” as a recipient
     lower.match(/\b(?:to|für|reply(?:ing)?\s+to)\s+([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
-    lower.match(/\ban\s+(?!email\b|mail\b|reply\b)([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1];
+    lower.match(/\ban\s+(?!email\b|mail\b|reply\b)([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
+    // "answer Pia's email" / "Pia's email"
+    lower.match(/\b([a-zäöüß][\wäöüß.-]*)['’]s\s+(?:e-?mail|mail)\b/i)?.[1];
+  const fromCandidate = fromRaw && !DRAFT_STOPWORDS.has(fromRaw.toLowerCase()) ? fromRaw : undefined;
+  // Named mail refs like "selection" / "Nominierungs" are topics, not people — unless possessive
   const from =
-    fromRaw && !DRAFT_STOPWORDS.has(fromRaw.toLowerCase()) ? fromRaw : undefined;
+    fromCandidate &&
+    !/^(selection|nominier|nominierung|nominierungs|fragebogen|auswahl)$/i.test(fromCandidate)
+      ? fromCandidate
+      : undefined;
   const topic =
     lower.match(/\b(?:about|re|bezüglich|wegen|zum thema)\s+(.+)$/i)?.[1]?.trim() ??
-    undefined;
+    (namedMail && !DRAFT_STOPWORDS.has(namedMail.toLowerCase()) ? namedMail : undefined);
   let intent: string | undefined;
   if (/\baccept|confirm|yes\b/i.test(lower)) intent = "accept";
   if (/\bdeclin|reject|can't|cannot|no thanks\b/i.test(lower)) intent = "decline";
 
   const stripped = text
     .replace(
-      /\b(can you|could you|please|pls|write|draft|email|mail|reply|antwort|entwurf|schreiben|of an?|an?|for)\b/gi,
+      /\b(can you|could you|please|pls|write|draft|email|mail|reply|antwort(?:e)?|beantwort(?:e)?|answer|respond|get back to|entwurf|schreiben|of an?|an?|for|auf|die|der|das)\b/gi,
       " ",
     )
     .replace(/\s+/g, " ")
     .trim();
 
-  const query = cleanDraftSearchQuery(from, topic, stripped);
+  const query = cleanDraftSearchQuery(from, topic, namedMail, stripped);
 
   return {
     fromHint: from?.trim(),
@@ -1141,22 +1364,53 @@ function proposeDraftCard(
 ): AssistantTurnResult | null {
   const message = ctx.messages.find((m) => m.sourceMessageId === messageId);
   if (!message) return null;
+  const openDraft =
+    ctx.activeEmail?.messageId === messageId && ctx.activeEmail?.draftBody?.trim()
+      ? ctx.activeEmail.draftBody
+      : ctx.focus?.openReplyDraft?.messageId === messageId
+        ? ctx.focus.openReplyDraft.body
+        : undefined;
   // Only refine an unsent proposed reply for this same thread — never a sent body.
-  const refining =
-    Boolean(opts?.allowRefine) &&
-    Boolean(ctx.activeEmail?.draftBody?.trim()) &&
-    ctx.activeEmail?.messageId === messageId;
+  const refining = Boolean(opts?.allowRefine) && Boolean(openDraft?.trim());
+  const tone = detectDraftTone(intent);
+  const deUser = detectReplyLang(intent ?? "") === "de";
+  // "kürzer" on an already one-line draft → say so instead of rewriting identically
+  if (refining && tone === "concise" && openDraft && draftCoreSentenceCount(openDraft) <= 1) {
+    return {
+      message: {
+        role: "assistant",
+        text: deUser
+          ? "Ist schon eine Zeile — soll ich die Anrede weglassen?"
+          : "It's already one line — want me to drop the greeting line?",
+        sources: [messageId],
+        contextRef: messageId,
+      },
+      actionCards: [],
+      toolUsed: "draft_reply",
+      openReplyDraft: { messageId, body: openDraft },
+    };
+  }
   const draft = draftReply({
     message,
     body: ctx.bodies?.[message.sourceMessageId] ?? ctx.activeEmail?.bodyPreview,
     intent,
     profile: ctx.profile,
-    baseBody: refining ? ctx.activeEmail?.draftBody : undefined,
+    baseBody: refining ? openDraft : undefined,
   });
+  const threadDe =
+    detectThreadLang(
+      `${message.subject}\n${message.snippet}\n${ctx.bodies?.[message.sourceMessageId] ?? ""}`,
+    ) === "de";
   const actionCards: ActionCard[] = [
     {
       type: "send_email",
-      title: refining ? "Updated reply" : "Send reply",
+      title: refining
+        ? threadDe || deUser
+          ? "Aktualisierte Antwort"
+          : "Updated reply"
+        : threadDe || deUser
+          ? "Antwort senden"
+          : "Send reply",
       summary: draft.body.slice(0, 140),
       payload: {
         to: message.from,
@@ -1173,14 +1427,17 @@ function proposeDraftCard(
   // Keep chat light: first draft explains Approve once; refinements mirror what they asked.
   let text: string;
   if (refining) {
-    const tone = detectDraftTone(intent);
     const label =
       tone === "default" && isDraftRefineRequest(intent)
-        ? "adjusted"
+        ? deUser
+          ? "angepasst"
+          : "adjusted"
         : describeDraftTone(tone === "default" ? "natural" : tone);
-    text = `Made it ${label}.`;
+    text = deUser ? `Habe es ${label} gemacht.` : `Made it ${label}.`;
   } else {
-    text = `Draft ready for “${message.subject}”. Approve to send — nothing goes out without you.`;
+    text = deUser || threadDe
+      ? `Entwurf bereit für „${message.subject}“. Freigeben zum Senden — ohne dich geht nichts raus.`
+      : `Draft ready for “${message.subject}”. Approve to send — nothing goes out without you.`;
   }
   return {
     message: {
@@ -1188,9 +1445,10 @@ function proposeDraftCard(
       text,
       sources: draft.sources,
       actionCards,
-      contextRef: ctx.contextRef,
+      contextRef: message.sourceMessageId,
     },
     actionCards,
+    openReplyDraft: { messageId: message.sourceMessageId, body: draft.body },
   };
 }
 
@@ -1313,7 +1571,7 @@ export function runReadEmailHandler(
 
 function looksLikeExplicitThreadReply(text: string): boolean {
   return (
-    /\b(reply|respond|antwort|antworte)\b/i.test(text) ||
+    /\b(reply|respond|answer|get\s+back\s+to|antwort|antworte|beantworte)\b/i.test(text) ||
     /\b(this|that)\s+(email|mail|thread|message)\b/i.test(text) ||
     /\b(auf diese|auf diese e-?mail|diese mail|diesen thread)\b/i.test(text) ||
     /\b(write|draft).{0,40}\b(reply|antwort)\b/i.test(text)
@@ -1373,29 +1631,40 @@ export function runDraftReplyHandler(
     };
   }
 
-  // Refine while an email picker is open → pick #1 and refine, or re-ask
+  // Refine while an email picker / open draft is available → pick #1 and refine, or re-ask
   if (isDraftRefineRequest(userText) && !args.messageId) {
+    // Open compose draft takes refine verbs when there's no open reply draft
+    if (ctx.focus?.composeDraft?.body?.trim() && !ctx.focus?.openReplyDraft?.body) {
+      return runComposeEmail(userText, ctx, {});
+    }
     const pending = ctx.focus?.pendingClarification;
     const pendingOpts =
       pending && typeof pending !== "string" && pending.forTool === "draft_reply"
         ? pending.options
         : undefined;
     const pickId =
+      ctx.focus?.openReplyDraft?.messageId ||
       pendingOpts?.[0]?.value ||
       pickLastResultEmail(ctx.focus?.lastResult, 1)?.id ||
-      ctx.focus?.focusedMessageId;
+      ctx.focus?.focusedMessageId ||
+      ctx.activeEmail?.messageId;
     if (pickId) {
       const drafted = proposeDraftCard(ctx, pickId, userText, { allowRefine: true });
       if (drafted) {
+        if (!drafted.actionCards.length) return drafted; // already-one-line note
         const label =
           pendingOpts?.[0]?.label?.split("—")[1]?.trim() ||
           pickLastResultEmail(ctx.focus?.lastResult, 1)?.subject ||
+          ctx.messages.find((m) => m.sourceMessageId === pickId)?.subject ||
           "that thread";
+        const de = detectReplyLang(userText) === "de";
         return {
           ...drafted,
           message: {
             ...drafted.message,
-            text: `Using “${label}” —\n\n${drafted.message.text}`,
+            text: de
+              ? `Nutze „${label}“ —\n\n${drafted.message.text}`
+              : `Using “${label}” —\n\n${drafted.message.text}`,
           },
         };
       }
@@ -1515,7 +1784,12 @@ export function runDraftReplyHandler(
   }
 
   // Never treat refine / filler phrases as a subject query
-  if (isDraftRefineRequest(userText) || /^(make it|more formal|kürzer|freundlicher)\b/i.test(userText)) {
+  if (
+    isDraftRefineRequest(userText) ||
+    /^(make it|more formal|kürzer|freundlicher|wärmer|förmlicher|warmer|friendlier|shorter)\b/i.test(
+      userText,
+    )
+  ) {
     const de = detectReplyLang(userText) === "de";
     return {
       message: {
@@ -1532,8 +1806,11 @@ export function runDraftReplyHandler(
     };
   }
 
-  // Not a name → treat as subject/topic as written (general: any pasted subject line)
-  const subjectQuery = rawHint.length >= 3 ? rawHint : cleaned ?? rawHint;
+  // Prefer cleaned topic/query (Nominierungs / selection) over the full utterance
+  const subjectQuery =
+    (cleaned && cleaned.length >= 3 ? cleaned : undefined) ||
+    (hints.topic && hints.topic.length >= 3 ? hints.topic : undefined) ||
+    (rawHint.length >= 3 ? rawHint : cleaned ?? rawHint);
   const matched = matchSubjectsForDraft(ctx, subjectQuery);
 
   if (matched.kind === "exact") {
@@ -1542,6 +1819,19 @@ export function runDraftReplyHandler(
   }
 
   if (matched.kind === "likely") {
+    const preferred = matched.items.find((h) =>
+      /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
+    );
+    if (
+      preferred &&
+      /selection|nominier|fragebogen|auswahl/i.test(subjectQuery) &&
+      matched.items.filter((h) =>
+        /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
+      ).length === 1
+    ) {
+      const drafted = proposeDraftCard(ctx, preferred.messageId, intent);
+      if (drafted) return drafted;
+    }
     const pending = emailPickerPending(matched.items, userText);
     return {
       message: {
@@ -1568,13 +1858,20 @@ export function runDraftReplyHandler(
     };
   }
 
-  // Last resort: broader search (still prefer asking over a wrong draft)
-  const hits = cleaned ? searchEmails(ctx, cleaned, 5) : [];
+  // Broader email reference search (compound + synonyms)
+  const hits = searchEmails(ctx, cleaned || subjectQuery || userText, 5);
   if (hits.length === 1) {
     const drafted = proposeDraftCard(ctx, hits[0]!.messageId, intent);
     if (drafted) return drafted;
   }
   if (hits.length > 1) {
+    const preferred = hits.find((h) =>
+      /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
+    );
+    if (preferred && /selection|nominier|fragebogen|auswahl/i.test(subjectQuery + userText)) {
+      const drafted = proposeDraftCard(ctx, preferred.messageId, intent);
+      if (drafted) return drafted;
+    }
     const pending = emailPickerPending(hits, userText);
     return {
       message: {
@@ -2096,12 +2393,18 @@ export function runToolHandler(
           );
         }
       }
+      const hintsEarly = extractDraftHints(userText);
       const hasMsg =
         Boolean(a.messageId) ||
         Boolean(ctx.contextRef) ||
         Boolean(ctx.activeEmail?.messageId) ||
         Boolean(a.query) ||
-        (Boolean(a.fromHint) && !/^(him|her|them|ihm|ihr)$/i.test(a.fromHint!));
+        Boolean(a.topic) ||
+        Boolean(hintsEarly.query) ||
+        Boolean(hintsEarly.topic) ||
+        (Boolean(a.fromHint) && !/^(him|her|them|ihm|ihr)$/i.test(a.fromHint!)) ||
+        (Boolean(hintsEarly.fromHint) &&
+          !/^(him|her|them|ihm|ihr)$/i.test(hintsEarly.fromHint!));
       if (!hasMsg) {
         const built = makeAskClarification({
           question: /antwort/i.test(userText) ? "Welche Mail meinst du?" : "Which email do you mean?",
@@ -2125,7 +2428,16 @@ export function runToolHandler(
           pendingClarification: built.pending,
         };
       }
-      return runDraftReplyHandler(a, ctx, userText);
+      return runDraftReplyHandler(
+        {
+          ...a,
+          query: a.query ?? hintsEarly.query ?? hintsEarly.topic,
+          topic: a.topic ?? hintsEarly.topic,
+          fromHint: a.fromHint ?? hintsEarly.fromHint,
+        },
+        ctx,
+        userText,
+      );
     }
     case "read_email": {
       return runReadEmailHandler(args as ReadEmailArgsT, ctx, userText);
@@ -2434,6 +2746,86 @@ export function runToolHandler(
 
       // newTime may be a weekday / today / tomorrow (+ optional clock)
       let newStartIso = a.newTime;
+      // Daypart alone is never a valid ISO start — offer free slots as chips.
+      if (
+        isDaypartToken(String(newStartIso ?? "")) ||
+        (/\b(to|auf|nach)\s+(the\s+)?(morning|afternoon|evening|vormittag|nachmittag|abend)\b/i.test(
+          userText,
+        ) &&
+          !parseExplicitMoveHhmm(userText))
+      ) {
+        const daypart = String(newStartIso ?? "").toLowerCase().replace(/^the\s+/, "") ||
+          userText.match(
+            /\b(morning|afternoon|evening|vormittag|nachmittag|abend)\b/i,
+          )?.[1]?.toLowerCase() ||
+          "afternoon";
+        const earliest =
+          /morning|vormittag|früh/i.test(daypart) ? "08:00" : /evening|abend/i.test(daypart) ? "17:00" : "12:00";
+        const latest =
+          /morning|vormittag|früh/i.test(daypart) ? "12:00" : /evening|abend/i.test(daypart) ? "20:00" : "17:00";
+        const targetIso =
+          localDateInTz(new Date(event.start), moveTz) || localDateInTz(moveNow, moveTz);
+        const dur = Math.max(
+          15,
+          Math.round(
+            (new Date(event.end).getTime() - new Date(event.start).getTime()) / 60_000,
+          ),
+        );
+        const fromSlots = findFreeSlots({
+          events: ctx.events.filter((e) => e.sourceEventId !== event.sourceEventId),
+          now: moveNow,
+          durationMinutes: dur,
+          targetDateIso: targetIso,
+          count: 3,
+          earliest,
+          latest,
+        });
+        const dayLabel = formatDayLabel(targetIso, moveLang, moveTz);
+        const options = (fromSlots.length
+          ? fromSlots
+          : [
+              { start: `${targetIso}T14:00:00` },
+              { start: `${targetIso}T15:00:00` },
+              { start: `${targetIso}T16:00:00` },
+            ]
+        ).map((s) => {
+          const slotHhmm =
+            typeof s.start === "string" && /T\d{2}:\d{2}/.test(s.start)
+              ? s.start.match(/T(\d{2}:\d{2})/)![1]!
+              : formatTimeInTz(s.start, moveTz);
+          return {
+            label: `${dayLabel} · ${slotHhmm}`,
+            value: `${targetIso}T${slotHhmm}`,
+          };
+        });
+        const built = makeAskClarification({
+          question:
+            moveLang === "de"
+              ? `Welche Zeit am ${dayLabel} (${daypart}) passt für „${event.title}“?`
+              : `Which ${daypart} time on ${dayLabel} should “${event.title}” move to?`,
+          slot: "new_time",
+          ctx,
+          forTool: "move_meeting",
+          partialArgs: { eventId: event.sourceEventId, titleHint: event.title },
+          utterance: userText,
+          lastDate: targetIso,
+          options,
+        });
+        return {
+          message: {
+            role: "assistant",
+            text: built.question,
+            sources: [event.sourceEventId],
+            contextRef: ctx.contextRef,
+            clarifyOptions: built.options,
+          },
+          actionCards: [],
+          toolUsed: "ask_clarification",
+          routeSource: "clarify",
+          pendingClarification: built.pending,
+          focusedEventId: event.sourceEventId,
+        };
+      }
       const dayToken = (a.newTime ?? "").toLowerCase();
       const isDayToken =
         /^(today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)$/i.test(
@@ -2533,7 +2925,34 @@ export function runToolHandler(
         }
       }
 
-      if (!newStartIso || /^(today|tomorrow|heute|morgen|[a-z]+day|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)$/i.test(String(newStartIso))) {
+      // Clock-only target (“push X to 11”, “move it to 16:30”) → keep event's date
+      const clockOnly =
+        explicitHhmm ||
+        (/^\d{1,2}:\d{2}$/.test(String(newStartIso ?? "").trim())
+          ? String(newStartIso).trim().padStart(5, "0")
+          : undefined);
+      if (
+        clockOnly &&
+        (!newStartIso ||
+          isPronounEventRef(userText) ||
+          /^\d{1,2}:\d{2}$/.test(String(newStartIso).trim())) &&
+        !/^\d{4}-\d{2}-\d{2}T/.test(String(newStartIso ?? ""))
+      ) {
+        const dayIso = localDateInTz(new Date(event.start), moveTz);
+        const hhmm = /^\d{1,2}:\d{2}$/.test(clockOnly)
+          ? clockOnly.padStart(5, "0")
+          : clockOnly;
+        newStartIso = `${dayIso}T${hhmm.length === 4 ? `0${hhmm}` : hhmm}`;
+      }
+
+      if (
+        !newStartIso ||
+        isDaypartToken(String(newStartIso)) ||
+        /^(today|tomorrow|heute|morgen|[a-z]+day|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)$/i.test(
+          String(newStartIso),
+        ) ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(newStartIso))
+      ) {
         const built = makeAskClarification({
           question: /montag|monday/i.test(userText)
             ? moveLang === "de"
@@ -3059,11 +3478,20 @@ export function runToolHandler(
       const conflictLang = detectReplyLang(userText);
       const conflictTz = ctx.timeZone ?? DEFAULT_TZ;
       const dayIso = a.day ? resolveDateToken(a.day, now, conflictTz) : null;
+      const inDaypart = (instant: string): boolean => {
+        if (!a.partOfDay) return true;
+        const h = localPartsInTz(new Date(instant), conflictTz).hour;
+        if (a.partOfDay === "morning") return h >= 5 && h < 12;
+        if (a.partOfDay === "afternoon") return h >= 12 && h < 18;
+        if (a.partOfDay === "evening") return h >= 18 && h < 23;
+        return true;
+      };
       const conflictIds = new Set<string>();
       for (const c of ctx.conflicts) {
         if (dayIso) {
           if (localDateInTz(new Date(c.overlapStart), conflictTz) !== dayIso) continue;
         }
+        if (!inDaypart(c.overlapStart)) continue;
         conflictIds.add(c.eventIdA);
         conflictIds.add(c.eventIdB);
       }
@@ -3072,14 +3500,15 @@ export function runToolHandler(
         .filter((e) =>
           dayIso ? localDateInTz(new Date(e.start), conflictTz) === dayIso : true,
         )
+        .filter((e) => inDaypart(e.start))
         .slice(0, 8);
 
       if (a.mode === "fix") {
         const pairs = ctx.conflicts.filter((c) => {
           if (dayIso) {
-            return localDateInTz(new Date(c.overlapStart), conflictTz) === dayIso;
+            if (localDateInTz(new Date(c.overlapStart), conflictTz) !== dayIso) return false;
           }
-          return true;
+          return inDaypart(c.overlapStart);
         });
         const eventsById = Object.fromEntries(ctx.events.map((e) => [e.sourceEventId, e]));
         const options: Array<{ label: string; value: string }> = [];
@@ -3181,7 +3610,8 @@ export function runToolHandler(
       }
       if (named) {
         const be = toBriefEvent(named);
-        const emails = relatedEmailsForEvent(be, briefings);
+        const prepLang = detectReplyLang(userText) === "de" ? "de" : "en";
+        const emails = relatedEmailsForEvent(be, briefings, 3, prepLang);
         const today = localDateInTz(now, prepTz);
         const eventDay = localDateInTz(new Date(named.start), prepTz);
         const text = formatNextMeetingBrief({
@@ -3192,9 +3622,10 @@ export function runToolHandler(
             nextDayIsTomorrow: eventDay === addDaysToIsoDate(today, 1),
           },
           emails,
-          lang: detectReplyLang(userText) === "de" ? "de" : "en",
+          lang: prepLang,
           now,
           tz: prepTz,
+          askedTomorrow: /\b(tomorrow|morgen)\b/i.test(userText),
         });
         sources.push(named.sourceEventId, ...emails.map((e) => e.id));
         return {
@@ -3251,12 +3682,7 @@ export function runToolHandler(
           toolUsed: "list_conflicts",
         };
       }
-      if (
-        a.replyHint === "thanks" ||
-        /^(thanks|thank you|thanks a lot|thx|cheers|cool|nice|ok|okay|great|perfect|perfekt|super|top|alles klar|danke|danke dir|vielen dank|dankeschön|passt|passt danke|passt,? danke)[!?.]*$/i.test(
-          userText.trim(),
-        )
-      ) {
+      if (a.replyHint === "thanks" || isFillerOnlyMessage(userText)) {
         const de =
           /\b(danke|dankeschön|vielen|passt|perfekt|alles klar)\b/i.test(userText) ||
           detectReplyLang(userText) === "de";

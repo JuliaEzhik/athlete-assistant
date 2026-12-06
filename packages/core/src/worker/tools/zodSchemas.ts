@@ -75,6 +75,8 @@ export const ListConflictsArgs = z.object({
   range: z.string().optional(),
   /** Weekday / today / tomorrow / YYYY-MM-DD — filter conflicts to that day. */
   day: z.string().optional(),
+  /** Optional daypart filter (morning / afternoon / evening). */
+  partOfDay: z.enum(["morning", "afternoon", "evening"]).optional(),
   /** "fix" → per-conflict move/keep/decline chips; default is list. */
   mode: z.enum(["list", "fix"]).optional(),
 });

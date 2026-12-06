@@ -410,7 +410,24 @@ export function AssistantChat({
                 ...askEmail,
                 draftBody: latestDraftBodyFor(askEmail.messageId),
               }
-            : undefined,
+            : focus.focusedMessageId && latestDraftBodyFor(focus.focusedMessageId)
+              ? {
+                  messageId: focus.focusedMessageId,
+                  subject: "",
+                  from: "",
+                  draftBody:
+                    focus.openReplyDraft?.messageId === focus.focusedMessageId
+                      ? focus.openReplyDraft.body
+                      : latestDraftBodyFor(focus.focusedMessageId),
+                }
+              : focus.openReplyDraft
+                ? {
+                    messageId: focus.openReplyDraft.messageId,
+                    subject: "",
+                    from: "",
+                    draftBody: focus.openReplyDraft.body,
+                  }
+                : undefined,
           timeZone: "Europe/Berlin",
           profile: {
             ...DEFAULT_ATHLETE_PROFILE,
@@ -875,6 +892,7 @@ export function AssistantChat({
                     chat.setConversationState((prev) => ({
                       ...prev,
                       composeDraft: undefined,
+                      openReplyDraft: undefined,
                       pendingClarification: undefined,
                       lastClarifyQuestion: undefined,
                       lastSentEmail: {
@@ -884,12 +902,41 @@ export function AssistantChat({
                       },
                     }));
                   }
+                  // Persist approved reminders on conversation state (list/cancel need them).
+                  if (card.type === "create_reminder" && execResult.ok) {
+                    const payload = next.payload ?? card.payload;
+                    const id = String(
+                      (execResult.result as { reminderId?: string; id?: string })?.reminderId ??
+                        (execResult.result as { id?: string })?.id ??
+                        `rem_${Date.now()}`,
+                    );
+                    chat.setConversationState((prev) => ({
+                      ...prev,
+                      reminders: [
+                        ...(prev?.reminders ?? []),
+                        {
+                          id,
+                          text: String(payload.text ?? "Reminder"),
+                          when: String(payload.when ?? "soon"),
+                        },
+                      ],
+                    }));
+                  }
+                  if (card.type === "cancel_reminder" && execResult.ok) {
+                    const payload = next.payload ?? card.payload;
+                    const rid = String(payload.reminderId ?? "");
+                    chat.setConversationState((prev) => ({
+                      ...prev,
+                      reminders: (prev?.reminders ?? []).filter((r) => r.id !== rid),
+                    }));
+                  }
                 }}
                 onReject={() => {
                   if (card.type === "send_email") {
                     chat.setConversationState((prev) => ({
                       ...prev,
                       composeDraft: undefined,
+                      openReplyDraft: undefined,
                       pendingClarification: undefined,
                       lastClarifyQuestion: undefined,
                     }));

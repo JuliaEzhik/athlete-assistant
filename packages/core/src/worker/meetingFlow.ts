@@ -16,9 +16,9 @@ import {
   resolveMeetingDateIso,
 } from "./tools/regexFallback.ts";
 import { lastCreatedFromDraft } from "./editEvent.ts";
-import { DEFAULT_ATHLETE_PROFILE } from "./profile.ts";
 
 export { parseDurationMinutes, formatDurationLabel } from "./tools/regexFallback.ts";
+import { resolvePerson as resolvePersonShared } from "./tools/resolvePerson.ts";
 import { logIntentRoute } from "./tools/intentLog.ts";
 import {
   findFreeSlots,
@@ -325,16 +325,6 @@ function titleCaseWords(raw: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-function displayNameFromEmail(email: string, fallback: string): string {
-  const local = email.split("@")[0] ?? fallback;
-  const pretty = local
-    .split(/[._]+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-  return pretty || fallback;
-}
-
 function formatDayLabel(iso: string, langDe: boolean, now: Date, tz: string): string {
   const today = localDateInTz(now, tz);
   if (iso === today) return langDe ? "heute" : "today";
@@ -342,80 +332,19 @@ function formatDayLabel(iso: string, langDe: boolean, now: Date, tz: string): st
   return formatInTz(`${iso}T12:00:00.000Z`, { weekday: "short", day: "numeric", month: "short" }, tz);
 }
 
-function emailLocalMatches(emailOrAttendee: string, lower: string): boolean {
-  const email = emailOrAttendee.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? emailOrAttendee;
-  const local = (email.split("@")[0] ?? "").toLowerCase();
-  const spaced = local.replace(/[._]+/g, " ");
-  if (!lower) return false;
-  if (local.includes(lower) || spaced.includes(lower)) return true;
-  const tokens = lower.split(/\s+/).filter((t) => t.length > 1);
-  return tokens.length > 0 && tokens.every((tok) => local.includes(tok) || spaced.includes(tok));
-}
-
 function resolvePerson(
   name: string,
   ctx: AssistantContext,
 ): MeetingDraftAttendee {
-  const lower = name.toLowerCase().trim();
-  const profile = ctx.profile ?? DEFAULT_ATHLETE_PROFILE;
-  if (
-    /\b(my )?manager\b|\bmein(?:en|em|e)?\s+(manager|chef)\b|\bmarkus\b/i.test(lower) ||
-    lower === "manager" ||
-    lower === "chef"
-  ) {
-    return { name: profile.managerName, email: profile.managerEmail };
+  const shared = resolvePersonShared(name, ctx);
+  if (shared && !("candidates" in shared)) {
+    return { name: shared.name, email: shared.email };
   }
-  const people = ctx.people ?? [];
-  const hit = people.find(
-    (p) =>
-      p.names.some((n) => n.toLowerCase().includes(lower)) ||
-      p.emails.some((e) => e.toLowerCase().includes(lower)),
-  );
-  if (hit) {
-    return {
-      name: hit.names[0] || name,
-      email: hit.emails[0],
-    };
+  if (shared && "candidates" in shared && shared.candidates[0]) {
+    const c = shared.candidates[0];
+    return { name: c.name, email: c.email };
   }
-  // Event attendees (e.g. Pia → pia.hofmann@physio-muc.example)
-  for (const e of ctx.events) {
-    for (const a of e.attendees) {
-      if (!emailLocalMatches(a, lower)) continue;
-      const email = a.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? a;
-      return { name: displayNameFromEmail(email, name), email };
-    }
-    if (e.title.toLowerCase().includes(lower)) {
-      const emailHit = e.attendees.find((a) => /@/.test(a) && emailLocalMatches(a, lower))
-        ?? e.attendees.find((a) => /@/.test(a) && !/@ava|athlete|self/i.test(a));
-      if (emailHit) {
-        const email = emailHit.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? emailHit;
-        // Prefer a title fragment that contains the query (e.g. "Pia Hofmann")
-        const titleName = e.title
-          .split(/[—–\-|]/)
-          .map((p) => p.trim())
-          .find((p) => p.toLowerCase().includes(lower));
-        return {
-          name: titleName || displayNameFromEmail(email, name),
-          email,
-        };
-      }
-    }
-  }
-  // Message senders
-  for (const m of ctx.messages) {
-    const from = m.from.toLowerCase();
-    const email = m.from.match(/[\w.+-]+@[\w.-]+/)?.[0];
-    if (
-      from.includes(lower) ||
-      (email && emailLocalMatches(email, lower)) ||
-      (m.subject ?? "").toLowerCase().includes(lower)
-    ) {
-      return {
-        name: email ? displayNameFromEmail(email, name) : name,
-        email,
-      };
-    }
-  }
+  // Name-only fallback when shared resolver finds nothing
   return { name };
 }
 
@@ -617,7 +546,7 @@ function extractFromUtterance(
     out.attendees = [];
   } else {
     const withMatch = lower.match(
-      /\b(?:with|mit)\s+([a-zäöü][a-zäöüß\-]+(?:\s+[a-zäöü][a-zäöüß\-]+)?)/i,
+      /\b(?:with|mit)\s+((?:my\s+|mein(?:en|e|em)?\s+)?(?:[a-zäöü]\.\s*)?[a-zäöü][a-zäöüß\-]+(?:\s+(?:[a-zäöü]\.\s*)?[a-zäöü][a-zäöüß\-]+)?)(?=\s+(?:am|on|at|um|tomorrow|today|heute|morgen|für|for|about|wegen|re|übermorgen|next|nächsten?|called|titled|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|afternoon|morning|evening|nachmittag|vormittag|abend)\b|\s*$|,)/i,
     );
     if (withMatch?.[1] && !/^(me|myself|mir|mich)$/i.test(withMatch[1])) {
       out.attendees = [resolvePerson(withMatch[1].trim(), ctx)];
@@ -1570,6 +1499,13 @@ function pickOfferedSlotOrdinal(
   const lower = text.trim().toLowerCase();
   // Never treat filler (ok / thanks) as “first slot”.
   if (isMeetingFiller(lower)) return undefined;
+  // Clock match against offered slots (“the 16:30 one”)
+  const clock = lower.match(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/);
+  if (clock) {
+    const want = `${clock[1]!.padStart(2, "0")}:${clock[2]}`;
+    const hit = offered.find((s) => s.includes(want) || s.includes(want.replace(":", ".")));
+    if (hit) return hit;
+  }
   if (
     /^(yes|ja|book it|buch(?:e)?(?:\s+(?:es|das))?|nimm(?:\s+die)?\s+erste|take(?:\s+the)?\s+first)[.!?]*$/i.test(
       lower,
@@ -1595,12 +1531,52 @@ function pickOfferedSlotOrdinal(
   ) {
     return offered[2];
   }
+  if (
+    (/^(the\s+)?fourth(\s+one)?[.!?]*$/i.test(lower) ||
+      /^(die\s+)?vierte(s|r)?[.!?]*$/i.test(lower) ||
+      /\b(fourth|vierte)\b/i.test(lower)) &&
+    offered[3]
+  ) {
+    return offered[3];
+  }
+  if (
+    /^(the\s+)?last(\s+one)?[.!?]*$/i.test(lower) ||
+    /^(die\s+)?letzte(s|r)?[.!?]*$/i.test(lower) ||
+    /\b(last|letzte)\b/i.test(lower)
+  ) {
+    return offered[offered.length - 1];
+  }
+  if (/\b(earlier|frühere|fruehere)\b/i.test(lower)) return offered[0];
+  if (/\b(later|spätere|spaetere)\b/i.test(lower)) return offered[offered.length - 1];
   if (/\b(first|erste)\b/i.test(lower)) return offered[0];
   return undefined;
 }
 
 const AGENDA_SKIP_RE =
-  /^(skip|überspringen|no|nein|confirm|bestätigen|passt|weiter|ok|okay|yes|ja)[.!?]*$/i;
+  /^(skip|überspringen|no|nein|confirm|bestätigen|passt|weiter|ok|okay|yes|ja|no agenda|keine agenda|ohne agenda|looks good|passt so|sieht gut aus)[.!?]*$/i;
+
+/** True when the utterance looks like a meeting title, not a time/who answer. */
+function looksLikeTitleAnswer(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length < 2 || t.length > 80) return false;
+  if (isMeetingFiller(t) || isMeetingConfirmSkip(t) || AGENDA_SKIP_RE.test(t)) return false;
+  if (/^\d{1,2}([:.]?\d{2})?\s*(uhr|am|pm)?$/i.test(t)) return false;
+  if (
+    /^(the\s+)?(first|second|third|fourth|last|earlier|later)(\s+one)?$/i.test(t) ||
+    /^(die\s+)?(erste|zweite|dritte|vierte|letzte|frühere|spätere)(s|r)?$/i.test(t)
+  ) {
+    return false;
+  }
+  if (/^(with|mit|today|tomorrow|heute|morgen)\b/i.test(t)) return false;
+  // Prefer multi-word or capitalised noun phrases ("Rehab check", "Sponsor prep")
+  return /[A-Za-zÄÖÜäöüß]{2,}/.test(t);
+}
+
+function looksLikeAgendaSkip(text: string): boolean {
+  return /^(no agenda|keine agenda|ohne agenda|skip|überspringen|looks good|passt so|sieht gut aus|none|nichts)[.!?]*$/i.test(
+    text.trim(),
+  );
+}
 
 function fillerAck(langDe: boolean, variant: number): string {
   const en = ["No rush — ", "Sure — ", "All good — ", "Got it — "];
@@ -2515,14 +2491,89 @@ export function runMeetingFlow(
         }
 
         if (!draft.start) {
-          const result = askTimeWithAck(
+          // Out-of-order: title / agenda / who answer while still on time.
+          let sideAck = ack;
+          if (!draft.title?.trim() && looksLikeTitleAnswer(text)) {
+            draft.title = text.trim().slice(0, 120);
+            if (!draft.askedSteps.includes("title")) {
+              draft.askedSteps = [...draft.askedSteps, "title"];
+            }
+            sideAck =
+              (langDe
+                ? `Alles klar, Titel „${draft.title}“ — `
+                : `Got it, title “${draft.title}” — `) + (ack || "");
+          } else if (looksLikeAgendaSkip(text)) {
+            if (!draft.askedSteps.includes("agenda")) {
+              draft.askedSteps = [...draft.askedSteps, "agenda"];
+            }
+            sideAck =
+              (langDe ? "Alles klar, ohne Agenda — " : "Got it, no agenda — ") + (ack || "");
+          } else if (
+            !draft.attendees.length &&
+            !draft.blockForSelf &&
+            extracted.attendees?.length
+          ) {
+            // already merged via extractFromUtterance
+            sideAck = ackTakenBits(extracted, langDe) || sideAck;
+          } else if (
+            !draft.attendees.length &&
+            !draft.blockForSelf &&
+            !/^(with|mit)\b/i.test(lower) &&
+            text.trim().split(/\s+/).length <= 3 &&
+            /[A-Za-zÄÖÜäöüß]{2,}/.test(text)
+          ) {
+            const named = resolvePerson(text.trim(), ctx);
+            if (named.email) {
+              draft.attendees = [named];
+              if (!draft.askedSteps.includes("who")) {
+                draft.askedSteps = [...draft.askedSteps, "who"];
+              }
+              sideAck =
+                (langDe
+                  ? `Alles klar, mit ${named.name} — `
+                  : `Got it, with ${named.name} — `) + (ack || "");
+            }
+          }
+
+          const slots = (draft.offeredSlots ?? []).slice(0, 3);
+          const guess = slots[0];
+          const variant = (draft.askVariant ?? 0) + 1;
+          draft.askVariant = variant;
+          const guessBit = guess
+            ? langDe
+              ? ` Meintest du ${guess}${slots.length > 1 ? `, die letzte (${slots[slots.length - 1]})` : ""}?`
+              : ` Did you mean ${guess}${slots.length > 1 ? `, the last one (${slots[slots.length - 1]})` : ""}?`
+            : "";
+          const ask =
+            variant % 2 === 0
+              ? langDe
+                ? `Welche der Zeiten passt?${slots.length ? ` ${slots.join(" · ")}` : ""}${guessBit}`
+                : `Which time works?${slots.length ? ` ${slots.join(" · ")}` : ""}${guessBit}`
+              : langDe
+                ? `Noch die Uhrzeit — tippe eine Option oder schreib z. B. „die letzte“.${guessBit}`
+                : `Still need a time — tap a slot or say e.g. “the last one”.${guessBit}`;
+          const base = askTimeWithAck(
             draft,
             ctx,
             now,
             langDe,
-            ack,
+            sideAck,
             constraintFromPartOfDay(draft.partOfDay),
           );
+          const result: MeetingFlowResult = {
+            ...base,
+            meetingDraft: {
+              ...(base.meetingDraft ?? draft),
+              askVariant: variant,
+              title: draft.title,
+              attendees: draft.attendees,
+              askedSteps: draft.askedSteps,
+            },
+            message: {
+              ...base.message,
+              text: `${sideAck}${ask}`.replace(/\s+/g, " ").trim(),
+            },
+          };
           stampLog(text, result, result.meetingDraft);
           return result;
         }
@@ -2591,6 +2642,34 @@ export function runMeetingFlow(
           return result;
         }
         const result = askSubject(draft, ctx, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      // Out-of-order: "no agenda" at the title step → fill agenda, re-ask title in new words.
+      if (looksLikeAgendaSkip(text) && !draft.title?.trim()) {
+        if (!draft.askedSteps.includes("agenda")) {
+          draft.askedSteps = [...draft.askedSteps, "agenda"];
+        }
+        const variant = (draft.askVariant ?? 0) + 1;
+        draft.askVariant = variant;
+        const base = askSubject(draft, ctx, langDe);
+        const ask =
+          variant % 2 === 0
+            ? langDe
+              ? "Alles klar, ohne Agenda — wie soll der Termin heißen?"
+              : "Got it, no agenda — what should we call the meeting?"
+            : langDe
+              ? "Notiert. Welchen Titel soll ich nehmen?"
+              : "Noted. What title should I use?";
+        const result: MeetingFlowResult = {
+          ...base,
+          meetingDraft: {
+            ...(base.meetingDraft ?? draft),
+            askVariant: variant,
+            askedSteps: draft.askedSteps,
+          },
+          message: { ...base.message, text: ask },
+        };
         stampLog(text, result, result.meetingDraft);
         return result;
       }

@@ -13,6 +13,11 @@ import {
   type RegexRoute,
   wantsDailyBriefing,
 } from "./regexFallback.ts";
+import {
+  briefingDateFromSlots,
+  extractTemporalSlots,
+  hasTemporalSlots,
+} from "./extractTemporalSlots.ts";
 
 export function lastUserText(recentTurns?: RecentTurn[]): string | undefined {
   if (!recentTurns?.length) return undefined;
@@ -23,7 +28,7 @@ export function lastUserText(recentTurns?: RecentTurn[]): string | undefined {
   return undefined;
 }
 
-/** Prior turn was a day briefing / recap (or user asked for one). */
+/** Prior turn was a read-only calendar answer (briefing, week, conflicts, next-meeting). */
 export function wasBriefingContext(
   recentTurns?: RecentTurn[],
   opts?: { lastTool?: string | null; lastResultKind?: string | null },
@@ -31,8 +36,11 @@ export function wasBriefingContext(
   if (
     opts?.lastResultKind === "briefing" ||
     opts?.lastResultKind === "recap" ||
+    opts?.lastResultKind === "calendar" ||
     opts?.lastTool === "daily_briefing" ||
-    opts?.lastTool === "recap"
+    opts?.lastTool === "recap" ||
+    opts?.lastTool === "list_conflicts" ||
+    opts?.lastTool === "prep_next_meeting"
   ) {
     return true;
   }
@@ -216,25 +224,30 @@ export function isAmbiguousPlanChangeAsk(text: string): boolean {
 }
 
 /** Short continuations after a briefing: "and for 5th of december", "what about monday". */
-export function isBriefingDayFollowUp(userText: string): boolean {
+export function isBriefingDayFollowUp(userText: string, now: Date = new Date()): boolean {
   const text = normalizeIntentText(userText);
   if (!text || text.length > 100) return false;
   if (isBriefingExcludedFollowUp(text)) return false;
 
-  const dateArg = parseBriefingDateArg(text);
-  if (!dateArg) return false;
+  const slots = extractTemporalSlots(text, now);
+  const dateArg = parseBriefingDateArg(text, now) ?? briefingDateFromSlots(slots);
+  if (!dateArg && !(slots.range === "weekend" || slots.range === "week")) return false;
 
-  // Explicit continuation phrasing — plus bare day after a briefing ("tomorrow?", "Mittwoch?")
+  // Explicit continuation phrasing — plus bare day / weekend after a calendar answer
   return (
     /^(and|also|what about|how about|same for|same on|und|auch|was ist mit|wie sieht|was ist mit)\b/.test(
       text,
     ) ||
     /^(for|on|am|für)\b/.test(text) ||
-    /^(tomorrow|today|tonight|morgen|heute|übermorgen|uebermorgen)[?.!]*$/i.test(text) ||
+    /^(tomorrow|today|tonight|morgen|heute|übermorgen|uebermorgen)[?.!]*/i.test(text) ||
+    /^(und\s+)?(am\s+)?wochenende[?.!]*$/i.test(text) ||
+    /^(morgen|heute)\s+(früh|frueh|vormittag|nachmittag|abend)[?.!]*$/i.test(text) ||
     new RegExp(
       `^(and |und )?(${"monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag"})[?.!]*$`,
       "i",
-    ).test(text)
+    ).test(text) ||
+    (hasTemporalSlots(slots) &&
+      /^(and|also|what about|how about|und|auch)\b/i.test(text))
   );
 }
 
@@ -243,12 +256,21 @@ export function resolveBriefingFollowUp(
   userText: string,
   recentTurns: RecentTurn[] | undefined,
   now: Date = new Date(),
+  opts?: { lastTool?: string | null; lastResultKind?: string | null },
 ): RegexRoute | null {
-  if (!wasBriefingContext(recentTurns)) return null;
-  if (!isBriefingDayFollowUp(userText)) return null;
-  const date = parseBriefingDateArg(userText, now);
+  if (!wasBriefingContext(recentTurns, opts)) return null;
+  if (!isBriefingDayFollowUp(userText, now)) return null;
+  const slots = extractTemporalSlots(userText, now);
+  const date =
+    briefingDateFromSlots(slots) ?? parseBriefingDateArg(userText, now);
   if (!date) return null;
-  return { tool: "daily_briefing", args: { date } };
+  return {
+    tool: "daily_briefing",
+    args: {
+      date,
+      ...(slots.daypart ? { partOfDay: slots.daypart } : {}),
+    },
+  };
 }
 
 const WORD_N: Record<string, number> = {

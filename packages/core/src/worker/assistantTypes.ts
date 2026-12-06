@@ -102,4 +102,6 @@ export interface AssistantTurnResult {
   lastSentEmail?: import("./composeEmail.ts").LastSentEmail | null;
   /** Reminder list updates from list/cancel/set handlers. */
   reminders?: Array<{ id: string; text: string; when: string }> | null;
+  /** Open unsent reply draft for refine (warmer / kürzer / …). */
+  openReplyDraft?: { messageId: string; body: string } | null;
 }

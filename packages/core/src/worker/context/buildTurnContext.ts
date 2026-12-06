@@ -68,6 +68,8 @@ export interface ConversationFocus {
   lastSentEmail?: import("../composeEmail.ts").LastSentEmail | null;
   /** Approved (or test-seeded) reminders for list/cancel. */
   reminders?: Array<{ id: string; text: string; when: string }>;
+  /** Open unsent reply draft for tone refine. */
+  openReplyDraft?: { messageId: string; body: string } | null;
 }
 
 export interface TurnContextContact {

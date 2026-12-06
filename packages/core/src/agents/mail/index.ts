@@ -38,6 +38,7 @@ export function runMailSpecialist(
     pendingTrackReply: out.pendingTrackReply,
     replyWatches: out.replyWatches,
     composeDraft: out.composeDraft,
+    openReplyDraft: out.openReplyDraft,
   };
 }
 

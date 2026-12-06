@@ -442,18 +442,36 @@ export function splitMultiQuestionIntents(
   userText: string,
   now: Date,
 ): Array<{ tool: ToolName; args: Record<string, unknown> }> | null {
-  const t = userText.trim();
+  // Strip politeness wrappers on long asks
+  let t = userText
+    .trim()
+    .replace(/^(could you please|can you please|kannst du bitte|würdest du bitte)\s+/i, "")
+    .replace(/\bschauen,?\s*ob\b/gi, "ob")
+    .trim();
   if (t.length < 80) return null;
+
+  // "draft a note to X saying…" is a single compose — never split/search
+  if (
+    /\b(draft|write|send)\s+(a\s+)?(short\s+)?(note|message)\s+to\s+/i.test(t) ||
+    wantsComposeEmail(t)
+  ) {
+    if (
+      /\b(draft|write|send)\s+(a\s+)?(short\s+)?(note|message|mail|e-?mail)\s+to\s+/i.test(t)
+    ) {
+      return [{ tool: "compose_email", args: { intent: t } }];
+    }
+  }
 
   // Long manager-style asks: day plan + conflicts + urgent mail (cap 3)
   const hasDay =
     /\b(wednesday|thursday|friday|monday|tuesday|mittwoch|donnerstag|freitag|montag|dienstag|tomorrow|morgen|today|heute)\b/i.test(
       t,
-    ) && /\b(looks like|what's on|was steht|day|plan|an)\b/i.test(t);
+    ) && /\b(looks like|what's on|was steht|day|plan|an|zeit habe|free|busy)\b/i.test(t);
   const hasConflict = /\b(clash|clashes|conflict|konflikt|überschneid|overlap)\b/i.test(t);
   const hasMail =
     /\b(email|mail|e-?mail)\b/i.test(t) &&
-    /\b(answer|reply|need|urgent|wichtig|antwort|markus|geschrieben)\b/i.test(t);
+    /\b(answer|reply|need|urgent|wichtig|antwort|markus)\b/i.test(t) &&
+    !/\bgeschrieben\b/i.test(t);
 
   if (hasDay || hasConflict || hasMail) {
     const routes: Array<{ tool: ToolName; args: Record<string, unknown> }> = [];
@@ -481,10 +499,10 @@ export function splitMultiQuestionIntents(
     if (routes.length >= 2) return routes.slice(0, 3);
   }
 
-  // Split on ?, and/und with a following question cue — keep chunks that route usefully
+  // Split on clause boundaries (", and", "und falls ja", "and if") — up to 3 parts
   const chunks = t
     .split(
-      /\?\s*|,\s*(?=(?:and|und|whether|ob|if)\b)|\band\b(?=\s+(?:whether|if|can|what|ob))\s+|\bund\b(?=\s+(?:ob|was|kann))\s+/i,
+      /\?\s*|,\s*(?=(?:and|und|whether|ob|if|falls)\b)|\band\b(?=\s+(?:whether|if|can|what|ob|falls))\s+|\bund\b(?=\s+(?:ob|was|kann|falls))\s+|\bfalls\s+ja[, ]*/i,
     )
     .map((c) => c.trim())
     .filter((c) => c.length > 8)
@@ -493,8 +511,11 @@ export function splitMultiQuestionIntents(
 
   const routes: Array<{ tool: ToolName; args: Record<string, unknown> }> = [];
   for (const chunk of chunks) {
-    // Strip leftover greeting crumbs
-    const cleaned = chunk.replace(/^(hi|hello|hey|hallo|iselle)\b[,!\s]*/i, "").trim();
+    // Strip leftover greeting / politeness crumbs
+    const cleaned = chunk
+      .replace(/^(hi|hello|hey|hallo|iselle)\b[,!\s]*/i, "")
+      .replace(/^(could you please|can you please|kannst du bitte)\s+/i, "")
+      .trim();
     if (!cleaned) continue;
     const r = regexRouteIntent(cleaned, { now });
     if (
@@ -944,6 +965,7 @@ function finishPlan(input: {
     ?.pendingTrackReply;
   const replyWatches = results.find((r) => r.replyWatches !== undefined)?.replyWatches;
   const composeDraft = results.find((r) => r.composeDraft !== undefined)?.composeDraft;
+  const openReplyDraft = results.find((r) => r.openReplyDraft !== undefined)?.openReplyDraft;
   const clarifyOptions =
     results.find((r) => r.clarifyOptions?.length)?.clarifyOptions ??
     pending?.options;
@@ -974,6 +996,7 @@ function finishPlan(input: {
       ...(pendingTrackReply !== undefined ? { pendingTrackReply } : {}),
       ...(replyWatches !== undefined ? { replyWatches } : {}),
       ...(composeDraft !== undefined ? { composeDraft } : {}),
+      ...(openReplyDraft !== undefined ? { openReplyDraft } : {}),
       ...(focusedEventId ? { focusedEventId } : {}),
     },
     turnCtx,

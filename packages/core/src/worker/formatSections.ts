@@ -61,7 +61,7 @@ const LABELS: Record<
 };
 
 export function detectReplyLang(text: string): FormatLang {
-  return /\b(der|die|das|und|ich|heute|morgen|gestern|bitte|welche|was|wie|für|nicht|einen|eine|termin|frist|fällig|wichtig|antwort|verfolgen|verfolge|betreff|gefunden|absender|soll|zeig|meine|woche|passt|danke|liegt|hab|erinnerungen|erinnerung|steht|ansteht|frei|zeit|donnerstag|mittwoch|dienstag|montag|freitag|samstag|sonntag)\b/i.test(
+  return /\b(der|die|das|und|ich|heute|morgen|gestern|bitte|welche|was|wie|für|nicht|einen|eine|termin|frist|fällig|wichtig|antwort|antworte|verfolgen|verfolge|betreff|gefunden|absender|soll|zeig|meine|woche|passt|danke|liegt|hab|erinnerungen|erinnerung|erinnere|mich|stunden|minuten|steht|ansteht|frei|zeit|donnerstag|mittwoch|dienstag|montag|freitag|samstag|sonntag|ans|aufs)\b/i.test(
     text,
   )
     ? "de"
