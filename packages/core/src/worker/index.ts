@@ -121,6 +121,15 @@ export {
 } from "./fewShots.ts";
 export { isUnderstandV2Enabled } from "./understandV2.ts";
 export {
+  createRecordedIntentLlm,
+  stripVolatilePrompt,
+  recordingHash,
+  defaultRecordingsDir,
+  type CreateRecordedIntentLlmOpts,
+  type RecordingPayload,
+  type RouteInput as RecordedRouteInput,
+} from "./testing/recordedIntentLlm.ts";
+export {
   startFollowup,
   applyReplyArrival,
   isFollowupOverdue,

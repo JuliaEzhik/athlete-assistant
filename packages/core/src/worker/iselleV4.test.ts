@@ -149,8 +149,8 @@ describe("v4 §3 hotfixes", () => {
         true,
       );
     } finally {
-      if (prev === undefined) delete process.env.ISELLE_UNDERSTAND_V2;
-      else process.env.ISELLE_UNDERSTAND_V2 = prev;
+      // Suite setup pins V2 off; do not leave env undefined (production default is ON).
+      process.env.ISELLE_UNDERSTAND_V2 = prev === undefined ? "0" : prev;
     }
   });
 
@@ -202,8 +202,7 @@ describe("v4 §3 hotfixes", () => {
       expect(ask.meetingDraft).toBeNull();
       expect(ask.parkedMeetingDraft).toBeTruthy();
     } finally {
-      if (prev === undefined) delete process.env.ISELLE_UNDERSTAND_V2;
-      else process.env.ISELLE_UNDERSTAND_V2 = prev;
+      process.env.ISELLE_UNDERSTAND_V2 = prev === undefined ? "0" : prev;
     }
   });
 

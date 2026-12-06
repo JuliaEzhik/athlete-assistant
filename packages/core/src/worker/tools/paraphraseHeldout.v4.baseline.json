@@ -1,0 +1,162 @@
+{
+  "passed": 132,
+  "total": 157,
+  "rate": 0.8407643312101911,
+  "failed": [
+    {
+      "text": "how's Thursday shaping up?",
+      "got": "unclear",
+      "want": "briefing"
+    },
+    {
+      "text": "do I have a free hour on Wednesday?",
+      "got": "unclear",
+      "want": [
+        "free_time",
+        "availability_check"
+      ]
+    },
+    {
+      "text": "is there a gap Thursday morning?",
+      "got": "unclear",
+      "want": [
+        "free_time",
+        "availability_check"
+      ]
+    },
+    {
+      "text": "Hab ich Freitagvormittag eine Lücke?",
+      "got": "unclear",
+      "want": [
+        "free_time",
+        "availability_check"
+      ]
+    },
+    {
+      "text": "what's double-booked on Wednesday afternoon?",
+      "got": "unclear",
+      "want": "conflicts"
+    },
+    {
+      "text": "Gibt es Überschneidungen am Mittwoch?",
+      "got": "unclear",
+      "want": "conflicts"
+    },
+    {
+      "text": "what overlaps on Friday?",
+      "got": "unclear",
+      "want": "conflicts"
+    },
+    {
+      "text": "bin ich irgendwo doppelt gebucht?",
+      "got": "unclear",
+      "want": "conflicts"
+    },
+    {
+      "text": "Mach mir einen Termin mit Anna am Freitag, eine Stunde",
+      "got": "free_time",
+      "want": "book_meeting"
+    },
+    {
+      "text": "Leg einen Termin mit Anna an",
+      "got": "move_event",
+      "want": "book_meeting"
+    },
+    {
+      "text": "book something with Markus",
+      "got": "unclear",
+      "want": "book_meeting"
+    },
+    {
+      "text": "drop the physio session on wednesday",
+      "got": "unclear",
+      "want": "cancel_event"
+    },
+    {
+      "text": "schick den Termin auf 17 Uhr",
+      "got": "unclear",
+      "want": "move_event"
+    },
+    {
+      "text": "change the title to Recovery block",
+      "got": "unclear",
+      "want": [
+        "rename_event",
+        "edit_event"
+      ]
+    },
+    {
+      "text": "what does the selection email say?",
+      "got": "unclear",
+      "want": "read_email"
+    },
+    {
+      "text": "what needs me in my inbox?",
+      "got": "unclear",
+      "want": [
+        "search_email",
+        "prioritize_emails"
+      ]
+    },
+    {
+      "text": "Welche Mails brauchen mich?",
+      "got": "unclear",
+      "want": [
+        "search_email",
+        "prioritize_emails"
+      ]
+    },
+    {
+      "text": "summarize my inbox",
+      "got": "read_email",
+      "want": [
+        "search_email",
+        "prioritize_emails",
+        "recap"
+      ]
+    },
+    {
+      "text": "Fass meine Mails zusammen",
+      "got": "unclear",
+      "want": [
+        "search_email",
+        "prioritize_emails",
+        "recap"
+      ]
+    },
+    {
+      "text": "hmm",
+      "got": "unclear",
+      "want": "smalltalk"
+    },
+    {
+      "text": "super, merci",
+      "got": "unclear",
+      "want": "smalltalk"
+    },
+    {
+      "text": "nope that's all",
+      "got": "unclear",
+      "want": "smalltalk"
+    },
+    {
+      "text": "how did today go?",
+      "got": "unclear",
+      "want": [
+        "recap",
+        "briefing"
+      ]
+    },
+    {
+      "text": "track whether Markus replies",
+      "got": "unclear",
+      "want": "track_reply"
+    },
+    {
+      "text": "Sag Bescheid wenn Pia antwortet",
+      "got": "compose_email",
+      "want": "track_reply"
+    }
+  ],
+  "note": "Offline gate: rate ≥ committed baseline and ≥ 0.75. Do not tune regexes to this file."
+}
