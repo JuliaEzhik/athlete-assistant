@@ -57,7 +57,8 @@ describe("chip swap + conflicts (#compose / compact / local)", () => {
     expect(String(card.payload.body)).toMatch(/Dear Markus/i);
     expect(String(card.payload.body)).toMatch(/Kind regards,\nAva/);
     expect(String(card.payload.body)).not.toMatch(/\bask if he arranged\b/i);
-    expect(String(card.payload.subject)).toMatch(/sponsor/i);
+    expect(String(card.payload.subject).toLowerCase()).toMatch(/appointment|sponsor/);
+    expect(String(card.payload.subject)).not.toBe("Appointment with the sponsor");
 
     const focus = nextConversationState(undefined, out);
     const refined = runAssistantTurnSync("make it shorter", ctx, { focus });

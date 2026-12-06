@@ -96,4 +96,6 @@ export interface AssistantTurnResult {
   replyWatches?: import("./trackReply.ts").ReplyWatch[];
   /** Pending new-email compose (not a thread reply). */
   composeDraft?: import("./composeEmail.ts").ComposeDraft | null;
+  /** Last approved outgoing compose — only for explicit reuse. */
+  lastSentEmail?: import("./composeEmail.ts").LastSentEmail | null;
 }

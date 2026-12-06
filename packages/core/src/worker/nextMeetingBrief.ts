@@ -29,13 +29,24 @@
  * card.payload.description = draft.agenda. Add description? to NormalizedEvent
  * and map it both ways so agenda/notes survive a sync and show up here.
  */
+import { formatDayLabel } from "./formatSections.ts";
 import {
   addDaysToIsoDate,
   DEFAULT_TZ,
-  formatInTz,
   formatTimeInTz,
   localDateInTz,
 } from "./time.ts";
+
+/** Athlete identities to omit from attendee lists (never list Ava as a guest). */
+const DEFAULT_SELF_HINTS = [
+  "ava lindgren",
+  "ava",
+  "ava@lindgren-sport.example",
+  "ava.lindgren@federation-sport.example",
+];
+
+const SOLO_TITLE =
+  /\b(training|rest|focus|recovery|protected rest|race sim|training block|ruhe|regeneration|fokus)\b/i;
 
 export type BriefEvent = {
   sourceEventId: string;
@@ -162,6 +173,39 @@ function isTimedMeeting(e: BriefEvent): boolean {
   return true;
 }
 
+function normalizePersonKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[._]+/g, " ");
+}
+
+function isSelfIdentity(raw: string, selfHints: string[]): boolean {
+  const key = normalizePersonKey(raw);
+  if (!key) return false;
+  const emailLocal = key.includes("@") ? key.split("@")[0]! : key;
+  return selfHints.some((h) => {
+    const hint = normalizePersonKey(h);
+    if (!hint) return false;
+    if (key === hint || emailLocal === hint) return true;
+    if (hint.includes("@") && key === hint) return true;
+    // "ava lindgren" ↔ "ava"
+    if (key.startsWith(hint + " ") || hint.startsWith(key + " ")) return true;
+    if (emailLocal === hint.split("@")[0]) return true;
+    return false;
+  });
+}
+
+/** Training/rest/focus blocks that only involve the athlete (no external guests). */
+export function isSelfOnlyBlock(
+  event: BriefEvent,
+  selfHints: string[] = DEFAULT_SELF_HINTS,
+): boolean {
+  if (!SOLO_TITLE.test(event.title)) return false;
+  const people = [...(event.attendees ?? []), event.organizer].filter(
+    (x): x is string => Boolean(x),
+  );
+  if (people.length === 0) return true;
+  return people.every((p) => isSelfIdentity(p, selfHints));
+}
+
 function attendeeLabel(raw: string): string {
   const v = raw.trim();
   if (!v) return v;
@@ -172,9 +216,18 @@ function attendeeLabel(raw: string): string {
   return v;
 }
 
-export function formatAttendees(event: BriefEvent): string {
+export function formatAttendees(
+  event: BriefEvent,
+  selfHints: string[] = DEFAULT_SELF_HINTS,
+): string {
+  if (isSelfOnlyBlock(event, selfHints)) {
+    return SOLO_TITLE.test(event.title) && /training|race sim/i.test(event.title)
+      ? "Training (solo)"
+      : "Solo";
+  }
   const names = [...(event.attendees ?? []), event.organizer]
     .filter((x): x is string => Boolean(x))
+    .filter((x) => !isSelfIdentity(x, selfHints))
     .map(attendeeLabel);
   const uniq = [...new Set(names)];
   return uniq.join(", ");
@@ -201,13 +254,19 @@ export function resolveNextMeeting(
   now: Date,
   tz = DEFAULT_TZ,
   horizonDays = 7,
+  opts?: { selfHints?: string[]; includeSelfOnly?: boolean },
 ): NextMeetingResolution {
   const nowMs = now.getTime();
   const today = localDateInTz(now, tz);
   // Filter by local date <= today+horizon
   const horizonDate = addDaysToIsoDate(today, horizonDays);
+  const selfHints = opts?.selfHints ?? DEFAULT_SELF_HINTS;
+  const includeSelfOnly = opts?.includeSelfOnly === true;
 
-  const timed = events.filter(isTimedMeeting).sort((a, b) => a.start.localeCompare(b.start));
+  const timed = events
+    .filter(isTimedMeeting)
+    .filter((e) => includeSelfOnly || !isSelfOnlyBlock(e, selfHints))
+    .sort((a, b) => a.start.localeCompare(b.start));
 
   const ongoing = timed.find((e) => {
     const s = new Date(e.start).getTime();
@@ -327,7 +386,7 @@ function dayLabel(iso: string, langDe: boolean, now: Date, tz: string): string {
   const today = localDateInTz(now, tz);
   if (iso === today) return langDe ? "heute" : "today";
   if (iso === addDaysToIsoDate(today, 1)) return langDe ? "morgen" : "tomorrow";
-  return formatInTz(`${iso}T12:00:00.000Z`, { weekday: "short", day: "numeric", month: "short" }, tz);
+  return formatDayLabel(iso, langDe ? "de" : "en", tz);
 }
 
 export function detectBriefLang(text: string): "de" | "en" {
@@ -387,14 +446,18 @@ export function formatNextMeetingBrief(input: {
   const day = dayLabel(dayIso, de, input.now, tz);
   const time = formatTimeInTz(event.start, tz);
   const end = formatTimeInTz(event.end, tz);
+  const solo = isSelfOnlyBlock(event);
   const who = formatAttendees(event);
   const notes = eventDescription(event);
   // Lead "about …" only when the calendar description has notes. Never invent
   // a topic from a related email; if no description, the title in the lead is enough.
+  // Self-only blocks: label Training (solo); never "with Ava".
   const whoBit = who
-    ? de
-      ? ` mit ${who}`
-      : ` with ${who}`
+    ? solo
+      ? ` (${who})`
+      : de
+        ? ` mit ${who}`
+        : ` with ${who}`
     : "";
   const aboutBit = notes ? (de ? `, es geht um ${notes}` : `, about ${notes}`) : "";
 

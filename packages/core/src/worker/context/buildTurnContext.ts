@@ -62,6 +62,8 @@ export interface ConversationFocus {
   replyWatches?: import("../trackReply.ts").ReplyWatch[];
   /** Pending new-email compose draft. */
   composeDraft?: import("../composeEmail.ts").ComposeDraft | null;
+  /** Last approved outgoing compose — only for explicit reuse. */
+  lastSentEmail?: import("../composeEmail.ts").LastSentEmail | null;
 }
 
 export interface TurnContextContact {

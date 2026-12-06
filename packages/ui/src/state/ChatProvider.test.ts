@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sanitizeSessionComposeState, type ChatSession } from "./ChatProvider.tsx";
 
 /** Mirrors ChatProvider localStorage payload (unit-level, no DOM). */
 function roundTrip(payload: {
@@ -41,5 +42,43 @@ describe("chat session persistence shape", () => {
     expect(parsed.activeId).toBe("chat_1");
     expect(parsed.sessions[0]!.draft).toBe("half typed message");
     expect(parsed.sessions[0]!.turns).toHaveLength(1);
+  });
+
+  it("clears stale composeDraft body when no proposed send_email card", () => {
+    const session = {
+      id: "chat_1",
+      title: "Write an email",
+      createdAt: "2026-12-02T12:00:00.000Z",
+      updatedAt: "2026-12-02T12:01:00.000Z",
+      draft: "",
+      turns: [
+        {
+          id: "a_1",
+          content: { role: "assistant", text: "Draft ready" },
+          actions: {
+            act1: {
+              card: {
+                type: "send_email",
+                title: "Send",
+                summary: "Hi",
+                payload: { to: "a@b.c", subject: "S", body: "old body" },
+                status: "approved",
+              },
+              doc: { status: "approved", payload: { to: "a@b.c", subject: "S", body: "old body" } },
+            },
+          },
+        },
+      ],
+      conversationState: {
+        composeDraft: {
+          to: "a@b.c",
+          subject: "S",
+          body: "old body",
+          intent: "sponsor",
+        },
+      },
+    } as unknown as ChatSession;
+    const cleaned = sanitizeSessionComposeState(session);
+    expect(cleaned.conversationState?.composeDraft).toBeUndefined();
   });
 });

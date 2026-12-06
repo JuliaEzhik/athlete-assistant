@@ -101,9 +101,19 @@ function isTrackTopicSwitch(text: string): boolean {
   if (!t) return false;
   if (
     /\b(conflict|conflicts|overlap|konflikte?|überschneid)\b/i.test(t) ||
-    /\b(write an email|e-mail schreiben|compose (an? )?e-?mail)\b/i.test(t) ||
-    /\b(what's on|whats on|was steht heute|daily briefing|what's urgent)\b/i.test(t) ||
-    /\b(schedule|book)\b.{0,20}\b(meeting|termin)\b/i.test(t)
+    /\b(write an email|e-mail schreiben|compose (an? )?e-?mail|schreib(?:e)? (eine? )?e-?mails?)\b/i.test(
+      t,
+    ) ||
+    /\b(email|mail)\s+(?:to\s+|an\s+)?[a-zäöü]/i.test(t) ||
+    /\b(what's on|whats on|was steht heute|daily briefing|what's urgent|brief me|briefing)\b/i.test(
+      t,
+    ) ||
+    /\b(brief(?: me)? for|prep(?: me)? for|next meeting|nächste[rsn]? termin|nächste[rsn]? meeting)\b/i.test(
+      t,
+    ) ||
+    /\b(remind(?: me)?|erinner(?:e)?\s*mich|set a reminder)\b/i.test(t) ||
+    /\b(inbox|posteingang|needs? (me|you)|welche mails)\b/i.test(t) ||
+    /\b(schedule|book|set)\b.{0,20}\b(meeting|termin)\b/i.test(t)
   ) {
     return true;
   }

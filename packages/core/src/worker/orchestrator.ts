@@ -51,7 +51,17 @@ import {
   regexRouteIntent,
   resolveRecapArgs,
   wantsDailyBriefing,
+  type RegexEventHint,
 } from "./tools/regexFallback.ts";
+
+function eventHintsForRoute(ctx: { events?: Array<{ title: string; attendees?: string[]; start?: string }> }): RegexEventHint[] | undefined {
+  if (!ctx.events?.length) return undefined;
+  return ctx.events.map((e) => ({
+    title: e.title,
+    attendees: e.attendees,
+    start: e.start,
+  }));
+}
 import {
   isMeetingBookingIntent,
   runMeetingFlow,
@@ -81,6 +91,7 @@ import {
   parseComposeSlots,
   shouldContinueCompose,
   wantsComposeEmail,
+  wantsReuseLastEmail,
 } from "./composeEmail.ts";
 import { isToolName, toGeminiFunctionDeclarations, type ToolName } from "./tools/registry.ts";
 import { validateToolArgs } from "./tools/zodSchemas.ts";
@@ -881,11 +892,21 @@ function pendingFromFocus(
   return p;
 }
 
+function hasReadOnlyCue(text: string): boolean {
+  const lower = normalizeIntentText(text);
+  return (
+    /\b(yesterday|gestern|miss|missed|verpasst|deadline|frist|fällig|due|recap|catch me up|what happened|urgent|wichtig|inbox|mails?|emails?|today|heute|tomorrow|morgen|übermorgen|week|woche|plan|agenda|calendar|termin)\b/i.test(
+      lower,
+    ) || wantsDailyBriefing(lower)
+  );
+}
+
 function bestGuessReadOnlyRoute(
   text: string,
   now: Date,
-): { tool: ToolName; args: Record<string, unknown> } {
+): { tool: ToolName; args: Record<string, unknown> } | null {
   const lower = normalizeIntentText(text);
+  if (!hasReadOnlyCue(text)) return null;
   const wantsPast =
     /\b(yesterday|gestern|miss|missed|verpasst|deadline|frist|fällig|due|recap|catch me up|what happened)\b/i.test(
       lower,
@@ -922,12 +943,22 @@ function tryPendingRoute(
     const normal = regexRouteIntent(text, {
       contextRef: ctx.contextRef,
       now,
+      events: eventHintsForRoute(ctx),
     });
-    const fellBack =
-      normal.tool === "ask_clarification" || normal.tool === "general_chat";
-    const route = fellBack
-      ? bestGuessReadOnlyRoute(text, now)
-      : { tool: normal.tool, args: normal.args as Record<string, unknown> };
+    // Prefer the normal route (help, greeting, small talk, free-time…).
+    // Best-guess briefing/recap only when the new text has a real read-only cue.
+    const softChat =
+      normal.tool === "ask_clarification" ||
+      (normal.tool === "general_chat" &&
+        !["help", "greeting", "thanks", "hmm", "smalltalk"].includes(
+          String((normal.args as { replyHint?: string }).replyHint ?? ""),
+        ));
+    const guess = softChat ? bestGuessReadOnlyRoute(text, now) : null;
+    const route = guess
+      ? guess
+      : softChat
+        ? { tool: "general_chat" as const, args: { replyHint: "hmm" } }
+        : { tool: normal.tool, args: normal.args as Record<string, unknown> };
     const agent = specialistForTool(route.tool, text) ?? "iselle";
     return finishPlan({
       text,
@@ -942,7 +973,7 @@ function tryPendingRoute(
       trace: [
         {
           agent: "iselle",
-          tool: fellBack ? "pending_rephrase_best_guess" : "pending_rephrase_route",
+          tool: guess ? "pending_rephrase_best_guess" : "pending_rephrase_route",
           ok: true,
           latencyMs: 0,
           note: `${route.tool}:${JSON.stringify(route.args)}`,
@@ -1108,11 +1139,8 @@ function meetingFlowToOrchestrator(
       },
     ],
   };
-  const guarded =
-    opts?.userText != null
-      ? guardIdenticalReply(raw, opts.userText, opts.recentTurns)
-      : raw;
-  return finalizeTurn(guarded, turnCtx, turnCtxMs, uid);
+  // Meeting flow owns its own re-asks — never replace with generic change/confirm.
+  return finalizeTurn(raw, turnCtx, turnCtxMs, uid);
 }
 
 /** Post-create edits when lastCreatedEvent exists (“make a duration 1 hour”). */
@@ -1209,17 +1237,19 @@ function tryComposeEmailRoute(
 ): OrchestratorResult | null {
   const draft = opts?.focus?.composeDraft;
   // Pending compose must not swallow conflicts / briefing / meetings / track.
-  if (draft && !wantsComposeEmail(text) && isOtherDomainIntent(text)) {
+  if (draft && !wantsComposeEmail(text) && !wantsReuseLastEmail(text) && isOtherDomainIntent(text)) {
     return null;
   }
   const cont = shouldContinueCompose(text, draft);
-  if (!wantsComposeEmail(text) && !cont) return null;
+  if (!wantsComposeEmail(text) && !wantsReuseLastEmail(text) && !cont) return null;
   const slots = parseComposeSlots(text);
   const bare = isBareComposePrompt(text);
-  // Bare chip must not forward a finished draft’s to/intent.
+  const fresh =
+    bare || wantsComposeEmail(text) || wantsReuseLastEmail(text) || !cont;
+  // Bare / new phrasing must not forward a finished draft’s to/intent/body.
   const out = runToolHandler(
     "compose_email",
-    bare
+    bare || wantsReuseLastEmail(text)
       ? {}
       : {
           ...(slots.recipientHint || (cont ? draft?.to || draft?.recipientHint : undefined)
@@ -1233,8 +1263,9 @@ function tryComposeEmailRoute(
             ? { intent: slots.intent || (cont ? draft?.intent : undefined) }
             : {}),
         },
-    // Drop stale composeDraft from ctx when starting fresh so the handler cannot inherit it.
-    bare && draft ? { ...ctx, focus: { ...ctx.focus, composeDraft: undefined } } : ctx,
+    fresh && draft
+      ? { ...ctx, focus: { ...ctx.focus, composeDraft: undefined } }
+      : ctx,
     text,
   );
   return finalizeTurn(
@@ -1265,7 +1296,11 @@ function tryListConflictsRoute(
   extraTrace: AgentTraceStep[] = [],
 ): OrchestratorResult | null {
   const now = ctx.now ?? new Date();
-  const route = regexRouteIntent(text, { contextRef: ctx.contextRef, now });
+  const route = regexRouteIntent(text, {
+    contextRef: ctx.contextRef,
+    now,
+    events: eventHintsForRoute(ctx),
+  });
   if (route.tool !== "list_conflicts") return null;
   const out = runToolHandler("list_conflicts", route.args, ctx, text);
   return finalizeTurn(
@@ -1676,7 +1711,13 @@ export function orchestrateAssistantTurnSync(
         } satisfies ReturnType<typeof regexRouteIntent>)
       : null;
   const fallback =
-    contextual ?? dayPlan ?? regexRouteIntent(text, { contextRef: focusRef, now });
+    contextual ??
+    dayPlan ??
+    regexRouteIntent(text, {
+      contextRef: focusRef,
+      now,
+      events: eventHintsForRoute(ctx),
+    });
   // Slot + duration after a plan must never re-run daily_briefing.
   if (
     (isSlotDurationAsk(text) || isMeetingBookingIntent(text)) &&
@@ -1900,7 +1941,11 @@ export async function orchestrateAssistantTurn(
     });
   }
 
-  const chatHistory = toModelHistory(opts?.recentTurns, 16);
+  // Compose / reuse: never feed prior turns or old bodies into the router.
+  const chatHistory =
+    wantsComposeEmail(text) || wantsReuseLastEmail(text)
+      ? []
+      : toModelHistory(opts?.recentTurns, 16);
 
   // LLM path: domain tools + turn context + real chat history → handlers → model writes reply.
   // Do not pre-empt with briefing/context/day-plan regex.
@@ -2043,6 +2088,35 @@ export async function orchestrateAssistantTurn(
               {
                 agent: "mail",
                 tool: "track_reply_swap",
+                ok: true,
+                latencyMs: Date.now() - routeStarted,
+              },
+            ],
+          )!;
+        }
+        // New compose wins over draft_reply (never reuse a sticky thread for “email my manager”).
+        if (
+          calls?.length &&
+          (wantsComposeEmail(text) || wantsReuseLastEmail(text)) &&
+          calls.every(
+            (c) =>
+              c.name === "general_chat" ||
+              c.name === "ask_clarification" ||
+              c.name === "draft_reply" ||
+              c.name === "compose_email",
+          )
+        ) {
+          return tryComposeEmailRoute(
+            text,
+            ctxFocused,
+            opts,
+            turnCtx,
+            turnCtxMs,
+            [
+              ...baseTrace,
+              {
+                agent: "mail",
+                tool: "compose_email_swap",
                 ok: true,
                 latencyMs: Date.now() - routeStarted,
               },
@@ -2249,7 +2323,11 @@ export async function orchestrateAssistantTurn(
   const fallback =
     contextual ??
     dayPlan ??
-    regexRouteIntent(text, { contextRef: focusRef, now });
+    regexRouteIntent(text, {
+      contextRef: focusRef,
+      now,
+      events: eventHintsForRoute(ctx),
+    });
   const agent = specialistForTool(fallback.tool, text) ?? "iselle";
   const routeTool =
     fallback.tool === "recap"

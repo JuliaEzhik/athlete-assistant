@@ -276,6 +276,9 @@ export function AssistantChat({
       const turn = turns[i]!;
       for (const { card, doc } of Object.values(turn.actions)) {
         if (card.type !== "send_email") continue;
+        // Only an unsent proposed card may feed refine — never a sent/approved body.
+        const status = doc.status ?? card.status;
+        if (status !== "proposed") continue;
         const payload = doc.payload ?? card.payload;
         if (String(payload.messageId ?? "") !== messageId) continue;
         const body = String(payload.body ?? "");
@@ -866,11 +869,19 @@ export function AssistantChat({
                       meetingDraft: undefined,
                     }));
                   }
-                  // Finished compose must not stick — next “Write an email” starts fresh.
+                  // Finished compose must not stick — store lastSent for explicit reuse only.
                   if (card.type === "send_email") {
+                    const payload = next.payload ?? card.payload;
                     chat.setConversationState((prev) => ({
                       ...prev,
                       composeDraft: undefined,
+                      pendingClarification: undefined,
+                      lastClarifyQuestion: undefined,
+                      lastSentEmail: {
+                        to: String(payload.to ?? ""),
+                        subject: String(payload.subject ?? ""),
+                        body: String(payload.body ?? ""),
+                      },
                     }));
                   }
                 }}
@@ -879,6 +890,8 @@ export function AssistantChat({
                     chat.setConversationState((prev) => ({
                       ...prev,
                       composeDraft: undefined,
+                      pendingClarification: undefined,
+                      lastClarifyQuestion: undefined,
                     }));
                   }
                   if (card.type === "create_event") {

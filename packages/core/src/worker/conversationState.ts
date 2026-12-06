@@ -46,6 +46,7 @@ export function nextConversationState(
     | "pendingTrackReply"
     | "replyWatches"
     | "composeDraft"
+    | "lastSentEmail"
   >,
   opts?: {
     pinnedMessageId?: string;
@@ -149,14 +150,13 @@ export function nextConversationState(
         ? result.lastCreatedEvent
         : prev?.lastCreatedEvent;
 
+  // Pending track only persists when this turn returns it; topic switch / completion clears.
   const pendingTrackReply =
     result.pendingTrackReply === null
       ? undefined
       : result.pendingTrackReply !== undefined
         ? result.pendingTrackReply
-        : tool === "track_reply"
-          ? undefined
-          : prev?.pendingTrackReply;
+        : undefined;
 
   const replyWatches =
     result.replyWatches !== undefined ? result.replyWatches : prev?.replyWatches;
@@ -170,6 +170,13 @@ export function nextConversationState(
         : tool === "compose_email"
           ? prev?.composeDraft
           : undefined;
+
+  const lastSentEmail =
+    result.lastSentEmail === null
+      ? undefined
+      : result.lastSentEmail !== undefined
+        ? result.lastSentEmail
+        : prev?.lastSentEmail;
 
   return {
     focusedMessageId,
@@ -189,5 +196,6 @@ export function nextConversationState(
       : { pendingTrackReply: undefined }),
     ...(replyWatches !== undefined ? { replyWatches } : {}),
     ...(composeDraft !== undefined ? { composeDraft } : { composeDraft: undefined }),
+    ...(lastSentEmail !== undefined ? { lastSentEmail } : { lastSentEmail: undefined }),
   };
 }

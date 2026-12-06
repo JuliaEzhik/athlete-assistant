@@ -65,6 +65,10 @@ export const PrepNextMeetingArgs = z.object({
 
 export const ListConflictsArgs = z.object({
   range: z.string().optional(),
+  /** Weekday / today / tomorrow / YYYY-MM-DD — filter conflicts to that day. */
+  day: z.string().optional(),
+  /** "fix" → per-conflict move/keep/decline chips; default is list. */
+  mode: z.enum(["list", "fix"]).optional(),
 });
 
 export const TrackReplyArgs = z.object({
@@ -100,6 +104,7 @@ export const EditEventArgs = z.object({
   newStart: z.string().optional(),
   attendee: z.string().optional(),
   newTitle: z.string().optional(),
+  titleHint: z.string().optional(),
 });
 
 export const CheckAttendeeAvailabilityArgs = z.object({

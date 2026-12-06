@@ -189,6 +189,11 @@ export async function routeAndRunAssistantTurn(
   const fallback = regexRouteIntent(text, {
     contextRef: ctx.contextRef,
     now: ctx.now,
+    events: ctx.events?.map((e) => ({
+      title: e.title,
+      attendees: e.attendees,
+      start: e.start,
+    })),
   });
   const validated = validateToolArgs(fallback.tool, fallback.args);
   if (!validated.ok) {

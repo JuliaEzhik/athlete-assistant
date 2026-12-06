@@ -8,11 +8,12 @@ import {
   draftReply,
   isDraftRefineRequest,
 } from "../draftReply.ts";
-import { runComposeEmail } from "../composeEmail.ts";
+import { runComposeEmail, wantsComposeEmail, wantsReuseLastEmail } from "../composeEmail.ts";
 import { ASSISTANT_NAME, DEFAULT_ATHLETE_PROFILE } from "../profile.ts";
 import { triageMessageSync } from "../hybrid.ts";
 import {
   buildMeetingIntake,
+  findFreeSlots,
   isPastCalendarDay,
   meetingIntakeToActionCard,
   parseMeetingRequest,
@@ -269,12 +270,74 @@ function lastResultEventFromNormalized(
   };
 }
 
+/** Score calendar events by title/attendee hint; optional day ISO filter. */
+function scoreEventsByHint(
+  events: NormalizedEvent[],
+  hint: string,
+  opts?: { dayIso?: string; tz?: string; now?: Date },
+): NormalizedEvent[] {
+  const h = hint.toLowerCase().trim();
+  if (!h || h === "cancel" || h === "meeting") {
+    return [];
+  }
+  const tz = opts?.tz ?? DEFAULT_TZ;
+  const tokens = h.split(/[^a-z0-9äöüß]+/).filter((t) => t.length >= 3);
+  const scored = events
+    .filter((e) => e.status !== "cancelled")
+    .map((e) => {
+      const title = e.title.toLowerCase();
+      let score = 0;
+      if (title.includes(h)) score += 10;
+      for (const t of tokens) {
+        if (title.includes(t)) score += t.length >= 5 ? 4 : 2;
+      }
+      for (const a of e.attendees ?? []) {
+        const blob = a.toLowerCase();
+        if (blob.includes(h) || tokens.some((t) => blob.includes(t))) score += 3;
+      }
+      if (opts?.dayIso) {
+        const day = localDateInTz(new Date(e.start), tz);
+        if (day === opts.dayIso) score += 8;
+        else score -= 4;
+      }
+      return { e, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.e.start.localeCompare(b.e.start));
+  return scored.map((x) => x.e);
+}
+
+/** Day mentioned as the event's current day (“on Wednesday”), not the move target. */
+function sourceDayIsoFromText(
+  userText: string,
+  now: Date,
+  tz: string,
+): string | undefined {
+  const lower = userText.toLowerCase();
+  // Prefer “on/am <day>” before “to/auf <day>”
+  const onMatch = lower.match(
+    /\b(?:on|am)\s+(today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i,
+  );
+  if (onMatch?.[1]) {
+    return resolveDateToken(onMatch[1], now, tz) ?? undefined;
+  }
+  // “cancel the squad meeting on Thursday” — day after title
+  const after = lower.match(
+    /\b(meeting|call|termin|physio|squad|event)\s+(?:on|am)\s+(\w+)/i,
+  );
+  if (after?.[2]) {
+    return resolveDateToken(after[2], now, tz) ?? undefined;
+  }
+  return undefined;
+}
+
 /** Resolve move/edit event id: args → ordinal lastResult → lastCreated → focused — never email contextRef. */
 function resolveCalendarEventId(
   ctx: AssistantContext,
   opts: { eventId?: string; titleHint?: string; userText: string },
 ): NormalizedEvent | undefined {
   const tz = ctx.timeZone ?? DEFAULT_TZ;
+  const now = ctx.now ?? new Date();
   if (opts.eventId) {
     const byId = ctx.events.find((e) => e.sourceEventId === opts.eventId);
     if (byId) return byId;
@@ -300,12 +363,85 @@ function resolveCalendarEventId(
     if (byRef) return byRef;
   }
   if (opts.titleHint && opts.titleHint !== "cancel") {
+    const dayIso = sourceDayIsoFromText(opts.userText, now, tz);
+    const ranked = scoreEventsByHint(ctx.events, opts.titleHint, { dayIso, tz, now });
+    if (ranked[0]) return ranked[0];
     const hint = opts.titleHint.toLowerCase();
     const byTitle = ctx.events.find((e) => e.title.toLowerCase().includes(hint));
     if (byTitle) return byTitle;
   }
-  void tz;
   return undefined;
+}
+
+/** Top 2–3 title matches for clarify chips. */
+function bestEventMatches(
+  ctx: AssistantContext,
+  hint: string | undefined,
+  userText: string,
+  limit = 3,
+): NormalizedEvent[] {
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
+  const now = ctx.now ?? new Date();
+  if (hint && hint !== "cancel") {
+    const dayIso = sourceDayIsoFromText(userText, now, tz);
+    const ranked = scoreEventsByHint(ctx.events, hint, { dayIso, tz, now });
+    if (ranked.length) return ranked.slice(0, limit);
+  }
+  return [...ctx.events]
+    .filter((e) => e.status !== "cancelled" && new Date(e.end).getTime() >= now.getTime())
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .slice(0, limit);
+}
+
+function formatWhenIsEvent(
+  event: NormalizedEvent,
+  ctx: AssistantContext,
+  lang: FormatLang,
+): string {
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
+  const day = formatDayLabel(event.start, lang, tz);
+  const start = formatClock24(event.start, tz);
+  const end = formatClock24(event.end, tz);
+  const s = new Date(event.start).getTime();
+  const e = new Date(event.end).getTime();
+  const overlaps = ctx.events.filter((other) => {
+    if (other.sourceEventId === event.sourceEventId || other.status === "cancelled") return false;
+    const os = new Date(other.start).getTime();
+    const oe = new Date(other.end).getTime();
+    return s < oe && e > os;
+  });
+  const overlapBit =
+    overlaps.length === 0
+      ? ""
+      : lang === "de"
+        ? ` (überschneidet sich mit ${overlaps.map((o) => o.title).join(" und ")})`
+        : ` (overlaps ${overlaps.map((o) => o.title).join(" and ")})`;
+  return lang === "de"
+    ? `${day}, ${start}–${end}${overlapBit}`
+    : `${day}, ${start}–${end}${overlapBit}`;
+}
+
+function reminderWhenLabel(when: string, lang: FormatLang, tz: string): string {
+  if (/^every\b/i.test(when) || /^weekly\b/i.test(when)) return when;
+  if (when === "soon" || when === "tomorrow") {
+    return lang === "de"
+      ? when === "tomorrow"
+        ? "Morgen"
+        : "Bald"
+      : when === "tomorrow"
+        ? "Tomorrow"
+        : "Soon";
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(when)) {
+    const iso = when.length === 16 ? `${when}:00` : when;
+    // Treat as Berlin local wall time
+    const m = when.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+    if (m) {
+      return `${formatDayLabel(m[1]!, lang, tz)} ${m[2]}`;
+    }
+    return `${formatDayLabel(iso, lang, tz)} ${formatClock24(iso, tz)}`;
+  }
+  return when;
 }
 
 /** Filler left after stripping “write/draft/email…” — never use these as search query. */
@@ -393,6 +529,24 @@ function searchEmails(ctx: AssistantContext, query: string, limit = 5): Briefing
       .filter((x) => x.hits >= Math.min(2, tokens.length))
       .sort((a, b) => b.hits - a.hits);
     if (scored.length) return scored.slice(0, limit).map((x) => x.i);
+  }
+
+  // Sender local-part / display-name keywords (“selection” → selection@… / Nominierungsfragebogen)
+  const fromLocal = inbox.filter((i) => {
+    const local = (i.from.split("@")[0] ?? "").toLowerCase();
+    const display = emailFromDisplay(i.from).toLowerCase();
+    return (
+      local.includes(q) ||
+      display.includes(q) ||
+      tokens.some((t) => local.includes(t) || display.includes(t))
+    );
+  });
+  if (fromLocal.length) {
+    // Prefer subject keyword hits among matching senders
+    const withSub = fromLocal.filter((i) =>
+      tokens.some((t) => normalizeMailText(i.subject ?? "").includes(t)),
+    );
+    return (withSub.length ? withSub : fromLocal).slice(0, limit);
   }
 
   return inbox
@@ -543,11 +697,13 @@ export function formatHelpMenu(
 }
 
 function formatBriefing(b: BriefingDoc, heading: string, lang: FormatLang = "en"): string {
-  const emptyDay = /no fixed appointments/i.test(b.scheduleSummary);
+  const emptyDay = /no fixed appointments|keine festen termine/i.test(b.scheduleSummary);
   const scheduleItems = emptyDay
     ? [b.scheduleSummary]
     : b.scheduleSummary
-        .split(/\s·\s/)
+        // New briefings join items with " • " so "All day · Title" stays intact.
+        // Older strings used " · " — only split on that when no " • " is present.
+        .split(b.scheduleSummary.includes(" • ") ? /\s•\s/ : /\s·\s/)
         .map((s) => s.trim())
         .filter(Boolean);
 
@@ -573,10 +729,14 @@ function formatBriefing(b: BriefingDoc, heading: string, lang: FormatLang = "en"
   }
 
   if (b.topEmails.length) {
+    const inboxOnly =
+      b.topEmails.length === 1 &&
+      /^(Inbox:|Posteingang:)/i.test(b.topEmails[0]!.summary) &&
+      !b.topEmails[0]!.messageId;
     sections.push({
       title: sectionLabel("emails", lang),
       items: b.topEmails.map((t) => t.summary),
-      numbered: true,
+      numbered: !inboxOnly,
     });
   }
 
@@ -610,6 +770,7 @@ function formatConflicts(
   ctx: AssistantContext,
   rangeHint?: string,
   lang: FormatLang = "en",
+  dayFilterIso?: string | null,
 ): string {
   const eventsById = Object.fromEntries(ctx.events.map((e) => [e.sourceEventId, e]));
   const now = ctx.now ?? new Date();
@@ -624,6 +785,9 @@ function formatConflicts(
 
   const conflicts = ctx.conflicts.filter((c) => {
     const t = new Date(c.overlapStart).getTime();
+    if (dayFilterIso) {
+      return localDateInTz(new Date(c.overlapStart), tz) === dayFilterIso;
+    }
     return t >= now.getTime() - 60 * 60_000 && t <= now.getTime() + horizonMs;
   });
 
@@ -795,12 +959,15 @@ function proposeDraftCard(
   ctx: AssistantContext,
   messageId: string,
   intent?: string,
+  opts?: { allowRefine?: boolean },
 ): AssistantTurnResult | null {
   const message = ctx.messages.find((m) => m.sourceMessageId === messageId);
   if (!message) return null;
+  // Only refine an unsent proposed reply for this same thread — never a sent body.
   const refining =
+    Boolean(opts?.allowRefine) &&
     Boolean(ctx.activeEmail?.draftBody?.trim()) &&
-    (ctx.activeEmail?.messageId === messageId || !ctx.activeEmail?.messageId);
+    ctx.activeEmail?.messageId === messageId;
   const draft = draftReply({
     message,
     body: ctx.bodies?.[message.sourceMessageId] ?? ctx.activeEmail?.bodyPreview,
@@ -858,15 +1025,33 @@ function proposeDraftCard(
 export function runReadEmailHandler(
   args: ReadEmailArgsT,
   ctx: AssistantContext,
-  _userText: string,
+  userText: string,
 ): AssistantTurnResult {
-  const messageId = args.messageId || ctx.contextRef;
-  let message = messageId
-    ? ctx.messages.find((m) => m.sourceMessageId === messageId)
-    : undefined;
+  const queryFromText =
+    userText
+      .toLowerCase()
+      .match(/\b(?:the\s+)?([a-zäöüß][\wäöüß.-]{2,40})\s+(?:e-?mail|mail|message|thread)\b/i)?.[1] ??
+    undefined;
+  const query =
+    args.query ||
+    (queryFromText &&
+    !/^(the|this|that|original|meine|my|eine|an|die|der|das)$/i.test(queryFromText)
+      ? queryFromText
+      : undefined);
 
-  if (!message && args.query) {
-    const matched = matchSubjectsForDraft(ctx, args.query);
+  // Named query (“selection email”) wins over sticky focus so we don't open the wrong thread
+  let message: (typeof ctx.messages)[number] | undefined;
+  if (!query) {
+    const messageId = args.messageId || ctx.contextRef;
+    message = messageId
+      ? ctx.messages.find((m) => m.sourceMessageId === messageId)
+      : undefined;
+  } else if (args.messageId) {
+    message = ctx.messages.find((m) => m.sourceMessageId === args.messageId);
+  }
+
+  if (!message && query) {
+    const matched = matchSubjectsForDraft(ctx, query);
     if (matched.kind === "exact") {
       message = ctx.messages.find((m) => m.sourceMessageId === matched.item.messageId);
     } else if (matched.kind === "likely") {
@@ -882,21 +1067,29 @@ export function runReadEmailHandler(
         routeSource: "clarify",
       };
     } else {
-      const hits = searchEmails(ctx, args.query, 5);
+      const hits = searchEmails(ctx, query, 5);
       if (hits.length === 1) {
         message = ctx.messages.find((m) => m.sourceMessageId === hits[0]!.messageId);
       } else if (hits.length > 1) {
-        return {
-          message: {
-            role: "assistant",
-            text: `A few emails fit “${args.query}”:\n${formatMailChoiceList(hits)}\n\nWhich should I open?`,
-            sources: hits.map((h) => h.messageId),
-            contextRef: ctx.contextRef,
-          },
-          actionCards: [],
-          toolUsed: "read_email",
-          routeSource: "clarify",
-        };
+        // Prefer Nominierungsfragebogen / exact subject keyword when query is a sender cue
+        const preferred = hits.find((h) =>
+          /nominier|selection|fragebogen/i.test(`${h.subject} ${h.from}`),
+        );
+        if (preferred && /selection|nominier|fragebogen/i.test(query)) {
+          message = ctx.messages.find((m) => m.sourceMessageId === preferred.messageId);
+        } else {
+          return {
+            message: {
+              role: "assistant",
+              text: `A few emails fit “${query}”:\n${formatMailChoiceList(hits)}\n\nWhich should I open?`,
+              sources: hits.map((h) => h.messageId),
+              contextRef: ctx.contextRef,
+            },
+            actionCards: [],
+            toolUsed: "read_email",
+            routeSource: "clarify",
+          };
+        }
       }
     }
   }
@@ -940,24 +1133,52 @@ export function runReadEmailHandler(
   };
 }
 
+function looksLikeExplicitThreadReply(text: string): boolean {
+  return (
+    /\b(reply|respond|antwort|antworte)\b/i.test(text) ||
+    /\b(this|that)\s+(email|mail|thread|message)\b/i.test(text) ||
+    /\b(auf diese|auf diese e-?mail|diese mail|diesen thread)\b/i.test(text) ||
+    /\b(write|draft).{0,40}\b(reply|antwort)\b/i.test(text)
+  );
+}
+
 export function runDraftReplyHandler(
   args: DraftReplyArgsT,
   ctx: AssistantContext,
   userText: string,
 ): AssistantTurnResult {
+  // Recipient-style compose must never draft an old thread via sticky focus.
+  if (
+    (wantsComposeEmail(userText) || wantsReuseLastEmail(userText)) &&
+    !looksLikeExplicitThreadReply(userText)
+  ) {
+    return runComposeEmail(userText, ctx, {
+      to: typeof args.fromHint === "string" ? args.fromHint : undefined,
+      intent: typeof args.intent === "string" ? args.intent : undefined,
+    });
+  }
+
   const hints = extractDraftHints(userText);
-  const messageId = args.messageId || ctx.activeEmail?.messageId || ctx.contextRef;
+  const explicitThread = looksLikeExplicitThreadReply(userText);
+  const messageId =
+    args.messageId ||
+    (explicitThread ? ctx.activeEmail?.messageId || ctx.contextRef : undefined);
   const intent = args.intent || hints.intent || userText;
   const rawHint = (args.topic || args.query || args.fromHint || userText).trim();
+  const allowRefine = explicitThread || Boolean(args.messageId);
 
-  // Topic Ask / pinned email: always draft or refine that thread first.
-  if (messageId && (ctx.activeEmail?.messageId === messageId || ctx.contextRef === messageId)) {
-    const drafted = proposeDraftCard(ctx, messageId, intent);
+  // Topic Ask / pinned email: only when she clearly means this/that thread or reply.
+  if (
+    messageId &&
+    explicitThread &&
+    (ctx.activeEmail?.messageId === messageId || ctx.contextRef === messageId)
+  ) {
+    const drafted = proposeDraftCard(ctx, messageId, intent, { allowRefine });
     if (drafted) return drafted;
   }
 
-  if (messageId) {
-    const drafted = proposeDraftCard(ctx, messageId, intent);
+  if (messageId && (explicitThread || args.messageId)) {
+    const drafted = proposeDraftCard(ctx, messageId, intent, { allowRefine });
     if (drafted) return drafted;
   }
 
@@ -1260,10 +1481,13 @@ export function runToolHandler(
     case "set_reminder": {
       const a = args as SetReminderArgsT;
       const remLang = detectReplyLang(userText);
+      const remTz = ctx.timeZone ?? DEFAULT_TZ;
+      const whenLbl = reminderWhenLabel(a.when, remLang, remTz);
+      const summary = `${whenLbl} — ${a.text}`;
       actionCards.push({
         type: "create_reminder",
         title: remLang === "de" ? "Erinnerung anlegen" : "Create reminder",
-        summary: a.text,
+        summary,
         payload: { when: a.when, text: a.text },
         status: "proposed",
       });
@@ -1272,8 +1496,8 @@ export function runToolHandler(
           role: "assistant",
           text:
             remLang === "de"
-              ? "Erinnerung vorgeschlagen. Freigeben zum Speichern — ohne dich wird nichts geplant."
-              : "Reminder proposed. Approve to save it — nothing is scheduled without you.",
+              ? `Erinnerung: ${summary}. Freigeben zum Speichern — ohne dich wird nichts geplant.`
+              : `Reminder: ${summary}. Approve to save it — nothing is scheduled without you.`,
           sources,
           actionCards,
           contextRef: ctx.contextRef,
@@ -1283,10 +1507,11 @@ export function runToolHandler(
     }
     case "search_email": {
       const a = args as SearchEmailArgsT;
-      // Context-seeded draft reply when Ask opened on a message
+      // Context-seeded draft reply when Ask opened on a message — only with reply words
       if (
         ctx.contextRef &&
-        (ctx.contextRef === a.query || /reply|draft|accept/i.test(userText))
+        (ctx.contextRef === a.query ||
+          /\b(reply|respond|antwort|antworte|accept)\b/i.test(userText))
       ) {
         return runDraftReplyHandler(
           {
@@ -1298,11 +1523,57 @@ export function runToolHandler(
           userText,
         );
       }
+      // Inbox summary: counts + top 3 (never a send card)
+      if (/inbox_summary/i.test(a.query ?? "")) {
+        const inbox = triagedInbox(ctx);
+        const needYou = inbox.filter((i) => i.bucket === "needs_you");
+        const needMgr = inbox.filter((i) => i.bucket === "needs_manager");
+        const top = [...needYou, ...needMgr].slice(0, 3);
+        const lang = detectReplyLang(userText);
+        const lines =
+          lang === "de"
+            ? [
+                `Posteingang: ${needYou.length} brauchen dich, ${needMgr.length} brauchen den Manager.`,
+                ...top.map(
+                  (h, i) =>
+                    `${i + 1}. ${emailFromDisplay(h.from)} — ${h.subject}`,
+                ),
+              ]
+            : [
+                `Inbox: ${needYou.length} need you, ${needMgr.length} need manager.`,
+                ...top.map(
+                  (h, i) =>
+                    `${i + 1}. ${emailFromDisplay(h.from)} — ${h.subject}`,
+                ),
+              ];
+        return {
+          message: {
+            role: "assistant",
+            text: lines.join("\n"),
+            sources: top.map((h) => h.messageId),
+            contextRef: ctx.contextRef,
+          },
+          actionCards: [],
+          toolUsed: "search_email",
+          lastResult: {
+            kind: "email_list",
+            emails: top.map((h, i) => ({
+              ordinal: i + 1,
+              id: h.messageId,
+              from: h.from,
+              subject: h.subject,
+              bucket: h.bucket,
+              summary: h.summary,
+            })),
+            events: [],
+          },
+        };
+      }
       const hits = searchEmails(ctx, a.query, 4);
       sources.push(...hits.map((h) => h.messageId));
       const waiting =
-        /\b(needs[_ ]?you|waiting|owing|unanswered|haven.?t answered|needs? (me|you))\b/i.test(
-          a.query,
+        /\b(needs[_ ]?you|waiting|owing|unanswered|haven.?t answered|needs? (me|you)|welche mails|warten auf mich)\b/i.test(
+          a.query + " " + userText,
         );
       const lastResult: LastResult | undefined = hits.length
         ? {
@@ -1364,11 +1635,10 @@ export function runToolHandler(
     }
     case "compose_email": {
       const a = args as ComposeEmailArgsT;
+      // Never pass router body/subject — compose builds only from current text + slots.
       return runComposeEmail(userText, ctx, {
         to: a.to,
         intent: a.intent,
-        subject: a.subject,
-        body: a.body,
       });
     }
     case "draft_reply": {
@@ -1519,8 +1789,64 @@ export function runToolHandler(
     }
     case "edit_event": {
       const a = args as EditEventArgsT;
-      const created = ctx.focus?.lastCreatedEvent;
+      let created = ctx.focus?.lastCreatedEvent;
       if (!created) {
+        const matched = resolveCalendarEventId(ctx, {
+          eventId: a.eventId,
+          titleHint: a.titleHint,
+          userText,
+        });
+        if (matched) {
+          const dur = Math.max(
+            15,
+            Math.round(
+              (new Date(matched.end).getTime() - new Date(matched.start).getTime()) / 60_000,
+            ),
+          );
+          created = {
+            id: matched.sourceEventId,
+            title: matched.title,
+            start: matched.start,
+            end: matched.end,
+            durationMinutes: dur,
+            attendees: (matched.attendees ?? []).map((email) => ({ email, name: email })),
+            date: localDateInTz(new Date(matched.start), ctx.timeZone ?? DEFAULT_TZ),
+            createdAt: (ctx.now ?? new Date()).toISOString(),
+            approved: true,
+          };
+        }
+      }
+      if (!created) {
+        const matches = bestEventMatches(ctx, a.titleHint, userText, 3);
+        if (matches.length >= 2) {
+          const options = matches.map((e) => ({
+            label: `${e.title} · ${formatDayLabel(e.start, detectReplyLang(userText), ctx.timeZone ?? DEFAULT_TZ)}`,
+            value: e.sourceEventId,
+          }));
+          return {
+            message: {
+              role: "assistant",
+              text: /dauer|stunde|verschieb|änder|nenn/i.test(userText)
+                ? "Welchen Termin meinst du?"
+                : "Which meeting should I change?",
+              sources: matches.map((e) => e.sourceEventId),
+              contextRef: ctx.contextRef,
+              clarifyOptions: options,
+            },
+            actionCards: [],
+            toolUsed: "ask_clarification",
+            routeSource: "clarify",
+            pendingClarification: {
+              question: "Which meeting should I change?",
+              forTool: "edit_event",
+              missingSlot: "event",
+              options,
+              partialArgs: { change: a.change, newTitle: a.newTitle },
+              askedAt: (ctx.now ?? new Date()).toISOString(),
+              utterance: userText,
+            },
+          };
+        }
         return {
           message: {
             role: "assistant",
@@ -1532,6 +1858,42 @@ export function runToolHandler(
           },
           actionCards: [],
           toolUsed: "edit_event",
+        };
+      }
+      // Direct rename card when we resolved a calendar event (not only post-create flow)
+      if (a.change === "rename" && a.newTitle && created.id) {
+        const editLang = detectReplyLang(userText);
+        const card: ActionCard = {
+          type: "update_event",
+          title:
+            editLang === "de"
+              ? `„${created.title}“ umbenennen`
+              : `Rename “${created.title}”`,
+          summary: a.newTitle,
+          payload: {
+            eventId: created.id,
+            title: a.newTitle,
+            start: created.start,
+            end: created.end,
+          },
+          status: "proposed",
+          sources: [created.id],
+          viaAgent: "scheduler",
+        };
+        return {
+          message: {
+            role: "assistant",
+            text:
+              editLang === "de"
+                ? `Umbenennen in „${a.newTitle}“ — freigeben zum Speichern.`
+                : `Rename to “${a.newTitle}” — approve to save.`,
+            sources: [created.id],
+            contextRef: ctx.contextRef,
+            actionCards: [card],
+          },
+          actionCards: [card],
+          toolUsed: "edit_event",
+          focusedEventId: created.id,
         };
       }
       const parsed =
@@ -1554,6 +1916,8 @@ export function runToolHandler(
     case "move_meeting": {
       const a = args as MoveMeetingArgsT;
       const moveLang = detectReplyLang(userText);
+      const moveTz = ctx.timeZone ?? DEFAULT_TZ;
+      const moveNow = ctx.now ?? now;
       const event = resolveCalendarEventId(ctx, {
         eventId: a.eventId,
         titleHint: a.titleHint,
@@ -1594,6 +1958,14 @@ export function runToolHandler(
         }
       }
       if (!event) {
+        const matches = bestEventMatches(ctx, a.titleHint, userText, 3);
+        const options =
+          matches.length >= 2
+            ? matches.map((e) => ({
+                label: `${e.title} · ${formatDayLabel(e.start, moveLang, moveTz)} ${e.isAllDay ? "" : formatClock24(e.start, moveTz)}`.trim(),
+                value: e.sourceEventId,
+              }))
+            : undefined;
         const built = makeAskClarification({
           question: /verschieb|termin/i.test(userText)
             ? "Welchen Termin meinst du?"
@@ -1601,14 +1973,15 @@ export function runToolHandler(
           slot: "event",
           ctx,
           forTool: "move_meeting",
-          partialArgs: { newTime: a.newTime },
+          partialArgs: { newTime: a.newTime, titleHint: a.titleHint },
           utterance: userText,
+          options,
         });
         return {
           message: {
             role: "assistant",
             text: built.question,
-            sources: [],
+            sources: matches.map((e) => e.sourceEventId),
             contextRef: ctx.contextRef,
             clarifyOptions: built.options,
           },
@@ -1618,7 +1991,94 @@ export function runToolHandler(
           pendingClarification: built.pending,
         };
       }
-      if (!a.newTime) {
+
+      // newTime may be a weekday / today / tomorrow → find a free slot that day
+      let newStartIso = a.newTime;
+      const dayToken = (a.newTime ?? "").toLowerCase();
+      const isDayToken =
+        /^(today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)$/i.test(
+          dayToken,
+        );
+      if (isDayToken || (!a.newTime && /\b(to|auf|nach)\s+\w+/i.test(userText))) {
+        const token =
+          isDayToken
+            ? dayToken
+            : userText.match(
+                /\b(?:to|auf|nach)\s+(today|tomorrow|heute|morgen|monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i,
+              )?.[1];
+        const targetIso = token ? resolveDateToken(token, moveNow, moveTz) : null;
+        if (targetIso) {
+          const dur = Math.max(
+            15,
+            Math.round(
+              (new Date(event.end).getTime() - new Date(event.start).getTime()) / 60_000,
+            ),
+          );
+          const slots = findFreeSlots({
+            events: ctx.events.filter((e) => e.sourceEventId !== event.sourceEventId),
+            now: moveNow,
+            durationMinutes: dur,
+            targetDateIso: targetIso,
+            count: 3,
+          });
+          if (slots[0]) {
+            newStartIso = `${targetIso}T${formatTimeInTz(slots[0].start, moveTz)}`;
+          } else {
+            const slotOpts = slots.length
+              ? []
+              : [
+                  { label: `${targetIso} · 10:00`, value: `${targetIso}T10:00` },
+                  { label: `${targetIso} · 14:00`, value: `${targetIso}T14:00` },
+                  { label: `${targetIso} · 16:00`, value: `${targetIso}T16:00` },
+                ];
+            const fromSlots = findFreeSlots({
+              events: ctx.events.filter((e) => e.sourceEventId !== event.sourceEventId),
+              now: moveNow,
+              durationMinutes: dur,
+              targetDateIso: targetIso,
+              count: 3,
+              earliest: "08:00",
+              latest: "20:00",
+            });
+            const options = (fromSlots.length ? fromSlots : []).map((s) => {
+              const hhmm = formatTimeInTz(s.start, moveTz);
+              return {
+                label: `${formatDayLabel(targetIso, moveLang, moveTz)} · ${hhmm}`,
+                value: `${targetIso}T${hhmm}`,
+              };
+            });
+            const built = makeAskClarification({
+              question:
+                moveLang === "de"
+                  ? `Wann am ${formatDayLabel(targetIso, "de", moveTz)} soll „${event.title}“ liegen?`
+                  : `What time on ${formatDayLabel(targetIso, "en", moveTz)} should “${event.title}” move to?`,
+              slot: "new_time",
+              ctx,
+              forTool: "move_meeting",
+              partialArgs: { eventId: event.sourceEventId, titleHint: event.title },
+              utterance: userText,
+              lastDate: targetIso,
+              options: options.length >= 2 ? options : slotOpts,
+            });
+            return {
+              message: {
+                role: "assistant",
+                text: built.question,
+                sources: [event.sourceEventId],
+                contextRef: ctx.contextRef,
+                clarifyOptions: built.options,
+              },
+              actionCards: [],
+              toolUsed: "ask_clarification",
+              routeSource: "clarify",
+              pendingClarification: built.pending,
+              focusedEventId: event.sourceEventId,
+            };
+          }
+        }
+      }
+
+      if (!newStartIso) {
         const built = makeAskClarification({
           question: /montag|monday/i.test(userText)
             ? moveLang === "de"
@@ -1655,11 +2115,11 @@ export function runToolHandler(
           moveLang === "de" ? `„${event.title}“ verschieben` : `Move “${event.title}”`,
         summary:
           moveLang === "de"
-            ? `Neuer Start ${a.newTime} vorschlagen (Freigeben zum Anwenden).`
-            : `Propose new start ${a.newTime} (approve to apply).`,
+            ? `Neuer Start ${newStartIso} vorschlagen (Freigeben zum Anwenden).`
+            : `Propose new start ${newStartIso} (approve to apply).`,
         payload: {
           eventId: event.sourceEventId,
-          newStart: a.newTime,
+          newStart: newStartIso,
           title: event.title,
         },
         status: "proposed",
@@ -1671,8 +2131,8 @@ export function runToolHandler(
           role: "assistant",
           text:
             moveLang === "de"
-              ? `Ich habe das Verschieben von „${event.title}“ auf ${a.newTime} vorbereitet — freigeben zum Speichern.`
-              : `I've prepared moving “${event.title}” to ${a.newTime} — approve to save.`,
+              ? `Ich habe das Verschieben von „${event.title}“ auf ${newStartIso} vorbereitet — freigeben zum Speichern.`
+              : `I've prepared moving “${event.title}” to ${newStartIso} — approve to save.`,
           sources: [event.sourceEventId],
           contextRef: ctx.contextRef,
         },
@@ -1685,20 +2145,51 @@ export function runToolHandler(
       const a = args as DailyBriefingArgsT;
       const inbox = triagedInbox(ctx);
       const tz = ctx.timeZone ?? DEFAULT_TZ;
+      // Week overview: one line per day with counts + conflicts
+      if (/^week$|diese woche|this week/i.test(String(a.date ?? "")) || /\b(my week|diese woche)\b/i.test(userText)) {
+        const lang = detectReplyLang(userText);
+        const todayIso = localDateInTz(now, tz);
+        const lines: string[] = [];
+        for (let i = 0; i < 7; i++) {
+          const dayIso = addDaysToIsoDate(todayIso, i);
+          const dayEvents = ctx.events.filter(
+            (e) =>
+              e.status !== "cancelled" &&
+              localDateInTz(new Date(e.start), tz) === dayIso,
+          );
+          const dayConflicts = ctx.conflicts.filter(
+            (c) => localDateInTz(new Date(c.overlapStart), tz) === dayIso,
+          );
+          const label = formatDayLabel(`${dayIso}T12:00:00.000Z`, lang, tz);
+          const bits =
+            lang === "de"
+              ? `${dayEvents.length} Termin${dayEvents.length === 1 ? "" : "e"}${
+                  dayConflicts.length ? `, ${dayConflicts.length} Konflikt${dayConflicts.length === 1 ? "" : "e"}` : ""
+                }`
+              : `${dayEvents.length} event${dayEvents.length === 1 ? "" : "s"}${
+                  dayConflicts.length
+                    ? `, ${dayConflicts.length} conflict${dayConflicts.length === 1 ? "" : "s"}`
+                    : ""
+                }`;
+          lines.push(`- ${label}: ${bits}`);
+        }
+        return {
+          message: {
+            role: "assistant",
+            text:
+              (lang === "de" ? "Diese Woche:\n" : "This week:\n") + lines.join("\n"),
+            sources: [],
+            contextRef: ctx.contextRef,
+          },
+          actionCards: [],
+          toolUsed: "daily_briefing",
+          briefingDate: todayIso,
+        };
+      }
       const dateIso = resolveDateToken(a.date, now, tz);
       if (!dateIso) return askWhichDay(ctx);
       const [y, m, d] = dateIso.split("-").map(Number);
       const day = zonedLocalToUtc(y!, m!, d!, 12, 0, tz);
-      const briefing = buildDailyBriefing({
-        date: day,
-        events: ctx.events,
-        conflicts: ctx.conflicts,
-        inbox,
-        profile,
-        now,
-        timeZone: tz,
-      });
-      sources.push(...briefing.sourceMessageIds);
       const todayIso = localDateInTz(now, tz);
       const tomorrowIso = addDaysToIsoDate(todayIso, 1);
       const lang = detectReplyLang(userText);
@@ -1711,6 +2202,18 @@ export function runToolHandler(
         a.date?.toLowerCase() === "heute" ||
         !a.date ||
         dateIso === todayIso;
+      const briefing = buildDailyBriefing({
+        date: day,
+        events: ctx.events,
+        conflicts: ctx.conflicts,
+        inbox,
+        profile,
+        now,
+        timeZone: tz,
+        lang,
+        includeAllInbox: isToday,
+      });
+      sources.push(...briefing.sourceMessageIds);
       const rel = isTomorrow
         ? lang === "de"
           ? "Morgen"
@@ -2011,14 +2514,86 @@ export function runToolHandler(
       const a = args as ListConflictsArgsT;
       const conflictLang = detectReplyLang(userText);
       const conflictTz = ctx.timeZone ?? DEFAULT_TZ;
+      const dayIso = a.day ? resolveDateToken(a.day, now, conflictTz) : null;
       const conflictIds = new Set<string>();
       for (const c of ctx.conflicts) {
+        if (dayIso) {
+          if (localDateInTz(new Date(c.overlapStart), conflictTz) !== dayIso) continue;
+        }
         conflictIds.add(c.eventIdA);
         conflictIds.add(c.eventIdB);
       }
       const conflictEvents = ctx.events
         .filter((e) => conflictIds.has(e.sourceEventId) && e.status !== "cancelled")
+        .filter((e) =>
+          dayIso ? localDateInTz(new Date(e.start), conflictTz) === dayIso : true,
+        )
         .slice(0, 8);
+
+      if (a.mode === "fix") {
+        const pairs = ctx.conflicts.filter((c) => {
+          if (dayIso) {
+            return localDateInTz(new Date(c.overlapStart), conflictTz) === dayIso;
+          }
+          return true;
+        });
+        const eventsById = Object.fromEntries(ctx.events.map((e) => [e.sourceEventId, e]));
+        const options: Array<{ label: string; value: string }> = [];
+        for (const c of pairs.slice(0, 3)) {
+          const left = eventsById[c.eventIdA];
+          const right = eventsById[c.eventIdB];
+          if (!left || !right) continue;
+          options.push({
+            label:
+              conflictLang === "de"
+                ? `„${left.title}“ verschieben`
+                : `Move “${left.title}”`,
+            value: `move ${left.title}`,
+          });
+          if (options.length >= 3) break;
+          options.push({
+            label:
+              conflictLang === "de"
+                ? `Beide behalten`
+                : `Keep both`,
+            value: `keep both ${left.title}`,
+          });
+          if (options.length >= 3) break;
+          options.push({
+            label:
+              conflictLang === "de"
+                ? `„${right.title}“ absagen`
+                : `Decline “${right.title}”`,
+            value: `cancel ${right.title}`,
+          });
+          break;
+        }
+        const lead =
+          conflictLang === "de"
+            ? `So kannst du den Konflikt lösen — tippe eine Option:`
+            : `Here's how to fix the clash — pick an option:`;
+        return {
+          message: {
+            role: "assistant",
+            text: lead,
+            sources: conflictEvents.map((e) => e.sourceEventId),
+            contextRef: ctx.contextRef,
+            clarifyOptions: options.slice(0, 3),
+          },
+          actionCards: [],
+          toolUsed: "list_conflicts",
+          lastResult: conflictEvents.length
+            ? {
+                kind: "calendar",
+                emails: [],
+                events: conflictEvents.map((e, i) =>
+                  lastResultEventFromNormalized(e, i + 1, conflictTz),
+                ),
+              }
+            : undefined,
+        };
+      }
+
       const conflictLast: LastResult = {
         kind: "calendar",
         emails: [],
@@ -2029,7 +2604,7 @@ export function runToolHandler(
       return {
         message: {
           role: "assistant",
-          text: formatConflicts(ctx, a.range, conflictLang),
+          text: formatConflicts(ctx, a.range, conflictLang, dayIso),
           sources: conflictEvents.map((e) => e.sourceEventId),
           contextRef: ctx.contextRef,
         },
@@ -2134,33 +2709,139 @@ export function runToolHandler(
       }
       if (
         a.replyHint === "thanks" ||
-        /^(thanks|thank you|thx|cool|nice|ok|okay|great|perfect|danke|dankeschön|super)[!?.]*$/i.test(
+        /^(thanks|thank you|thanks a lot|thx|cool|nice|ok|okay|great|perfect|danke|danke dir|vielen dank|dankeschön|super)[!?.]*$/i.test(
           userText.trim(),
         )
       ) {
-        const de = /\b(danke|dankeschön|super)\b/i.test(userText);
+        const de = /\b(danke|dankeschön|vielen)\b/i.test(userText);
         return {
           message: {
             role: "assistant",
             text: de ? "Gern — melde dich einfach." : "Anytime — just say the word.",
             sources: [],
             contextRef: ctx.contextRef,
+            clarifyOptions: de
+              ? [
+                  { label: "Was ist heute wichtig?", value: "Was ist heute wichtig?" },
+                  { label: "E-Mail schreiben", value: "E-Mail schreiben" },
+                  { label: "Nächstes Meeting", value: "Was sollte ich über den nächsten Termin wissen?" },
+                ]
+              : [
+                  { label: "What's urgent today?", value: "What's urgent today?" },
+                  { label: "Write an email", value: "Write an email" },
+                  { label: "Next meeting brief", value: "Brief me for my next meeting" },
+                ],
           },
           actionCards: [],
         };
       }
       if (
         a.replyHint === "greeting" ||
-        /\b(hi|hello|hey|hallo|moin)\b|\bwho are you\b/i.test(userText)
+        /\b(hi|hello|hey|hallo|moin|servus|guten morgen|guten tag|guten abend|good morning|good evening)\b|\bwho are you\b/i.test(
+          userText,
+        )
       ) {
+        const de =
+          detectReplyLang(userText) === "de" ||
+          /\b(hallo|moin|servus|guten|iselle)\b/i.test(userText);
         return {
           message: {
             role: "assistant",
-            text: `I'm ${assistantName} — your chief of staff. I triage mail, brief meetings, and draft actions; you approve anything outbound.`,
+            text: de
+              ? `Ich bin ${assistantName} — deine Assistentin. Ich triagiere Mails, briefe Termine und entwerfe Aktionen; du gibst alles Outbound frei.`
+              : `I'm ${assistantName} — your chief of staff. I triage mail, brief meetings, and draft actions; you approve anything outbound.`,
             sources: [],
             contextRef: ctx.contextRef,
+            clarifyOptions: de
+              ? [
+                  { label: "Was ist heute wichtig?", value: "Was ist heute wichtig?" },
+                  { label: "Posteingang", value: "Welche Mails brauchen mich?" },
+                  { label: "E-Mail schreiben", value: "E-Mail schreiben" },
+                ]
+              : [
+                  { label: "What's urgent today?", value: "What's urgent today?" },
+                  { label: "Inbox needing me", value: "what needs me in my inbox?" },
+                  { label: "Write an email", value: "Write an email" },
+                ],
           },
           actionCards: [],
+        };
+      }
+      if (
+        a.replyHint === "smalltalk" ||
+        /^(how are you|how're you|how's it going|wie geht'?s|wie geht es)\s*[?.!]*$/i.test(
+          userText.trim(),
+        )
+      ) {
+        const de = /wie geht/i.test(userText) || detectReplyLang(userText) === "de";
+        return {
+          message: {
+            role: "assistant",
+            text: de
+              ? "Gut, danke! Womit kann ich helfen — Tagesplan, Posteingang oder eine E-Mail?"
+              : "Good, thanks! Want today's plan, your inbox, or to write an email?",
+            sources: [],
+            contextRef: ctx.contextRef,
+            clarifyOptions: de
+              ? [
+                  { label: "Tagesplan", value: "Was ist heute wichtig?" },
+                  { label: "Posteingang", value: "Welche Mails brauchen mich?" },
+                  { label: "E-Mail schreiben", value: "E-Mail schreiben" },
+                ]
+              : [
+                  { label: "Today's plan", value: "What's urgent today?" },
+                  { label: "Inbox", value: "what needs me in my inbox?" },
+                  { label: "Write an email", value: "Write an email" },
+                ],
+          },
+          actionCards: [],
+        };
+      }
+      if (a.replyHint === "hmm" || /^(hmm|hm+|äh+|eh+|asdf+[a-z]*|do the thing)\s*[?.!]*$/i.test(userText.trim())) {
+        const de = detectReplyLang(userText) === "de";
+        return {
+          message: {
+            role: "assistant",
+            text: de
+              ? "Ich bin nicht sicher, was du meinst — Tagesplan, Posteingang oder eine E-Mail schreiben?"
+              : "Not sure what you mean — want today's plan, your inbox, or to write an email?",
+            sources: [],
+            contextRef: ctx.contextRef,
+            clarifyOptions: de
+              ? [
+                  { label: "Tagesplan", value: "Was ist heute wichtig?" },
+                  { label: "Posteingang", value: "Welche Mails brauchen mich?" },
+                  { label: "E-Mail schreiben", value: "E-Mail schreiben" },
+                ]
+              : [
+                  { label: "Today's plan", value: "What's urgent today?" },
+                  { label: "Inbox", value: "what needs me in my inbox?" },
+                  { label: "Write an email", value: "Write an email" },
+                ],
+          },
+          actionCards: [],
+          toolUsed: "ask_clarification",
+          routeSource: "clarify",
+          pendingClarification: {
+            question: de
+              ? "Ich bin nicht sicher, was du meinst — Tagesplan, Posteingang oder eine E-Mail schreiben?"
+              : "Not sure what you mean — want today's plan, your inbox, or to write an email?",
+            options: de
+              ? [
+                  { label: "Tagesplan", value: "Was ist heute wichtig?" },
+                  { label: "Posteingang", value: "Welche Mails brauchen mich?" },
+                  { label: "E-Mail schreiben", value: "E-Mail schreiben" },
+                ]
+              : [
+                  { label: "Today's plan", value: "What's urgent today?" },
+                  { label: "Inbox", value: "what needs me in my inbox?" },
+                  { label: "Write an email", value: "Write an email" },
+                ],
+            bestGuess: de ? "Was ist heute wichtig?" : "What's urgent today?",
+            forTool: "general_chat",
+            missingSlot: "intent",
+            utterance: userText,
+          },
         };
       }
       if (
@@ -2177,6 +2858,63 @@ export function runToolHandler(
           ctx,
           userText,
         );
+      }
+      if (a.replyHint === "when_is_event" || (a.eventName && /\b(when is|wann (ist|geht))\b/i.test(userText))) {
+        const hint = (a.eventName ?? "").trim();
+        const ranked = scoreEventsByHint(ctx.events, hint || "meeting", {
+          tz: ctx.timeZone ?? DEFAULT_TZ,
+          now,
+        });
+        const hit =
+          ranked[0] ??
+          resolveCalendarEventId(ctx, { titleHint: hint, userText });
+        const whenLang = detectReplyLang(userText);
+        if (!hit) {
+          const matches = bestEventMatches(ctx, hint, userText, 3);
+          if (matches.length >= 2) {
+            return {
+              message: {
+                role: "assistant",
+                text:
+                  whenLang === "de"
+                    ? "Welchen Termin meinst du?"
+                    : "Which meeting do you mean?",
+                sources: matches.map((e) => e.sourceEventId),
+                contextRef: ctx.contextRef,
+                clarifyOptions: matches.map((e) => ({
+                  label: `${e.title} · ${formatDayLabel(e.start, whenLang, ctx.timeZone ?? DEFAULT_TZ)}`,
+                  value: e.sourceEventId,
+                })),
+              },
+              actionCards: [],
+              toolUsed: "general_chat",
+            };
+          }
+          return {
+            message: {
+              role: "assistant",
+              text:
+                whenLang === "de"
+                  ? "Diesen Termin finde ich nicht im Kalender."
+                  : "I couldn't find that event on your calendar.",
+              sources: [],
+              contextRef: ctx.contextRef,
+            },
+            actionCards: [],
+            toolUsed: "general_chat",
+          };
+        }
+        return {
+          message: {
+            role: "assistant",
+            text: formatWhenIsEvent(hit, ctx, whenLang),
+            sources: [hit.sourceEventId],
+            contextRef: ctx.contextRef,
+          },
+          actionCards: [],
+          toolUsed: "general_chat",
+          focusedEventId: hit.sourceEventId,
+        };
       }
       if (
         a.replyHint === "meeting_prep" ||
@@ -2235,11 +2973,7 @@ export function runToolHandler(
           userText,
         );
       }
-      // Already asked once for this request → act on best guess (never loop).
-      if ((ctx.focus?.clarifyCount ?? 0) >= 1) {
-        return runToolHandler("recap", { from: "yesterday" }, ctx, userText);
-      }
-      // Follow-ups about the last briefing/list — never the generic intent clarify.
+      // Follow-ups about the last briefing/list — never force yesterday recap on unclear text.
       if (
         hasUsableLastResult(ctx.focus?.lastResult) ||
         wantsEmailPriority(userText) ||
@@ -2283,11 +3017,13 @@ export function runToolHandler(
             };
           }
         }
-        // Only rank emails when the list has emails (or she asked about emails).
+        // Rank emails only when she mentions mail, priority, or an ordinal — never on day/week asks.
         if (
           wantsEmailPriority(userText) ||
-          (ctx.focus?.lastResult?.emails?.length &&
-            !isCalendarOrientedFollowUp(userText, ctx.focus.lastResult))
+          (wantsOrdinalFollowUp(userText) &&
+            ctx.focus?.lastResult?.emails?.length &&
+            !isCalendarOrientedFollowUp(userText, ctx.focus.lastResult) &&
+            /\b(email|mail|mails|emails|thread|priority|wichtig)\b/i.test(userText))
         ) {
           return runPrioritizeEmails(
             { ordinal: parseListOrdinal(userText) ?? undefined, focus: "emails" },
@@ -2324,8 +3060,101 @@ export function runToolHandler(
     case "check_attendee_availability": {
       const a = args as CheckAttendeeAvailabilityArgsT;
       const tz = ctx.timeZone ?? DEFAULT_TZ;
+      const lang = detectReplyLang(userText);
       const dateIso = resolveDateToken(a.date, now, tz);
       if (!dateIso) return askWhichDay(ctx);
+      // "self" = Ava's own calendar free/busy
+      if (a.email === "self" || !a.email) {
+        const dur = a.durationMinutes ?? 30;
+        const dayLabel = formatDayLabel(`${dateIso}T12:00:00.000Z`, lang, tz);
+        if (!a.start) {
+          const slots = findFreeSlots({
+            events: ctx.events,
+            now,
+            durationMinutes: dur,
+            targetDateIso: dateIso,
+            count: 4,
+            earliest: formatTimeInTz(now.toISOString(), tz),
+          });
+          const times = slots.map((s) => formatTimeInTz(s.start, tz));
+          return {
+            message: {
+              role: "assistant",
+              text:
+                lang === "de"
+                  ? times.length
+                    ? `Am ${dayLabel} bist du frei um ${times.join(", ")}.`
+                    : `Am ${dayLabel} sehe ich kein freies Fenster.`
+                  : times.length
+                    ? `On ${dayLabel} you're free at ${times.join(", ")}.`
+                    : `I don't see a free window on ${dayLabel}.`,
+              clarifyOptions: times.slice(0, 3).map((t) => ({ label: t, value: t })),
+              sources: [],
+              contextRef: ctx.contextRef,
+            },
+            actionCards: [],
+            toolUsed: "check_attendee_availability",
+          };
+        }
+        const [y, m, d] = dateIso.split("-").map(Number);
+        const [hh, mm] = a.start.split(":").map(Number);
+        const startDt = zonedLocalToUtc(y!, m!, d!, hh!, mm!, tz);
+        const endDt = new Date(startDt.getTime() + dur * 60_000);
+        const clash = ctx.events.filter(
+          (e) =>
+            e.status !== "cancelled" &&
+            !e.isAllDay &&
+            new Date(e.start).getTime() < endDt.getTime() &&
+            new Date(e.end).getTime() > startDt.getTime(),
+        );
+        if (!clash.length) {
+          const nextBusy = ctx.events
+            .filter(
+              (e) =>
+                e.status !== "cancelled" &&
+                !e.isAllDay &&
+                new Date(e.start).getTime() >= endDt.getTime() &&
+                localDateInTz(new Date(e.start), tz) === dateIso,
+            )
+            .sort((x, y) => +new Date(x.start) - +new Date(y.start))[0];
+          const note = nextBusy
+            ? lang === "de"
+              ? `Ja — ${dayLabel} um ${a.start} ist frei (${nextBusy.title} beginnt ${formatTimeInTz(nextBusy.start, tz)}).`
+              : `Yes — ${dayLabel} ${a.start} is free (${nextBusy.title} starts ${formatTimeInTz(nextBusy.start, tz)}).`
+            : lang === "de"
+              ? `Ja — ${dayLabel} um ${a.start} ist frei.`
+              : `Yes — ${dayLabel} ${a.start} is free.`;
+          return {
+            message: { role: "assistant", text: note, sources: [], contextRef: ctx.contextRef },
+            actionCards: [],
+            toolUsed: "check_attendee_availability",
+          };
+        }
+        const titles = clash.map((e) => e.title).join(lang === "de" ? " und " : " and ");
+        const slots = findFreeSlots({
+          events: ctx.events,
+          now,
+          durationMinutes: dur,
+          targetDateIso: dateIso,
+          count: 2,
+          earliest: a.start,
+        });
+        const times = slots.map((s) => formatTimeInTz(s.start, tz));
+        return {
+          message: {
+            role: "assistant",
+            text:
+              lang === "de"
+                ? `Nein — ${titles} überschneiden sich dann.`
+                : `No — ${titles} overlap then.`,
+            clarifyOptions: times.map((t) => ({ label: t, value: t })),
+            sources: clash.map((e) => e.sourceEventId),
+            contextRef: ctx.contextRef,
+          },
+          actionCards: [],
+          toolUsed: "check_attendee_availability",
+        };
+      }
       const result = checkAttendeeAvailabilityLocal({
         events: ctx.events,
         email: a.email,

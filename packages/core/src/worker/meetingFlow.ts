@@ -77,6 +77,8 @@ export interface MeetingDraft {
   /** Daypart from the booking utterance (afternoon = 12–18, …). */
   partOfDay?: "morning" | "afternoon" | "evening";
   askedSteps: string[];
+  /** Sticky flow language from the turn that started the draft. */
+  lang?: "de" | "en";
   /** When attendee free/busy is unknown. */
   attendeeAvailabilityNote?: string;
   /** Clash with an existing event at the chosen start. */
@@ -121,7 +123,13 @@ export function isMeetingBookingIntent(text: string): boolean {
   return (
     isScheduleMeetingIntent(t) ||
     isSlotDurationAsk(t) ||
-    /\b(can you schedule a meeting|kannst du (ein )?meeting planen|meeting buchen)\b/i.test(t)
+    /\b(can you schedule a meeting|kannst du (ein )?meeting planen|meeting buchen)\b/i.test(t) ||
+    // Focus / self block with when/duration — bare "block for myself" stays a who-step answer.
+    /\bblock\s+(\d+|an?|one|a)\s*(h|hr|hours?|stunde|stunden|min)\b/i.test(t) ||
+    /\bjust (me|myself)\b.{0,80}\b(block|hour|stunde|tomorrow|heute|morgen|at|um)\b/i.test(t) ||
+    /\bblock for (my)?self\b.{0,60}\b(tomorrow|today|morgen|heute|hour|stunde|at\s+\d|um\s+\d)\b/i.test(
+      t,
+    )
   );
 }
 
@@ -138,12 +146,35 @@ export function isBareMeetingPrompt(text: string): boolean {
   );
 }
 
+/** Multi-intent asks that must leave a pending meeting draft for Iselle to split. */
+function isMeetingMultiIntentYield(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (
+    /\b(find|suche|look for|get)\b.{0,80}\b(free slot|freien?\s+(termin|slot|fenster)|slot)\b.{0,80}\b(draft|invite|einladung|e-?mail|mail)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(move|verschieb\w*|verleg\w*)\b.{0,120}\b(and tell|und (sag|schreib|informier)\w*)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** Clear non-meeting intents — do not steal into pending booking. */
 export function isMeetingTopicSwitch(text: string): boolean {
   const t = text.trim().toLowerCase();
-  if (!t || isMeetingBookingIntent(t)) return false;
+  if (!t) return false;
+  // Multi-intent yields even when the text also looks like a booking cue.
+  if (isMeetingMultiIntentYield(t)) return true;
+  if (isMeetingBookingIntent(t)) return false;
   if (
-    /\b(write an email|e-mail schreiben|compose (an? )?e-?mail|send email to|schreib(?:e)? (eine? )?e-?mail)\b/i.test(
+    /\b(write an email|write a mail|e-mail schreiben|compose (an? )?e-?mail|send email to|schreib(?:e)? (eine? )?e-?mail)\b/i.test(
       t,
     )
   ) {
@@ -169,7 +200,7 @@ export function isMeetingTopicSwitch(text: string): boolean {
     return true;
   }
   if (
-    /\b(brief(?: me)? for|prep(?: me)? for|next meeting brief|was steht als nächstes|nächster termin)\b/i.test(
+    /\b(brief me(?:\s+for)?|briefing|prep me(?:\s+for)?|prep for (?:my |the )?next|next meeting|was steht als nächstes|nächster termin|nächste[sr]? meeting)\b/i.test(
       t,
     )
   ) {
@@ -183,9 +214,31 @@ export function isMeetingTopicSwitch(text: string): boolean {
 }
 
 function de(text: string): boolean {
-  return /\b(der|die|das|und|für|heute|morgen|termin|planen|anlegen|mit|bitte|kannst|ich|brauche|mach|stunde|stunden|minuten|uhr|statt|änder|ändere|nenn|nenne|füge?)\b/i.test(
+  return /\b(der|die|das|und|für|heute|morgen|termin|planen|anlegen|mit|bitte|kannst|ich|brauche|mach|stunde|stunden|minuten|uhr|statt|änder|ändere|nenn|nenne|füge?|vereinbaren|nachmittag|vormittag|abbrechen|lieber|später|welche|welcher|passt|weiter|überspringen)\b/i.test(
     text,
   );
+}
+
+function looksEnglish(text: string): boolean {
+  return /\b(the|with|for|tomorrow|today|afternoon|morning|evening|please|schedule|meeting|yes|book|skip|confirm|change|which|what|about)\b/i.test(
+    text,
+  );
+}
+
+/** Sticky flow language; switch only on a clear full DE/EN sentence. */
+function resolveFlowLang(text: string, draft?: MeetingDraft | null): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const isFullSentence = words.length >= 5 || /[.!?].*\w{3,}/.test(text);
+  const isDe = de(text);
+  const isEn = looksEnglish(text) && !isDe;
+  if (draft?.lang === "de" || draft?.lang === "en") {
+    if (isFullSentence) {
+      if (draft.lang === "en" && isDe && !isEn) return true;
+      if (draft.lang === "de" && isEn && !isDe) return false;
+    }
+    return draft.lang === "de";
+  }
+  return isDe;
 }
 
 function emptyDraft(partial?: Partial<MeetingDraft>): MeetingDraft {
@@ -199,11 +252,37 @@ function emptyDraft(partial?: Partial<MeetingDraft>): MeetingDraft {
   };
 }
 
+function titleCaseWords(raw: string): string {
+  const t = raw.trim().replace(/\s+/g, " ");
+  if (!t) return t;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+function displayNameFromEmail(email: string, fallback: string): string {
+  const local = email.split("@")[0] ?? fallback;
+  const pretty = local
+    .split(/[._]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+  return pretty || fallback;
+}
+
 function formatDayLabel(iso: string, langDe: boolean, now: Date, tz: string): string {
   const today = localDateInTz(now, tz);
   if (iso === today) return langDe ? "heute" : "today";
   if (iso === addDaysToIsoDate(today, 1)) return langDe ? "morgen" : "tomorrow";
   return formatInTz(`${iso}T12:00:00.000Z`, { weekday: "short", day: "numeric", month: "short" }, tz);
+}
+
+function emailLocalMatches(emailOrAttendee: string, lower: string): boolean {
+  const email = emailOrAttendee.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? emailOrAttendee;
+  const local = (email.split("@")[0] ?? "").toLowerCase();
+  const spaced = local.replace(/[._]+/g, " ");
+  if (!lower) return false;
+  if (local.includes(lower) || spaced.includes(lower)) return true;
+  const tokens = lower.split(/\s+/).filter((t) => t.length > 1);
+  return tokens.length > 0 && tokens.every((tok) => local.includes(tok) || spaced.includes(tok));
 }
 
 function resolvePerson(
@@ -231,14 +310,44 @@ function resolvePerson(
       email: hit.emails[0],
     };
   }
-  const fromMail = ctx.messages.find(
-    (m) =>
-      m.from.toLowerCase().includes(lower) ||
-      (m.subject ?? "").toLowerCase().includes(lower),
-  );
-  if (fromMail) {
-    const email = fromMail.from.match(/[\w.+-]+@[\w.-]+/)?.[0];
-    return { name, email };
+  // Event attendees (e.g. Pia → pia.hofmann@physio-muc.example)
+  for (const e of ctx.events) {
+    for (const a of e.attendees) {
+      if (!emailLocalMatches(a, lower)) continue;
+      const email = a.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? a;
+      return { name: displayNameFromEmail(email, name), email };
+    }
+    if (e.title.toLowerCase().includes(lower)) {
+      const emailHit = e.attendees.find((a) => /@/.test(a) && emailLocalMatches(a, lower))
+        ?? e.attendees.find((a) => /@/.test(a) && !/@ava|athlete|self/i.test(a));
+      if (emailHit) {
+        const email = emailHit.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? emailHit;
+        // Prefer a title fragment that contains the query (e.g. "Pia Hofmann")
+        const titleName = e.title
+          .split(/[—–\-|]/)
+          .map((p) => p.trim())
+          .find((p) => p.toLowerCase().includes(lower));
+        return {
+          name: titleName || displayNameFromEmail(email, name),
+          email,
+        };
+      }
+    }
+  }
+  // Message senders
+  for (const m of ctx.messages) {
+    const from = m.from.toLowerCase();
+    const email = m.from.match(/[\w.+-]+@[\w.-]+/)?.[0];
+    if (
+      from.includes(lower) ||
+      (email && emailLocalMatches(email, lower)) ||
+      (m.subject ?? "").toLowerCase().includes(lower)
+    ) {
+      return {
+        name: email ? displayNameFromEmail(email, name) : name,
+        email,
+      };
+    }
   }
   return { name };
 }
@@ -338,12 +447,12 @@ export function resolveClockFromText(
   if (colon) {
     return `${colon[1]!.padStart(2, "0")}:${colon[2]}`;
   }
-  const ampm = lower.match(/\b([1-9]|1[0-2])\s*(am|pm)\b/i);
+  const ampm = lower.match(/\b([1-9]|1[0-2])\s*(?:o'?clock\s+)?(a\.?m\.?|p\.?m\.?)\b/i);
   if (ampm) {
     let h = Number(ampm[1]);
-    const ap = ampm[2]!.toLowerCase();
-    if (ap === "pm" && h < 12) h += 12;
-    if (ap === "am" && h === 12) h = 0;
+    const ap = ampm[2]!.toLowerCase().replace(/\./g, "");
+    if (ap.startsWith("p") && h < 12) h += 12;
+    if (ap.startsWith("a") && h === 12) h = 0;
     return `${String(h).padStart(2, "0")}:00`;
   }
   // “14 Uhr” / “um 14” / “at 2” / “um 2 Uhr”
@@ -430,7 +539,7 @@ function extractFromUtterance(
   if (durMins != null) out.durationMinutes = durMins;
 
   if (
-    /\b(block for (my)?self|just (me|myself)|nur für mich|für mich blockieren|alleine|block the slot)\b/i.test(
+    /\b(block for (my)?self|just (me|myself)|nur für mich|für mich blockieren|alleine|block the slot|only me)\b/i.test(
       lower,
     )
   ) {
@@ -447,11 +556,22 @@ function extractFromUtterance(
   }
 
   const about = lower.match(/\b(?:about|re|bezüglich|wegen|zum?)\s+(.+?)(?:\s+with\s+|$)/i);
-  const called = lower.match(/\b(?:called|titled|namens?|heißt|heisst)\s+["']?([^"'.,!?]+)/i);
+  const called = lower.match(
+    /\b(?:called|titled|call it|title:?|titel:?|namens?|heißt|heisst)\s+["']?([^"'.,!?]+)/i,
+  );
+  const forTitle = lower.match(
+    /\b(?:for|für)\s+(.+?)(?=\s+(?:tomorrow|today|tonight|heute|morgen|übermorgen|at|um|with|mit|on|am)\b|$)/i,
+  );
   if (called?.[1]) {
-    out.title = called[1].trim();
+    out.title = titleCaseWords(called[1].trim());
+  } else if (
+    forTitle?.[1] &&
+    !/^(my)?self|mich|mir|me\b|\d|eine?\s+(stunde|hour)|halb/i.test(forTitle[1].trim()) &&
+    forTitle[1].trim().length < 80
+  ) {
+    out.title = titleCaseWords(forTitle[1].trim());
   } else if (about?.[1] && about[1].length < 80) {
-    out.title = about[1].trim().replace(/\bwith\s+\S+/i, "").trim();
+    out.title = titleCaseWords(about[1].trim().replace(/\bwith\s+\S+/i, "").trim());
     out.agenda = out.title;
   }
 
@@ -924,17 +1044,21 @@ function askWho(draft: MeetingDraft, ctx: AssistantContext, langDe: boolean): Me
 
 function subjectSuggestions(
   draft: MeetingDraft,
-  ctx: AssistantContext,
+  _ctx: AssistantContext,
   langDe: boolean,
 ): ClarifyOption[] {
   const out: ClarifyOption[] = [];
-  const known =
-    draft.attendees[0]?.name?.trim() ||
-    ctx.people?.find((p) => p.names[0])?.names[0]?.trim();
+  // Only attendees from THIS draft — never fall back to demo contacts.
+  const known = draft.attendees[0]?.name?.trim().split(/\s+/)[0];
   if (known) {
     out.push({
       label: langDe ? `Call mit ${known}` : `Call with ${known}`,
       value: langDe ? `Call mit ${known}` : `Call with ${known}`,
+    });
+  } else {
+    out.push({
+      label: langDe ? "Anruf" : "Call",
+      value: langDe ? "Anruf" : "Call",
     });
   }
   out.push({
@@ -1167,16 +1291,6 @@ function confirmCreate(
   card.viaAgent = "scheduler";
   if (draft.agenda) card.payload.description = draft.agenda;
 
-  const dayLabel = formatInTz(startDt, { weekday: "short", day: "numeric", month: "short" }, tz);
-  const startLabel = formatTimeInTz(startDt, tz);
-  const endLabel = formatTimeInTz(endDt, tz);
-  const whoBit =
-    draft.blockForSelf || !draft.attendees.length
-      ? ""
-      : langDe
-        ? ` mit ${draft.attendees.map((a) => a.name).join(", ")}`
-        : ` with ${draft.attendees.map((a) => a.name).join(", ")}`;
-
   const lastCreatedEvent = lastCreatedFromDraft({
     title,
     date: dateIso,
@@ -1191,8 +1305,8 @@ function confirmCreate(
     message: {
       role: "assistant",
       text: langDe
-        ? `Fertig — „${title}“ am ${dayLabel}, ${startLabel}–${endLabel}${whoBit} steht in deinem Kalender.`
-        : `Done — ${title} on ${dayLabel}, ${startLabel}–${endLabel}${whoBit} is in your calendar.`,
+        ? "Hier ist der Termin — freigeben, um ihn einzutragen."
+        : "Here's the invite — approve to add it to your calendar.",
     },
     actionCards: [card],
     toolUsed: "create_meeting",
@@ -1305,6 +1419,132 @@ function stampLog(text: string, result: MeetingFlowResult, draft: MeetingDraft |
     },
     source: "clarify",
   });
+}
+
+function mergeExtracted(draft: MeetingDraft, extracted: Partial<MeetingDraft>): MeetingDraft {
+  const next: MeetingDraft = {
+    ...draft,
+    attendees: [...(draft.attendees ?? [])],
+  };
+  if (extracted.date) next.date = extracted.date;
+  if (extracted.partOfDay) next.partOfDay = extracted.partOfDay;
+  if (extracted.start) next.start = extracted.start;
+  if (extracted.durationMinutes != null) next.durationMinutes = extracted.durationMinutes;
+  if (extracted.blockForSelf) {
+    next.blockForSelf = true;
+    next.attendees = [];
+  } else if (extracted.attendees?.length) {
+    next.attendees = extracted.attendees;
+    next.blockForSelf = false;
+  }
+  if (extracted.title) next.title = extracted.title;
+  if (extracted.agenda) next.agenda = extracted.agenda;
+  return next;
+}
+
+/** Acknowledge side-channel facts when the asked slot is still missing. */
+function ackTakenBits(extracted: Partial<MeetingDraft>, langDe: boolean): string {
+  const bits: string[] = [];
+  if (extracted.blockForSelf) bits.push(langDe ? "nur für dich" : "just for you");
+  else if (extracted.attendees?.length) {
+    const n = extracted.attendees[0]!.name.split(/\s+/)[0]!;
+    bits.push(langDe ? `mit ${n}` : `with ${n}`);
+  }
+  if (extracted.durationMinutes != null) {
+    bits.push(formatDurationLabel(extracted.durationMinutes));
+  }
+  if (extracted.title) {
+    bits.push(langDe ? `Titel „${extracted.title}“` : `title “${extracted.title}”`);
+  }
+  if (!bits.length) return "";
+  return langDe ? `Alles klar, ${bits.join(", ")} — ` : `Got it, ${bits.join(", ")} — `;
+}
+
+function withAskPrefix(result: MeetingFlowResult, prefix: string): MeetingFlowResult {
+  if (!prefix) return result;
+  return {
+    ...result,
+    message: {
+      ...result.message,
+      text: `${prefix}${result.message.text}`,
+    },
+  };
+}
+
+function pickOfferedSlotOrdinal(
+  text: string,
+  offered: string[] | undefined,
+): string | undefined {
+  if (!offered?.length) return undefined;
+  const lower = text.trim().toLowerCase();
+  if (
+    /^(yes|ja|ok|okay|book it|buch(?:e)?(?:\s+(?:es|das))?|nimm(?:\s+die)?\s+erste|take(?:\s+the)?\s+first)[.!?]*$/i.test(
+      lower,
+    ) ||
+    /^(the\s+)?first(\s+one)?[.!?]*$/i.test(lower) ||
+    /^(die\s+)?erste(s|r)?[.!?]*$/i.test(lower)
+  ) {
+    return offered[0];
+  }
+  if (
+    (/^(the\s+)?second(\s+one)?[.!?]*$/i.test(lower) ||
+      /^(die\s+)?zweite(s|r)?[.!?]*$/i.test(lower) ||
+      /\b(second|zweite)\b/i.test(lower)) &&
+    offered[1]
+  ) {
+    return offered[1];
+  }
+  if (
+    (/^(the\s+)?third(\s+one)?[.!?]*$/i.test(lower) ||
+      /^(die\s+)?dritte(s|r)?[.!?]*$/i.test(lower) ||
+      /\b(third|dritte)\b/i.test(lower)) &&
+    offered[2]
+  ) {
+    return offered[2];
+  }
+  if (/\b(first|erste)\b/i.test(lower)) return offered[0];
+  return undefined;
+}
+
+const AGENDA_SKIP_RE =
+  /^(skip|überspringen|no|nein|confirm|bestätigen|passt|weiter|ok|okay|yes|ja)[.!?]*$/i;
+
+function askDateWithAck(
+  draft: MeetingDraft,
+  langDe: boolean,
+  ack: string,
+): MeetingFlowResult {
+  const base = askDate(draft, langDe);
+  if (!ack) return base;
+  return {
+    ...base,
+    message: {
+      ...base.message,
+      text: langDe ? `${ack}welcher Tag?` : `${ack}which day?`,
+    },
+  };
+}
+
+function askTimeWithAck(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+  now: Date,
+  langDe: boolean,
+  ack: string,
+  constraint?: SlotSearchConstraint,
+): MeetingFlowResult {
+  const base = askTime(draft, ctx, now, langDe, constraint);
+  if (!ack) return base;
+  // Keep any past-window lead, but make the ask acknowledge side facts.
+  const lead = base.message.text.replace(/\s*(Which time works|Welche Zeit passt)\??\s*$/i, "").trim();
+  const ask = langDe ? "Welche Zeit passt?" : "Which time works?";
+  return {
+    ...base,
+    message: {
+      ...base.message,
+      text: `${ack}${lead ? `${lead} ` : ""}${ask}`.replace(/\s+/g, " ").trim(),
+    },
+  };
 }
 
 export interface ConfirmStepEdit {
@@ -1491,8 +1731,18 @@ export function runMeetingFlow(
   const text = userText.trim();
   const now = ctx.now ?? new Date();
   const tz = ctx.timeZone ?? DEFAULT_TZ;
-  const langDe = de(text);
   const lower = normalizeIntentText(text);
+
+  // New booking request (chip / “set a meeting with…”) always starts over.
+  // Slot-duration refinements (“need a slot for 1 hour”) keep the open draft.
+  const restartFresh =
+    !existing ||
+    existing.status === "cancelled" ||
+    existing.status === "confirmed" ||
+    isBareMeetingPrompt(text) ||
+    (isMeetingBookingIntent(text) && !isSlotDurationAsk(text));
+
+  const langDe = resolveFlowLang(text, restartFresh ? null : existing);
 
   if (isMeetingFlowCancel(text) && existing && existing.status !== "confirmed") {
     const result: MeetingFlowResult = {
@@ -1509,15 +1759,6 @@ export function runMeetingFlow(
     stampLog(text, result, null);
     return result;
   }
-
-  // New booking request (chip / “set a meeting with…”) always starts over.
-  // Slot-duration refinements (“need a slot for 1 hour”) keep the open draft.
-  const restartFresh =
-    !existing ||
-    existing.status === "cancelled" ||
-    existing.status === "confirmed" ||
-    isBareMeetingPrompt(text) ||
-    (isMeetingBookingIntent(text) && !isSlotDurationAsk(text));
 
   let draft: MeetingDraft =
     !restartFresh && existing && (existing.status === "collecting" || existing.status === "summary")
@@ -1544,8 +1785,18 @@ export function runMeetingFlow(
       durationMinutes: extracted.durationMinutes ?? DEFAULT_DURATION,
       partOfDay: extracted.partOfDay,
       offeredSlots: undefined,
+      lang: langDe ? "de" : "en",
     });
+    // Rich one-shot (date+time+title) → skip optional agenda and land on summary/card.
+    if (draft.date && draft.start && draft.title?.trim()) {
+      const asked = new Set(draft.askedSteps);
+      asked.add("title");
+      asked.add("agenda");
+      if (draft.blockForSelf || draft.attendees.length) asked.add("who");
+      draft.askedSteps = [...asked];
+    }
   } else {
+    draft.lang = langDe ? "de" : "en";
     // Answer to current step
     const step = draft.step;
 
@@ -1794,6 +2045,30 @@ export function runMeetingFlow(
       }
     }
 
+    // Every collecting answer: extract + merge side-channel facts first.
+    const extracted = extractFromUtterance(text, now, tz, ctx);
+    // Bare name answers on the who step: treat as "with <name>".
+    if (
+      step === "who" &&
+      !extracted.attendees?.length &&
+      !extracted.blockForSelf &&
+      !/block for myself|nur für mich|just me|skip|überspringen/i.test(lower)
+    ) {
+      const named = extractFromUtterance(
+        /\bwith\b|\bmit\b/i.test(lower) ? text : `with ${text}`,
+        now,
+        tz,
+        ctx,
+      );
+      if (named.attendees?.length) {
+        extracted.attendees = named.attendees;
+        extracted.blockForSelf = false;
+      }
+    }
+    const beforeMerge = { ...draft, attendees: [...draft.attendees] };
+    draft = mergeExtracted(draft, extracted);
+    const ack = ackTakenBits(extracted, langDe);
+
     if (step === "date" || (!draft.date && /today|tomorrow|heute|morgen|pick a date|\d{4}-\d{2}-\d{2}/i.test(lower))) {
       if (/pick a date|datum wählen/i.test(lower)) {
         const result: MeetingFlowResult = {
@@ -1812,10 +2087,30 @@ export function runMeetingFlow(
         stampLog(text, result, draft);
         return result;
       }
-      if (/^\d{4}-\d{2}-\d{2}/.test(lower)) {
-        draft.date = lower.slice(0, 10);
-      } else {
-        draft.date = resolveMeetingDateIso(meetingDateFromText(lower), now, tz);
+      if (!draft.date) {
+        if (/^\d{4}-\d{2}-\d{2}/.test(lower)) {
+          draft.date = lower.slice(0, 10);
+        } else {
+          // Only accept an explicit day cue — never default "with Markus" → today.
+          const hasDayCue =
+            /\b(today|tonight|tomorrow|yesterday|heute|morgen|gestern|übermorgen|next week|nächste woche)\b/i.test(
+              lower,
+            ) ||
+            /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i.test(
+              lower,
+            ) ||
+            /\b\d{1,2}\.\s*(jan|feb|mär|mar|apr|mai|may|jun|jul|aug|sep|okt|oct|nov|dez|dec)/i.test(
+              lower,
+            );
+          if (hasDayCue) {
+            draft.date = resolveMeetingDateIso(meetingDateFromText(lower), now, tz);
+          }
+        }
+      }
+      if (!draft.date) {
+        const result = askDateWithAck(draft, langDe, ack);
+        stampLog(text, result, result.meetingDraft);
+        return result;
       }
       if (draft.returnToSummary) {
         draft.start = undefined;
@@ -1830,103 +2125,136 @@ export function runMeetingFlow(
         return result;
       }
     } else if (step === "time") {
-      const constraint = parseSlotConstraint(text, draft.offeredSlots);
-      const isOtherTimeChip = /^(other time|andere zeit)$/i.test(lower.trim());
-      const wantsRefine =
-        Boolean(constraint.partOfDay) ||
-        Boolean(constraint.earliest) ||
-        Boolean(constraint.exclude?.length) ||
-        isOtherTimeChip;
-      // Prefer daypart / after-N / other-time refine over treating “ab 15 Uhr” as a clock pick.
-      if (wantsRefine) {
-        const prev = [...(draft.offeredSlots ?? [])];
-        if (isOtherTimeChip || /other time|andere zeit|another time|sonst wann/i.test(lower)) {
-          // Chip value must always exclude every start already shown — even if the list was empty.
-          constraint.exclude = [...new Set([...(constraint.exclude ?? []), ...prev])];
-          if (!constraint.earliest && prev.length) {
-            const last = prev[prev.length - 1]!;
-            const [hh, mm] = last.split(":").map(Number);
-            let m = (mm ?? 0) + 15;
-            let h = hh ?? 0;
-            if (m >= 60) {
-              m -= 60;
-              h += 1;
-            }
-            if (h < 21) {
-              constraint.earliest = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+      const ordinal = pickOfferedSlotOrdinal(text, draft.offeredSlots);
+      if (ordinal) {
+        draft.start = ordinal;
+      } else {
+        const dayOrPartChanged =
+          Boolean(extracted.date && extracted.date !== beforeMerge.date) ||
+          Boolean(extracted.partOfDay && extracted.partOfDay !== beforeMerge.partOfDay);
+        const durationChanged =
+          extracted.durationMinutes != null &&
+          extracted.durationMinutes !== beforeMerge.durationMinutes;
+
+        if (dayOrPartChanged || durationChanged) {
+          draft.start = undefined;
+          if (extracted.partOfDay) draft.partOfDay = extracted.partOfDay;
+          const constraint =
+            constraintFromPartOfDay(draft.partOfDay) ??
+            parseSlotConstraint(text, draft.offeredSlots);
+          if (extracted.partOfDay && constraint) constraint.partOfDay = extracted.partOfDay;
+          const result = askTime(draft, ctx, now, langDe, constraint);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+
+        const constraint = parseSlotConstraint(text, draft.offeredSlots);
+        const isOtherTimeChip = /^(other time|andere zeit)$/i.test(lower.trim());
+        const wantsRefine =
+          Boolean(constraint.partOfDay) ||
+          Boolean(constraint.earliest) ||
+          Boolean(constraint.exclude?.length) ||
+          isOtherTimeChip;
+        if (wantsRefine) {
+          const prev = [...(draft.offeredSlots ?? [])];
+          if (isOtherTimeChip || /other time|andere zeit|another time|sonst wann/i.test(lower)) {
+            constraint.exclude = [...new Set([...(constraint.exclude ?? []), ...prev])];
+            if (!constraint.earliest && prev.length) {
+              const last = prev[prev.length - 1]!;
+              const [hh, mm] = last.split(":").map(Number);
+              let m = (mm ?? 0) + 15;
+              let h = hh ?? 0;
+              if (m >= 60) {
+                m -= 60;
+                h += 1;
+              }
+              if (h < 21) {
+                constraint.earliest = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+              }
             }
           }
+          if (constraint.partOfDay) draft.partOfDay = constraint.partOfDay;
+          const result = askTime(draft, ctx, now, langDe, constraint);
+          stampLog(text, result, result.meetingDraft);
+          return result;
         }
-        const result = askTime(draft, ctx, now, langDe, constraint);
-        stampLog(text, result, result.meetingDraft);
-        return result;
-      }
-      const picked = resolveClockFromText(lower, now, tz, draft.date);
-      if (picked) {
-        draft.start = picked;
-      } else if (draft.offeredSlots?.some((s) => s === text.trim() || lower.includes(s.toLowerCase()))) {
-        const hit = draft.offeredSlots.find((s) => lower.includes(s.toLowerCase()) || text.trim() === s);
-        if (hit) draft.start = hit;
-      } else {
-        const extracted = extractFromUtterance(text, now, tz, ctx);
-        if (extracted.start) draft.start = extracted.start;
+
+        const picked = resolveClockFromText(lower, now, tz, draft.date);
+        if (picked) {
+          draft.start = picked;
+        } else if (
+          draft.offeredSlots?.some((s) => s === text.trim() || lower.includes(s.toLowerCase()))
+        ) {
+          const hit = draft.offeredSlots.find(
+            (s) => lower.includes(s.toLowerCase()) || text.trim() === s,
+          );
+          if (hit) draft.start = hit;
+        } else if (extracted.start) {
+          draft.start = extracted.start;
+        }
+
+        if (!draft.start) {
+          const result = askTimeWithAck(
+            draft,
+            ctx,
+            now,
+            langDe,
+            ack,
+            constraintFromPartOfDay(draft.partOfDay),
+          );
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
       }
     } else if (step === "who") {
       if (/block for myself|nur für mich|just me|skip|überspringen/i.test(lower)) {
         draft.blockForSelf = true;
         draft.attendees = [];
-      } else {
-        const extracted = extractFromUtterance(
-          /\bwith\b|\bmit\b/i.test(lower) ? text : `with ${text}`,
-          now,
+      } else if (!draft.attendees.length && !draft.blockForSelf) {
+        draft.attendees = [resolvePerson(text.replace(/^(with|mit)\s+/i, "").trim(), ctx)];
+        draft.blockForSelf = false;
+      }
+      if (draft.attendees[0]?.email && draft.date && draft.start) {
+        const email = draft.attendees[0].email;
+        const avail = checkAttendeeAvailabilityLocal({
+          events: ctx.events,
+          email,
+          date: draft.date,
+          start: draft.start,
+          durationMinutes: draft.durationMinutes,
           tz,
-          ctx,
-        );
-        if (extracted.attendees?.length) {
-          draft.attendees = extracted.attendees;
-          draft.blockForSelf = false;
-          const email = extracted.attendees[0]?.email;
-          if (email && draft.date && draft.start) {
-            const avail = checkAttendeeAvailabilityLocal({
-              events: ctx.events,
-              email,
-              date: draft.date,
-              start: draft.start,
-              durationMinutes: draft.durationMinutes,
-              tz,
-            });
-            if (avail.available === "no" && avail.commonFreeStarts?.length) {
-              draft.start = undefined;
-              draft.offeredSlots = avail.commonFreeStarts;
-              draft.attendeeAvailabilityNote = avail.note;
-              const options = avail.commonFreeStarts.map((t) => ({ label: t, value: t }));
-              const result: MeetingFlowResult = {
-                message: {
-                  role: "assistant",
-                  text: langDe
-                    ? `${avail.note ?? "Belegt."} ${avail.commonFreeStarts.join(", ")} — welche Zeit?`
-                    : `${avail.note ?? "Busy then."} ${avail.commonFreeStarts.join(", ")} — which time?`,
-                  clarifyOptions: options,
-                },
-                actionCards: [],
-                toolUsed: "check_attendee_availability",
-                viaAgent: "scheduler",
-                routeSource: "orchestrator",
-                meetingDraft: { ...draft, step: "time", askedSteps: [...draft.askedSteps, "who"] },
-              };
-              stampLog(text, result, result.meetingDraft);
-              return result;
-            }
-            if (avail.available === "unknown") {
-              draft.attendeeAvailabilityNote = avail.note;
-            }
-          }
-        } else if (!/skip|überspringen/i.test(lower)) {
-          draft.attendees = [resolvePerson(text.replace(/^with\s+/i, "").trim(), ctx)];
-          draft.blockForSelf = false;
-        } else {
-          draft.blockForSelf = true;
+        });
+        if (avail.available === "no" && avail.commonFreeStarts?.length) {
+          draft.start = undefined;
+          draft.offeredSlots = avail.commonFreeStarts;
+          draft.attendeeAvailabilityNote = avail.note;
+          const options = avail.commonFreeStarts.map((t) => ({ label: t, value: t }));
+          const result: MeetingFlowResult = {
+            message: {
+              role: "assistant",
+              text: langDe
+                ? `${avail.note ?? "Belegt."} ${avail.commonFreeStarts.join(", ")} — welche Zeit?`
+                : `${avail.note ?? "Busy then."} ${avail.commonFreeStarts.join(", ")} — which time?`,
+              clarifyOptions: options,
+            },
+            actionCards: [],
+            toolUsed: "check_attendee_availability",
+            viaAgent: "scheduler",
+            routeSource: "orchestrator",
+            meetingDraft: { ...draft, step: "time", askedSteps: [...draft.askedSteps, "who"] },
+          };
+          stampLog(text, result, result.meetingDraft);
+          return result;
         }
+        if (avail.available === "unknown") {
+          draft.attendeeAvailabilityNote = avail.note;
+        }
+      }
+      // Still no who answer — keep asking, acknowledge side facts.
+      if (!draft.blockForSelf && draft.attendees.length === 0) {
+        const result = withAskPrefix(askWho(draft, ctx, langDe), ack);
+        stampLog(text, result, result.meetingDraft);
+        return result;
       }
       if (!draft.askedSteps.includes("who")) draft.askedSteps = [...draft.askedSteps, "who"];
       if (draft.returnToSummary) {
@@ -1941,18 +2269,37 @@ export function runMeetingFlow(
           stampLog(text, result, result.meetingDraft);
           return result;
         }
-        // Subject is required — ask again.
         const result = askSubject(draft, ctx, langDe);
         stampLog(text, result, result.meetingDraft);
         return result;
       }
-      const nextTitle = text.trim().slice(0, 120);
-      if (!nextTitle) {
-        const result = askSubject(draft, ctx, langDe);
+      const hasSide =
+        Boolean(extracted.date) ||
+        Boolean(extracted.start) ||
+        Boolean(extracted.attendees?.length) ||
+        Boolean(extracted.blockForSelf) ||
+        extracted.durationMinutes != null ||
+        Boolean(extracted.partOfDay);
+      if (extracted.title) {
+        // already merged
+      } else if (hasSide && !text.trim()) {
+        const result = withAskPrefix(askSubject(draft, ctx, langDe), ack);
         stampLog(text, result, result.meetingDraft);
         return result;
+      } else if (hasSide && extracted.title == null && /^(with|mit)\b/i.test(lower)) {
+        const result = withAskPrefix(askSubject(draft, ctx, langDe), ack);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      } else {
+        // Typed subject replaces any prior title (including change-from-summary).
+        const nextTitle = text.trim().slice(0, 120);
+        if (!nextTitle) {
+          const result = askSubject(draft, ctx, langDe);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+        draft.title = nextTitle;
       }
-      draft.title = nextTitle;
       if (!draft.askedSteps.includes("title")) draft.askedSteps = [...draft.askedSteps, "title"];
       if (draft.returnToSummary) {
         const result = buildSummary(draft, langDe, now, tz);
@@ -1960,7 +2307,7 @@ export function runMeetingFlow(
         return result;
       }
     } else if (step === "agenda") {
-      if (!/^(skip|überspringen|no|nein)[.!?]*$/i.test(lower)) {
+      if (!AGENDA_SKIP_RE.test(lower)) {
         draft.agenda = text.trim().slice(0, 200);
       }
       if (!draft.askedSteps.includes("agenda")) draft.askedSteps = [...draft.askedSteps, "agenda"];
@@ -1970,20 +2317,7 @@ export function runMeetingFlow(
         return result;
       }
     } else {
-      // Multi-slot answer while collecting
-      const extracted = extractFromUtterance(text, now, tz, ctx);
-      if (extracted.date) draft.date = extracted.date;
-      if (extracted.start) draft.start = extracted.start;
-      if (extracted.durationMinutes) draft.durationMinutes = extracted.durationMinutes;
-      if (extracted.blockForSelf) {
-        draft.blockForSelf = true;
-        draft.attendees = [];
-      } else if (extracted.attendees?.length) {
-        draft.attendees = extracted.attendees;
-        draft.blockForSelf = false;
-      }
-      if (extracted.title) draft.title = extracted.title;
-      if (extracted.agenda) draft.agenda = extracted.agenda;
+      // Other collecting steps — merge already applied.
     }
   }
 

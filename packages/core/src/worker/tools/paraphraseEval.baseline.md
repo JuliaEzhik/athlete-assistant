@@ -1,12 +1,12 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-06T15:17:50.630Z
+Generated: 2026-12-06T16:07:20.850Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 
 ## Summary
 
-**Pass rate: 84/86 (97.7%)**
+**Pass rate: 81/86 (94.2%)**
 
 Pass = expected tool (and Berlin date when relevant), not help-menu, not greeting fallback.
 Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 pass = short reply without help menu.
@@ -40,7 +40,7 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "can we move the sponsor call to Monday?" | not daily_briefing (move/intake) | ask_clarification | — |  |  | ✓ | ok not briefing |
+| "can we move the sponsor call to Monday?" | not daily_briefing (move/intake) | move_meeting | — |  |  | ✓ | ok not briefing |
 
 ### Group 5 — 1/1 pass
 
@@ -56,12 +56,12 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "who am I owing a reply?" | mail needs_you (not greeting) | search_email | — |  |  | ✓ | ok-ish |
 | "any threads I haven't answered?" | mail needs_you (not greeting) | search_email | — |  |  | ✓ | ok-ish |
 
-### Group 7 — 3/3 pass
+### Group 7 — 2/3 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
 | "do I have a gap Wednesday afternoon?" | find_free_slots | find_free_slots | wednesday |  |  | ✓ | ok |
-| "when am I free Wed after lunch?" | find_free_slots | find_free_slots | wednesday |  |  | ✓ | ok |
+| "when am I free Wed after lunch?" | find_free_slots | check_attendee_availability | wednesday |  |  | ✗ | tool want find_free_slots got check_attendee_availability |
 | "Mittwoch nachmittags Zeit?" | find_free_slots | find_free_slots | wednesday |  |  | ✓ | ok |
 
 ### Group 8 — 1/1 pass
@@ -74,9 +74,9 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "remind me to call the physio at 6" | set_reminder | set_reminder | soon |  |  | ✓ | ok |
-| "don't let me forget the physio, 18:00" | set_reminder | set_reminder | soon |  |  | ✓ | ok |
-| "erinnere mich um 18 Uhr an Physio" | set_reminder | set_reminder | soon |  |  | ✓ | ok |
+| "remind me to call the physio at 6" | set_reminder | set_reminder | 2026-12-03 |  |  | ✓ | ok |
+| "don't let me forget the physio, 18:00" | set_reminder | set_reminder | 2026-12-03 |  |  | ✓ | ok |
+| "erinnere mich um 18 Uhr an Physio" | set_reminder | set_reminder | 2026-12-03 |  |  | ✓ | ok |
 
 ### Group 10 — 3/3 pass
 
@@ -86,12 +86,12 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "tell ApexWear I'm in" | draft_reply | draft_reply | — |  |  | ✓ | ok |
 | "sag ApexWear zu" | draft_reply | draft_reply | — |  |  | ✓ | ok |
 
-### Group 11 — 3/3 pass
+### Group 11 — 2/3 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
 | "make it shorter" | draft_reply | draft_reply | — |  |  | ✓ | ok |
-| "too stiff, loosen it" | draft_reply | draft_reply | — |  |  | ✓ | ok |
+| "too stiff, loosen it" | draft_reply | general_chat | — | Y |  | ✗ | tool want draft_reply got general_chat; help menu |
 | "kürzer bitte" | draft_reply | draft_reply | — |  |  | ✓ | ok |
 
 ### Group 12 — 3/3 pass
@@ -149,17 +149,17 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "vorgestern" | daily_briefing | daily_briefing | 2026-12-01 |  |  | ✓ | ok |
 | "what about Friday then" | daily_briefing | daily_briefing | 2026-12-04 |  |  | ✓ | ok |
 
-### Group 18 — 8/9 pass
+### Group 18 — 7/9 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "move it" | ask_clarification|move_meeting | ask_clarification | — |  |  | ✓ | ok |
+| "move it" | ask_clarification|move_meeting | ask_clarification | — |  |  | ✗ | reply missing expected text |
 | "verschieb das auf Montag" | ask_clarification|move_meeting | ask_clarification | — |  |  | ✓ | ok |
 | "reply to him" | ask_clarification|draft_reply | ask_clarification | — |  |  | ✓ | ok |
 | "antworte Anna kurz" | draft_reply|ask_clarification | draft_reply | — |  |  | ✓ | ok |
 | "book something with Anna" | find_free_slots|create_meeting | find_free_slots | 2026-12-04 |  |  | ✓ | ok |
 | "what's on Friday" | daily_briefing | daily_briefing | 2026-12-04 |  |  | ✓ | ok |
-| "hmm" | ask_clarification|general_chat | general_chat | — | Y |  | ✗ | reply missing expected text; help menu |
+| "hmm" | ask_clarification|general_chat | general_chat | — |  |  | ✗ | reply missing expected text |
 | "what can you do" | general_chat | general_chat | — | Y |  | ✓ | help menu; ok |
 | "was kannst du" | general_chat | general_chat | — | Y |  | ✓ | help menu; ok |
 

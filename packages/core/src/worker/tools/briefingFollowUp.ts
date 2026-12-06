@@ -96,7 +96,14 @@ const MONTH_INDEX: Record<string, number> = {
  */
 export function parseBriefingDateArg(userText: string, now: Date = new Date()): string | null {
   const text = normalizeIntentText(userText);
-  if (/\btomorrow\b|\bmorgen\b/.test(text)) return "tomorrow";
+  // übermorgen / day after tomorrow BEFORE morgen (morgen is a substring of übermorgen)
+  if (
+    /(?:^|[^a-z0-9äöü])(übermorgen|uebermorgen)(?:[^a-z0-9äöü]|$)/i.test(text) ||
+    /\bday after tomorrow\b/i.test(text)
+  ) {
+    return addDaysToIsoDate(localDateInTz(now, DEFAULT_TZ), 2);
+  }
+  if (/\btomorrow\b|(?:^|[^a-züäö])morgen(?:[^a-züäö]|$)/.test(text)) return "tomorrow";
   if (/\btoday\b|\bheute\b/.test(text)) return "today";
 
   const berlinYear = localPartsInTz(now, DEFAULT_TZ).year;
@@ -115,6 +122,16 @@ export function parseBriefingDateArg(userText: string, now: Date = new Date()): 
   }
 
   const monthName = Object.keys(MONTH_INDEX).join("|");
+  // “24. Dezember” / “24 Dez”
+  const deDayMonth = text.match(
+    new RegExp(`\\b(\\d{1,2})\\.\\s*(${monthName})(?:\\s+(20\\d{2}))?\\b`, "i"),
+  );
+  if (deDayMonth) {
+    const day = Number(deDayMonth[1]);
+    const month = MONTH_INDEX[deDayMonth[2]!.toLowerCase()]!;
+    const year = deDayMonth[3] ? Number(deDayMonth[3]) : berlinYear;
+    return formatYmd(year, month, day);
+  }
   const dmy = text.match(
     new RegExp(
       `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${monthName})(?:\\s+(20\\d{2}))?\\b`,
@@ -154,8 +171,23 @@ export function parseBriefingDateArg(userText: string, now: Date = new Date()): 
     [/\b(friday|fri|freitag)\b/, 5],
     [/\b(saturday|sat|samstag)\b/, 6],
   ];
+  const wantsPast =
+    /\b(last|previous|letzten|vergangenen|letzte[rn]?|vorherige[rn]?)\b/i.test(text);
   for (const [re, target] of weekdays) {
-    if (re.test(text)) return nextWeekdayIso(now, target, DEFAULT_TZ);
+    if (re.test(text)) {
+      if (wantsPast) {
+        // Previous occurrence of that weekday (not next)
+        const today = localDateInTz(now, DEFAULT_TZ);
+        const parts = localPartsInTz(now, DEFAULT_TZ);
+        const jsDow = new Date(
+          Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0),
+        ).getUTCDay();
+        let delta = (jsDow - target + 7) % 7;
+        if (delta === 0) delta = 7;
+        return addDaysToIsoDate(today, -delta);
+      }
+      return nextWeekdayIso(now, target, DEFAULT_TZ);
+    }
   }
 
   return null;

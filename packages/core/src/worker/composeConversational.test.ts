@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { detectConflicts } from "../calendarSync.ts";
 import { generateSeed } from "../seed/generate.ts";
-import { runAssistantTurnSync } from "./assistant.ts";
+import { runAssistantTurn, runAssistantTurnSync } from "./assistant.ts";
 import { nextConversationState } from "./conversationState.ts";
+import type { IntentLlm } from "./tools/intentRouter.ts";
 
 const NOW = new Date("2026-12-05T19:00:00.000Z");
 
@@ -130,3 +131,301 @@ describe("compose conversational fallback", () => {
     expect(String(draft.actionCards[0]?.payload.body)).toMatch(/Dear Markus/);
   });
 });
+
+describe("compose always new (never reuse unless asked)", () => {
+  it("#1 send → chip → write to manager about Friday sync is a new draft", () => {
+    const ctx = emptyCtx();
+    const first = runAssistantTurnSync(
+      "send email to my manager, ask if he arranged an appointment with the sponsor",
+      ctx,
+    );
+    expect(first.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    const oldBody = String(first.actionCards[0]?.payload.body);
+    const oldSubject = String(first.actionCards[0]?.payload.subject);
+    // Simulate Approve like the UI.
+    const afterSend = {
+      ...nextConversationState(undefined, first),
+      composeDraft: undefined,
+      lastSentEmail: {
+        to: String(first.actionCards[0]?.payload.to),
+        subject: oldSubject,
+        body: oldBody,
+      },
+    };
+
+    const chip = runAssistantTurnSync("Write an email", ctx, { focus: afterSend });
+    expect(chip.actionCards.length).toBe(0);
+    expect(chip.message.text).toMatch(/Who should it go to|what should it say/i);
+    expect(chip.message.text).not.toMatch(/Dear Markus|sponsor/i);
+    const focus = nextConversationState(afterSend, chip);
+
+    const next = runAssistantTurnSync(
+      "write to my manager asking if he can move our Friday sync",
+      ctx,
+      { focus },
+    );
+    expect(next.toolUsed).toBe("compose_email");
+    expect(next.viaAgent).toBe("mail");
+    expect(next.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    const body = String(next.actionCards[0]?.payload.body);
+    const subject = String(next.actionCards[0]?.payload.subject);
+    expect(body).toMatch(/Friday sync/i);
+    expect(body).not.toMatch(/sponsor/i);
+    expect(body).not.toMatch(/appointment with the sponsor/i);
+    expect(subject).not.toBe("Appointment with the sponsor");
+    expect(subject.toLowerCase()).not.toMatch(/^appointment with the sponsor$/);
+    expect(body).not.toBe(oldBody);
+  });
+
+  it("#2 partial to my manager → budget review only", () => {
+    const ctx = emptyCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync("Write an email", ctx),
+    );
+    const who = runAssistantTurnSync("to my manager", ctx, { focus });
+    expect(who.message.text).toMatch(/What should the email say/i);
+    for (const c of who.message.clarifyOptions ?? []) {
+      expect(c.value.toLowerCase()).not.toMatch(/sponsor/);
+    }
+    focus = nextConversationState(focus, who);
+    const draft = runAssistantTurnSync("ask about the budget review", ctx, { focus });
+    const body = String(draft.actionCards[0]?.payload.body);
+    expect(body).toMatch(/budget review/i);
+    expect(body).not.toMatch(/sponsor/i);
+  });
+
+  it("#3 clarify chip values are partial or cancel only", () => {
+    const ask = runAssistantTurnSync("Write an email", emptyCtx());
+    const values = (ask.message.clarifyOptions ?? []).map((o) => o.value.toLowerCase());
+    expect(values.some((v) => v.includes("manager"))).toBe(true);
+    expect(values.some((v) => /cancel|abbrechen/.test(v))).toBe(true);
+    for (const v of values) {
+      expect(v).not.toMatch(/sponsor|appointment|arranged/);
+      // Tapping the chip alone must not produce a full draft.
+      if (!/cancel|abbrechen/.test(v)) {
+        const out = runAssistantTurnSync(v, emptyCtx(), {
+          focus: nextConversationState(undefined, ask),
+        });
+        expect(out.actionCards.length, v).toBe(0);
+      }
+    }
+  });
+
+  it("#4 phrasing → compose_email even with sticky manager thread + draftBody", () => {
+    const seed = generateSeed({ anchor: NOW });
+    const managerMsg = seed.googleMessages.find((m) =>
+      /markus|manager|weber/i.test(`${m.from} ${m.subject}`),
+    );
+    const messageId = managerMsg?.sourceMessageId ?? seed.googleMessages[0]!.sourceMessageId;
+    const ctx = {
+      ...emptyCtx(),
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      contextRef: messageId,
+      activeEmail: {
+        messageId,
+        subject: managerMsg?.subject ?? "Contract",
+        from: managerMsg?.from ?? "markus@weber-mgmt.example",
+        draftBody: "OLD SENT BODY about the sponsor appointment",
+      },
+    };
+    const focus = { focusedMessageId: messageId };
+
+    for (const text of [
+      "email my manager asking about the travel budget",
+      "write to my manager asking about the travel budget",
+      "mail Markus: travel budget update",
+      "schreib an meinen Manager und frag nach dem Reisebudget",
+    ]) {
+      const out = runAssistantTurnSync(text, ctx, { focus });
+      expect(out.toolUsed, text).toBe("compose_email");
+      expect(out.viaAgent, text).toBe("mail");
+      expect(out.actionCards.some((c) => c.type === "send_email"), text).toBe(true);
+      const body = String(out.actionCards[0]?.payload.body);
+      expect(body, text).not.toMatch(/OLD SENT BODY/);
+      expect(body, text).toMatch(/Dear Markus|Hallo Markus/i);
+      expect(body, text).toMatch(/travel budget|Reisebudget|budget/i);
+    }
+  });
+
+  it("#5 explicit reuse returns old card; none → ask who/what", () => {
+    const ctx = emptyCtx();
+    const first = runAssistantTurnSync(
+      "send email to my manager, ask if he arranged an appointment with the sponsor",
+      ctx,
+    );
+    const card = first.actionCards[0]!;
+    const focus = {
+      composeDraft: undefined,
+      lastSentEmail: {
+        to: String(card.payload.to),
+        toName: "Markus",
+        subject: String(card.payload.subject),
+        body: String(card.payload.body),
+      },
+    };
+    for (const text of [
+      "reuse my last email",
+      "send the same email again",
+      "letzte E-Mail nochmal",
+      "dieselbe Mail nochmal",
+    ]) {
+      const out = runAssistantTurnSync(text, ctx, { focus });
+      expect(out.toolUsed, text).toBe("compose_email");
+      expect(out.actionCards.some((c) => c.type === "send_email"), text).toBe(true);
+      expect(out.actionCards[0]?.status, text).toBe("proposed");
+      expect(String(out.actionCards[0]?.payload.body), text).toBe(String(card.payload.body));
+      expect(out.message.text, text).toMatch(/Reusing|wiederverwendet/i);
+    }
+
+    const cold = runAssistantTurnSync("reuse my last email", ctx);
+    expect(cold.actionCards.length).toBe(0);
+    expect(cold.message.text).toMatch(/don.t have a previous|keine vorherige/i);
+  });
+
+  it("#6 stale composeDraft after send does not leak into next Write an email", () => {
+    // Mimic reload: approved card left a finished composeDraft on focus.
+    const focus = {
+      composeDraft: {
+        to: "markus@weber-mgmt.example",
+        subject: "Appointment with the sponsor",
+        body: "Dear Markus,\n\nOLD BODY\n\nKind regards,\nAva",
+        intent: "sponsor appointment",
+      },
+      lastSentEmail: {
+        to: "markus@weber-mgmt.example",
+        subject: "Appointment with the sponsor",
+        body: "Dear Markus,\n\nOLD BODY\n\nKind regards,\nAva",
+      },
+    };
+    const chip = runAssistantTurnSync("Write an email", emptyCtx(), { focus });
+    expect(chip.actionCards.length).toBe(0);
+    expect(chip.message.text).not.toMatch(/OLD BODY/);
+    const again = runAssistantTurnSync(
+      "write to my manager asking about Friday sync",
+      emptyCtx(),
+      { focus: { ...focus, composeDraft: undefined } },
+    );
+    expect(String(again.actionCards[0]?.payload.body)).toMatch(/Friday sync/i);
+    expect(String(again.actionCards[0]?.payload.body)).not.toMatch(/OLD BODY/);
+  });
+
+  it("#7 router body/subject ignored; compose preempts LLM with empty history", async () => {
+    const { runComposeEmail } = await import("./composeEmail.ts");
+    const forced = runComposeEmail(
+      "write to my manager asking if he can move our Friday sync",
+      emptyCtx(),
+      {
+        to: "my manager",
+        intent: "ignored",
+        body: "OLD SPONSOR BODY FROM ROUTER",
+        subject: "Appointment with the sponsor",
+      },
+    );
+    expect(String(forced.actionCards[0]?.payload.body)).toMatch(/Friday sync/i);
+    expect(String(forced.actionCards[0]?.payload.body)).not.toMatch(/OLD SPONSOR/);
+    expect(String(forced.actionCards[0]?.payload.subject)).not.toBe(
+      "Appointment with the sponsor",
+    );
+
+    const route = vi.fn(async () => ({
+      kind: "tool_calls" as const,
+      calls: [
+        {
+          name: "draft_reply",
+          args: { intent: "write to my manager asking if he can move our Friday sync" },
+        },
+      ],
+    }));
+    const llm: IntentLlm = { route };
+    const out = await runAssistantTurn(
+      "write to my manager asking if he can move our Friday sync",
+      emptyCtx(),
+      {
+        intentLlm: llm,
+        recentTurns: [
+          { role: "user", text: "send email about sponsor" },
+          { role: "assistant", text: "Dear Markus,\n\nOLD SPONSOR BODY\n\nKind regards,\nAva" },
+        ],
+      },
+    );
+    expect(out.toolUsed).toBe("compose_email");
+    expect(String(out.actionCards[0]?.payload.body)).toMatch(/Friday sync/i);
+    expect(String(out.actionCards[0]?.payload.body)).not.toMatch(/OLD SPONSOR/);
+    // Local preempt preferred; if LLM ran for another phrasing, history must stay empty.
+    if (route.mock.calls.length) {
+      expect(route.mock.calls[0]?.[0]?.history ?? []).toEqual([]);
+    }
+  });
+
+  it("#8 reject/cancel/topic-switch clear; open refine still works", () => {
+    const ctx = emptyCtx();
+    const open = runAssistantTurnSync(
+      "send email to my manager, ask if he arranged an appointment with the sponsor",
+      ctx,
+    );
+    let focus = nextConversationState(undefined, open);
+    const refined = runAssistantTurnSync("make it shorter", ctx, { focus });
+    expect(refined.toolUsed).toBe("compose_email");
+    expect(refined.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    focus = nextConversationState(focus, refined);
+
+    const cancelled = runAssistantTurnSync("cancel", ctx, { focus });
+    expect(cancelled.composeDraft).toBeNull();
+    focus = nextConversationState(focus, cancelled);
+    expect(focus.composeDraft).toBeUndefined();
+
+    const again = runAssistantTurnSync("Write an email", ctx, { focus });
+    expect(again.actionCards.length).toBe(0);
+
+    const mid = runAssistantTurnSync("Write an email", ctx);
+    focus = nextConversationState(undefined, mid);
+    const seed = generateSeed({ anchor: NOW });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const switched = runAssistantTurnSync("What calendar conflicts do I have?", {
+      ...emptyCtx(),
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      events,
+      conflicts: detectConflicts(events),
+    }, { focus });
+    expect(switched.toolUsed).toBe("list_conflicts");
+    focus = nextConversationState(focus, switched);
+    expect(focus.composeDraft).toBeUndefined();
+
+    // After approve-style clear, “make it shorter” must not revive the sent body.
+    const sent = runAssistantTurnSync(
+      "send email to my manager, ask if he arranged an appointment with the sponsor",
+      ctx,
+    );
+    focus = {
+      composeDraft: undefined,
+      lastSentEmail: {
+        to: String(sent.actionCards[0]?.payload.to),
+        subject: String(sent.actionCards[0]?.payload.subject),
+        body: String(sent.actionCards[0]?.payload.body),
+      },
+    };
+    const orphan = runAssistantTurnSync("make it shorter", ctx, { focus });
+    expect(orphan.actionCards.some((c) => c.type === "send_email")).toBe(false);
+  });
+
+  it("#9 draft reply to this email still draft_reply", () => {
+    const seed = generateSeed({ anchor: NOW });
+    const msg = seed.googleMessages[0]!;
+    const out = runAssistantTurnSync("Write a draft reply to this email", {
+      ...emptyCtx(),
+      messages: [...seed.googleMessages],
+      bodies: seed.bodies,
+      contextRef: msg.sourceMessageId,
+      activeEmail: {
+        messageId: msg.sourceMessageId,
+        subject: msg.subject,
+        from: msg.from,
+      },
+    });
+    expect(out.toolUsed).toBe("draft_reply");
+  });
+});
+

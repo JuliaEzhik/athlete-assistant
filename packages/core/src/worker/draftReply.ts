@@ -24,9 +24,44 @@ export interface DraftReplyInput {
   baseBody?: string;
 }
 
-function firstName(email: string): string {
+function firstNameFromLocal(email: string): string {
   const local = email.split("@")[0] ?? "there";
   const part = local.split(/[._]/)[0] ?? local;
+  return part.charAt(0).toUpperCase() + part.slice(1);
+}
+
+/**
+ * Greeting name: prefer signature / display (“Tom”), never a domain word (“Selection”).
+ * Falls back to a bare “Hi,” / “Hallo,” when only a role/domain local-part is known.
+ */
+function replyGreetingName(message: NormalizedMessage, body?: string): string | null {
+  const blob = `${body ?? ""}\n${message.snippet ?? ""}`;
+  // Signature: "Best,\nTom Berger" / "Viele Grüße\nTom"
+  const sig =
+    blob.match(
+      /(?:^|\n)(?:best|regards|cheers|thanks|viele grüße|liebe grüße|mit freundlichen grüßen)[,!]?\s*\n+\s*([A-ZÄÖÜ][a-zäöüß]+)/i,
+    )?.[1] ??
+    blob.match(/\n([A-ZÄÖÜ][a-zäöüß]+)\s+[A-ZÄÖÜ][a-zäöüß]+\s*\n(?:ApexWear|Nike|Hydro|Partnerships)/i)?.[1];
+  if (sig && !/^(hi|hello|dear|hallo|liebe|best|thanks)$/i.test(sig)) {
+    return sig;
+  }
+  const local = (message.from.split("@")[0] ?? "").toLowerCase();
+  // Role / mailbox locals — never greet as “Hi Selection,”
+  if (
+    /^(selection|info|office|team|noreply|no-reply|mail|contact|partnerships|support|hello|hi)$/i.test(
+      local,
+    )
+  ) {
+    return null;
+  }
+  // t.berger → prefer longer given name from snippet if present
+  const fromDisplay = message.from.match(/^"?([A-Za-zÄÖÜäöü][A-Za-zÄÖÜäöü.\- ]+)"?\s*</)?.[1];
+  if (fromDisplay) {
+    const first = fromDisplay.trim().split(/\s+/)[0]!;
+    if (first.length > 1) return first.charAt(0).toUpperCase() + first.slice(1);
+  }
+  const part = local.split(/[._-]/)[0] ?? local;
+  if (part.length <= 1) return null; // "t" from t.berger
   return part.charAt(0).toUpperCase() + part.slice(1);
 }
 
@@ -48,12 +83,9 @@ export function isDraftRefineRequest(text?: string): boolean {
     /\b(make (it|this|the draft)|rewrite|rephrase|reword|adjust|tweak|change|soften|harden|tone|wording|sound|sounds|feels|feeling|too (blunt|harsh|cold|stiff|long|short|formal|casual|soft)|a bit |bit more|bit less|can you|could you|please)\b/i.test(
       t,
     ) ||
-    /^(nicer|softer|warmer|cooler|tighter|gentler|harsher|better|again)\b/i.test(t) ||
-    (t.length <= 48 &&
-      !/\?$/.test(t) &&
-      !/\b(what|who|when|where|why|how|remind|track|meeting|calendar|conflict|email|mail)\b/i.test(
-        t,
-      ))
+    /^(nicer|softer|warmer|cooler|tighter|gentler|harsher|better|again|shorter|kürzer|formal|concise)\b/i.test(
+      t,
+    )
   );
 }
 
@@ -240,7 +272,8 @@ export function draftReply(input: DraftReplyInput): DraftDoc {
   const profile = input.profile ?? DEFAULT_ATHLETE_PROFILE;
   const message = input.message;
   const text = `${message.subject}\n${message.snippet}\n${input.body ?? ""}`;
-  const who = firstName(message.from);
+  const greetName = replyGreetingName(message, input.body);
+  const hi = greetName ? `Hi ${greetName},` : "Hi,";
   const intent = (input.intent ?? "").toLowerCase();
   const signOff = profile.name.split(" ")[0] ?? profile.name;
   let tone = detectDraftTone(intent);
@@ -256,24 +289,32 @@ export function draftReply(input: DraftReplyInput): DraftDoc {
     body = applyTone(input.baseBody.trim(), tone === "default" ? "natural" : tone, signOff);
   } else if (looksLikePaymentOrWire(text)) {
     // Never agree to payment/wire mails or echo bank details.
-    body = safeDraftBodyForPayment(who, profile.managerName, signOff);
+    body = safeDraftBodyForPayment(
+      greetName ?? firstNameFromLocal(message.from),
+      profile.managerName,
+      signOff,
+    );
   } else if (
-    /yes\/no|confirm|which works|available|verfügbar|attendance/i.test(text) ||
+    /yes\/no|confirm|which works|available|verfügbar|attendance|campaign/i.test(text) ||
     intent.includes("accept")
   ) {
     if (intent.includes("declin") || /\b(can't|cannot|no thanks)\b/.test(intent)) {
-      body = `Hi ${who},\n\nThanks for reaching out — I can't take this on right now with training load. Happy to revisit after the next block.\n\nBest,\n${signOff}`;
+      body = `${hi}\n\nThanks for reaching out — I can't take this on right now with training load. Happy to revisit after the next block.\n\nBest,\n${signOff}`;
+    } else if (/yes\/no|campaign|interested|slot goes/i.test(text) || intent.includes("accept")) {
+      // Campaign yes/no — interested body; never “send the final details”
+      const thanks = greetName ? `Thanks ${greetName}` : "Thanks";
+      body = `${hi}\n\n${thanks} — I'm interested; ${profile.managerName} will confirm details by Friday.\n\nBest,\n${signOff}`;
     } else {
-      body = `Hi ${who},\n\nThanks — that works on my side. Please send the final details and I'll confirm.\n\nBest,\n${signOff}`;
+      body = `${hi}\n\nThanks — that works on my side. I'll confirm shortly.\n\nBest,\n${signOff}`;
     }
   } else if (/interview|media|feature/i.test(text)) {
-    body = `Hi ${who},\n\nThanks for the request. I'm looping in my manager (${profile.managerName}) to find a slot that doesn't hit training.\n\nBest,\n${signOff}`;
+    body = `${hi}\n\nThanks for the request. I'm looping in my manager (${profile.managerName}) to find a slot that doesn't hit training.\n\nBest,\n${signOff}`;
   } else if (/contract|agreement|clause/i.test(text)) {
-    body = `Hi ${who},\n\nReceived — ${profile.managerName} will review and come back with redlines.\n\nBest,\n${signOff}`;
+    body = `${hi}\n\nReceived — ${profile.managerName} will review and come back with redlines.\n\nBest,\n${signOff}`;
   } else if (/lunch\?|sunday|family/i.test(text)) {
     body = `Hi — yes, Sunday lunch works. See you then.\n\n${signOff}`;
   } else {
-    body = `Hi ${who},\n\nThanks for the note — I'll come back shortly.\n\nBest,\n${signOff}`;
+    body = `${hi}\n\nThanks for the note — I'll come back shortly.\n\nBest,\n${signOff}`;
   }
 
   if (!input.baseBody?.trim() && tone !== "default") {

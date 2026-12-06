@@ -90,6 +90,37 @@ function newSession(): ChatSession {
   };
 }
 
+/** Drop stale composeDraft when no open proposed send_email card remains. */
+export function sanitizeSessionComposeState(session: ChatSession): ChatSession {
+  const state = session.conversationState;
+  if (!state?.composeDraft) return session;
+  const hasProposed = session.turns.some((t) =>
+    Object.values(t.actions).some(({ card, doc }) => {
+      if (card.type !== "send_email") return false;
+      const status = doc.status ?? card.status;
+      return status === "proposed";
+    }),
+  );
+  // Unsent slot-ask drafts (no body yet) are OK without a card; finished bodies are not.
+  if (!hasProposed && state.composeDraft.body) {
+    const pending = state.pendingClarification;
+    const clearPending =
+      pending &&
+      typeof pending !== "string" &&
+      pending.forTool === "compose_email";
+    return {
+      ...session,
+      conversationState: {
+        ...state,
+        composeDraft: undefined,
+        pendingClarification: clearPending ? undefined : state.pendingClarification,
+        lastClarifyQuestion: clearPending ? undefined : state.lastClarifyQuestion,
+      },
+    };
+  }
+  return session;
+}
+
 function titleFromTurns(turns: ChatTurn[]): string {
   const firstUser = turns.find((t) => t.content.role === "user");
   if (!firstUser) return "New chat";
@@ -125,7 +156,12 @@ function loadState(uid: string): { sessions: ChatSession[]; activeId: string } {
       Array.isArray(parsed.sessions) && parsed.sessions.length ? parsed.sessions : [newSession()]
     )
       .slice(0, MAX_CONVERSATIONS)
-      .map((s) => ({ ...s, turns: trimTurns(Array.isArray(s.turns) ? s.turns : []) }));
+      .map((s) =>
+        sanitizeSessionComposeState({
+          ...s,
+          turns: trimTurns(Array.isArray(s.turns) ? s.turns : []),
+        }),
+      );
     const activeId =
       parsed.activeId && sessions.some((s) => s.id === parsed.activeId)
         ? parsed.activeId
