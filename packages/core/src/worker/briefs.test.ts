@@ -5,6 +5,7 @@ import {
   buildDailyBriefing,
   formatEmailBriefLine,
   pickMostSpecificDeadline,
+  wantsAheadOnlyBriefing,
   type BriefingInboxItem,
 } from "./dailyBriefing.ts";
 import { buildMeetingBrief } from "./meetingBrief.ts";
@@ -375,5 +376,146 @@ describe("briefing polish (§5)", () => {
     expect(text).toMatch(/Mi\.?|Mitt/);
     expect(text).not.toMatch(/\bWed\b/);
     expect(text).not.toMatch(/\bDec\b/);
+  });
+
+  // §7 — time-of-day awareness
+  it("34: at 12:30 past training is Earlier, 12:00 deadline overdue", () => {
+    const seed = generateSeed({ anchor: LIVE_NOW, fresh: true });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const inbox = buildInbox(LIVE_NOW);
+    const noon = zonedLocalToUtc(2026, 12, 7, 12, 30, DEFAULT_TZ);
+    const briefing = buildDailyBriefing({
+      date: noon,
+      events,
+      conflicts: detectConflicts(events),
+      inbox,
+      now: noon,
+      lang: "en",
+      includeAllInbox: true,
+    });
+
+    // Upcoming list must not still show "07:00 Training…"
+    const parts = briefing.scheduleSummary.split(/\s•\s/);
+    const aheadParts = parts.filter((p) => !/^Earlier:/i.test(p));
+    expect(aheadParts.join(" ")).not.toMatch(/07:00\s+Training/i);
+    expect(briefing.scheduleSummary).toMatch(/Earlier:\s*Training block 15/i);
+
+    const overdue = briefing.deadlines.filter((d) => /Nominierungsfragebogen/i.test(d));
+    expect(overdue.length).toBeGreaterThan(0);
+    expect(overdue[0]).toMatch(/overdue since 12:00/i);
+  });
+
+  it("35: at 19:00 left/tonight differs from urgent and shows Tomorrow", () => {
+    const seed = generateSeed({ anchor: LIVE_NOW, fresh: true });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const inbox = buildInbox(LIVE_NOW);
+    const evening = zonedLocalToUtc(2026, 12, 7, 19, 0, DEFAULT_TZ);
+
+    expect(wantsAheadOnlyBriefing("anything left tonight?")).toBe(true);
+    expect(wantsAheadOnlyBriefing("Was steht heute noch an?")).toBe(true);
+    expect(wantsAheadOnlyBriefing("What's urgent today?")).toBe(false);
+
+    const urgent = buildDailyBriefing({
+      date: evening,
+      events,
+      conflicts: [],
+      inbox,
+      now: evening,
+      lang: "en",
+      includeAllInbox: true,
+      aheadOnly: false,
+    });
+    const left = buildDailyBriefing({
+      date: evening,
+      events,
+      conflicts: [],
+      inbox,
+      now: evening,
+      lang: "en",
+      includeAllInbox: true,
+      aheadOnly: true,
+    });
+    const leftDe = buildDailyBriefing({
+      date: evening,
+      events,
+      conflicts: [],
+      inbox,
+      now: evening,
+      lang: "de",
+      includeAllInbox: true,
+      aheadOnly: true,
+    });
+
+    expect(urgent.scheduleSummary).toMatch(/Tomorrow:/i);
+    expect(left.scheduleSummary).toMatch(/Tomorrow:/i);
+    expect(left.scheduleSummary).not.toMatch(/Earlier:/i);
+    expect(urgent.scheduleSummary).not.toBe(left.scheduleSummary);
+    expect(leftDe.scheduleSummary).toMatch(/Morgen:/i);
+    expect(leftDe.scheduleSummary).not.toMatch(/Früher:/i);
+  });
+
+  // §9 — next-meeting brief noise
+  it("38: next-meeting brief uses Federation office and ranks Nominierung first", () => {
+    const seed = generateSeed({ anchor: LIVE_NOW, fresh: true });
+    const events: BriefEvent[] = [...seed.googleEvents, ...seed.microsoftEvents].map((e) => ({
+      sourceEventId: e.sourceEventId,
+      title: e.title,
+      start: e.start,
+      end: e.end,
+      isAllDay: e.isAllDay,
+      status: e.status,
+      attendees: e.attendees,
+      organizer: e.organizer,
+      location: e.location,
+      onlineMeetingUrl: e.onlineMeetingUrl,
+    }));
+    const briefings = buildInbox(LIVE_NOW).map((i) => ({
+      messageId: i.messageId,
+      from: i.from,
+      subject: i.subject,
+      summary: i.summary,
+      receivedAt: i.receivedAt,
+    }));
+
+    const out = runNextMeetingBrief({
+      userText: "Brief me for my next meeting",
+      events,
+      briefings,
+      now: LIVE_NOW,
+    });
+
+    expect(out.text).not.toMatch(/with Office\b/i);
+    expect(out.text).toMatch(/Federation office/i);
+    expect(out.text).toMatch(/Nominierungsfragebogen/i);
+
+    const emailSection = (out.text.split(/\*\*Emails\*\*/i)[1] ?? "").split(/\*\*[^*]+\*\*/)[0] ?? "";
+    const emailLines = emailSection
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith("- "));
+    expect(emailLines.length).toBeLessThanOrEqual(3);
+    expect(emailLines[0]).toMatch(/Nominierungsfragebogen/i);
+  });
+
+  // §11 — conflict lines name both events
+  it("43: Friday briefing conflict line contains both titles", () => {
+    const seed = generateSeed({ anchor: LIVE_NOW, fresh: true });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    const friday = zonedLocalToUtc(2026, 12, 11, 12, 0, DEFAULT_TZ);
+    const briefing = buildDailyBriefing({
+      date: friday,
+      events,
+      conflicts: detectConflicts(events),
+      inbox: [],
+      now: LIVE_NOW,
+      lang: "en",
+      includeAllInbox: false,
+    });
+
+    expect(briefing.conflicts.length).toBeGreaterThan(0);
+    const note = briefing.conflicts.map((c) => c.note).join(" ");
+    expect(note).toMatch(/Training block 17/i);
+    expect(note).toMatch(/Squad logistics 16/i);
+    expect(note).toMatch(/↔/);
   });
 });

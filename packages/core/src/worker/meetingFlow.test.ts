@@ -204,3 +204,291 @@ describe("guided meeting flow", () => {
     expect(out.viaAgent).not.toBe("scheduler");
   });
 });
+
+/** Mon 7 Dec 2026 07:45 Berlin — matches live re-test anchor. */
+const LIVE_NOW = new Date("2026-12-07T06:45:00.000Z");
+
+function liveCtx(
+  extraEvents: ReturnType<typeof generateSeed>["googleEvents"] = [],
+  now: Date = LIVE_NOW,
+) {
+  const seed = generateSeed({ anchor: now });
+  const events = [...seed.googleEvents, ...seed.microsoftEvents, ...extraEvents];
+  return {
+    messages: [...seed.googleMessages, ...seed.microsoftMessages],
+    bodies: seed.bodies,
+    events,
+    conflicts: detectConflicts(events),
+    now,
+    timeZone: "Europe/Berlin" as const,
+    people: [
+      { names: ["Anna"], emails: ["anna@example.com"], facts: [] },
+      { names: ["Markus", "Markus Weber"], emails: ["markus@weber-mgmt.example"], facts: [] },
+      { names: ["T. Berger", "Berger", "Tom Berger"], emails: ["tom@apexwear.example"], facts: [] },
+    ],
+    profile: {
+      name: "Ava Lindgren",
+      sport: "rowing",
+      goals: [] as string[],
+      languages: ["en", "de"],
+      managerEmail: "markus@weber-mgmt.example",
+      managerName: "Markus Weber",
+      federationDomains: [] as string[],
+      sponsorDomains: [] as string[],
+      mediaDomains: [] as string[],
+      tone: "direct",
+    },
+  };
+}
+
+describe("meeting flow improve v2 §3 (tests 13–19)", () => {
+  it("13) book a 45 minute call → meetingDraft collecting, duration 45, Thu afternoon", () => {
+    for (const phrase of [
+      "book a 45 minute call with Markus on Thursday afternoon",
+      "buch einen 45-minütigen Call mit Markus am Donnerstagnachmittag",
+    ]) {
+      const out = runAssistantTurnSync(phrase, liveCtx());
+      expect(out.meetingDraft?.status, phrase).toBe("collecting");
+      expect(out.meetingDraft?.durationMinutes, phrase).toBe(45);
+      expect(out.meetingDraft?.date, phrase).toBe("2026-12-10");
+      expect(out.meetingDraft?.partOfDay, phrase).toBe("afternoon");
+      expect(out.meetingDraft?.attendees.some((a) => /markus/i.test(a.name)), phrase).toBe(true);
+      expect(out.meetingIntake, phrase).toBeUndefined();
+      expect(out.toolUsed, phrase).toBe("find_free_slots");
+      const slots = out.meetingDraft?.offeredSlots ?? [];
+      expect(slots.length, phrase).toBeGreaterThan(0);
+      for (const s of slots) {
+        expect(s >= "12:00", `${phrase} slot ${s}`).toBe(true);
+      }
+      expect(out.message.clarifyOptions?.some((o) => /^\d{2}:\d{2}$/.test(o.value)), phrase).toBe(
+        true,
+      );
+    }
+  });
+
+  it("14) full chain → create_event Sponsor prep 45 min Markus", () => {
+    const c = liveCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync(
+        "book a 45 minute call with Markus on Thursday afternoon",
+        c,
+      ),
+    );
+    expect(focus.meetingDraft?.step).toBe("time");
+    const second = runAssistantTurnSync("the second one", c, { focus });
+    focus = nextConversationState(focus, second);
+    expect(focus.meetingDraft?.start).toBeTruthy();
+
+    if (focus.meetingDraft?.step === "title") {
+      const titled = runAssistantTurnSync("Sponsor prep", c, { focus });
+      focus = nextConversationState(focus, titled);
+    }
+    if (focus.meetingDraft?.step === "who") {
+      const who = runAssistantTurnSync("Markus", c, { focus });
+      focus = nextConversationState(focus, who);
+    }
+    if (focus.meetingDraft?.step === "agenda") {
+      const skipped = runAssistantTurnSync("skip", c, { focus });
+      focus = nextConversationState(focus, skipped);
+    }
+    expect(
+      focus.meetingDraft?.status === "summary" || focus.meetingDraft?.step === "summary",
+    ).toBe(true);
+    expect(focus.meetingDraft?.title).toMatch(/Sponsor prep/i);
+    expect(focus.meetingDraft?.durationMinutes).toBe(45);
+
+    const confirmed = runAssistantTurnSync("confirm", c, { focus });
+    expect(confirmed.actionCards.filter((x) => x.type === "create_event")).toHaveLength(1);
+    const card = confirmed.actionCards.find((x) => x.type === "create_event")!;
+    expect(String(card.payload.title)).toMatch(/Sponsor prep/i);
+    expect(Number(card.payload.durationMinutes)).toBe(45);
+    expect(String(card.payload.attendees ?? "")).toMatch(/markus/i);
+  });
+
+  it("15) reject → try Friday morning → keep title/attendee → Fri 11 Dec card", () => {
+    const c = liveCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync(
+        "book a 45 minute call with Markus on Thursday afternoon",
+        c,
+      ),
+    );
+    const pick = runAssistantTurnSync("the first one", c, { focus });
+    focus = nextConversationState(focus, pick);
+    if (focus.meetingDraft?.step === "title") {
+      focus = nextConversationState(
+        focus,
+        runAssistantTurnSync("Sponsor prep", c, { focus }),
+      );
+    }
+    if (focus.meetingDraft?.step === "agenda") {
+      focus = nextConversationState(focus, runAssistantTurnSync("skip", c, { focus }));
+    }
+    const confirmed = runAssistantTurnSync("confirm", c, { focus });
+    focus = nextConversationState(focus, confirmed);
+    expect(confirmed.actionCards.some((x) => x.type === "create_event")).toBe(true);
+    expect(focus.lastCreatedEvent?.approved).toBe(false);
+
+    // Simulate UI reject: clear meetingDraft, keep lastCreatedEvent.
+    focus = { ...focus, meetingDraft: undefined };
+
+    const rebook = runAssistantTurnSync("try Friday morning instead", c, { focus });
+    focus = nextConversationState(focus, rebook);
+    expect(rebook.meetingDraft?.date).toBe("2026-12-11");
+    expect(rebook.meetingDraft?.partOfDay).toBe("morning");
+    expect(rebook.meetingDraft?.title).toMatch(/Sponsor prep/i);
+    expect(rebook.meetingDraft?.attendees.some((a) => /markus/i.test(a.name))).toBe(true);
+    expect(rebook.meetingDraft?.durationMinutes).toBe(45);
+    const morningSlots = rebook.meetingDraft?.offeredSlots ?? [];
+    expect(morningSlots.length).toBeGreaterThan(0);
+    for (const s of morningSlots) expect(s < "12:00").toBe(true);
+
+    const picked = runAssistantTurnSync(
+      rebook.meetingDraft?.offeredSlots?.[0] ?? "09:00",
+      c,
+      { focus },
+    );
+    focus = nextConversationState(focus, picked);
+    if (focus.meetingDraft?.step === "agenda") {
+      focus = nextConversationState(focus, runAssistantTurnSync("skip", c, { focus }));
+    }
+    if (focus.meetingDraft?.step !== "summary" && focus.meetingDraft?.status !== "summary") {
+      focus = nextConversationState(focus, runAssistantTurnSync("confirm", c, { focus }));
+    }
+    const again = runAssistantTurnSync("confirm", c, { focus });
+    const card = again.actionCards.find((x) => x.type === "create_event");
+    expect(card).toBeTruthy();
+    expect(String(card?.payload.start ?? "")).toMatch(/2026-12-11/);
+  });
+
+  it("16) ok / perfekt / ok thanks at time → no value stored, reply ≠ previous", () => {
+    const c = liveCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync(
+        "book a 45 minute call with Markus on Thursday afternoon",
+        c,
+      ),
+    );
+    expect(focus.meetingDraft?.step).toBe("time");
+    const prevReply = focus.lastClarifyQuestion ?? "";
+    // Use the assistant text from the booking turn
+    const booking = runAssistantTurnSync(
+      "book a 45 minute call with Markus on Thursday afternoon",
+      c,
+    );
+    const firstText = booking.message.text;
+    focus = nextConversationState(undefined, booking);
+
+    for (const filler of ["ok", "perfekt", "ok thanks"]) {
+      const out = runAssistantTurnSync(filler, c, { focus });
+      expect(out.meetingDraft?.start, filler).toBeUndefined();
+      expect(out.meetingDraft, filler).toBeTruthy();
+      expect(String(out.meetingDraft?.title ?? ""), filler).not.toMatch(
+        /^(ok|perfekt|ok thanks)$/i,
+      );
+      expect(out.meetingDraft?.step, filler).toBe("time");
+      expect(out.message.text, filler).not.toBe(firstText);
+      focus = nextConversationState(focus, out);
+    }
+    void prevReply;
+  });
+
+  it("17) ok at title → not titled ok; yes book it at agenda → summary no agenda", () => {
+    const c = liveCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync(
+        "book a 45 minute call with Markus on Thursday afternoon",
+        c,
+      ),
+    );
+    focus = nextConversationState(
+      focus,
+      runAssistantTurnSync("the first one", c, { focus }),
+    );
+    expect(focus.meetingDraft?.step).toBe("title");
+
+    const okTitle = runAssistantTurnSync("ok", c, { focus });
+    expect(String(okTitle.meetingDraft?.title ?? "")).not.toMatch(/^ok$/i);
+    expect(okTitle.meetingDraft?.step).toBe("title");
+    focus = nextConversationState(focus, okTitle);
+
+    focus = nextConversationState(
+      focus,
+      runAssistantTurnSync("Sponsor prep", c, { focus }),
+    );
+    // May land on agenda (who already set)
+    if (focus.meetingDraft?.step === "who") {
+      focus = nextConversationState(focus, runAssistantTurnSync("Markus", c, { focus }));
+    }
+    expect(focus.meetingDraft?.step).toBe("agenda");
+
+    const booked = runAssistantTurnSync("yes, book it", c, { focus });
+    expect(booked.meetingDraft?.status === "summary" || booked.meetingDraft?.step === "summary").toBe(
+      true,
+    );
+    expect(booked.meetingDraft?.agenda).toBeUndefined();
+    expect(booked.meetingDraft?.title).toMatch(/Sponsor prep/i);
+  });
+
+  it("18) open draft + write to T. Berger → compose_email; meeting parked/cleared", () => {
+    const c = liveCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync(
+        "book a 45 minute call with Markus on Thursday afternoon",
+        c,
+      ),
+    );
+    expect(focus.meetingDraft?.status).toBe("collecting");
+
+    const mail = runAssistantTurnSync("write to T. Berger", c, { focus });
+    expect(mail.toolUsed).toBe("compose_email");
+    const recipient =
+      mail.composeDraft?.to ||
+      mail.composeDraft?.recipientHint ||
+      mail.message.text ||
+      "";
+    expect(recipient).toMatch(/berger|tom@apexwear|T\.?\s*Berger/i);
+    expect(mail.meetingDraft == null || mail.meetingDraft === null).toBe(true);
+    const next = nextConversationState(focus, mail);
+    expect(next.meetingDraft).toBeUndefined();
+    expect(
+      next.parkedMeetingDraft != null ||
+        mail.message.clarifyOptions?.some((o) => /back to the meeting|zurück zum meeting/i.test(o.label)),
+    ).toBe(true);
+  });
+
+  it("19) make it 45 after other time afternoon → says 45, slots ≥ afternoon start", () => {
+    const c = liveCtx();
+    let focus = nextConversationState(
+      undefined,
+      runAssistantTurnSync(
+        "Set a meeting with my manager Thursday afternoon",
+        c,
+      ),
+    );
+    expect(focus.meetingDraft?.partOfDay).toBe("afternoon");
+    const firstSlots = [...(focus.meetingDraft?.offeredSlots ?? [])];
+    expect(firstSlots.length).toBeGreaterThan(0);
+
+    const other = runAssistantTurnSync("other time", c, { focus });
+    focus = nextConversationState(focus, other);
+    const afterOther = [...(focus.meetingDraft?.offeredSlots ?? [])];
+    expect(afterOther.length).toBeGreaterThan(0);
+    const floor = focus.meetingDraft?.earliest ?? afterOther[0] ?? "12:00";
+
+    const dur = runAssistantTurnSync("make it 45 minutes", c, { focus });
+    expect(dur.message.text).toMatch(/45/);
+    expect(dur.meetingDraft?.durationMinutes).toBe(45);
+    const slots = dur.meetingDraft?.offeredSlots ?? [];
+    expect(slots.length).toBeGreaterThan(0);
+    for (const s of slots) {
+      expect(s >= "12:00", `slot ${s} vs afternoon`).toBe(true);
+      expect(s >= floor.slice(0, 5) || s >= "12:00", `slot ${s} vs floor ${floor}`).toBe(true);
+    }
+  });
+});

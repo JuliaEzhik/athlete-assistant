@@ -206,9 +206,45 @@ export function isSelfOnlyBlock(
   return people.every((p) => isSelfIdentity(p, selfHints));
 }
 
-function attendeeLabel(raw: string): string {
+/** Role / shared mailboxes — never treat the local-part as a person name. */
+const ROLE_MAILBOX_LOCAL =
+  /^(office|info|noreply|no-?reply|team|admin|hello|mail|kontakt|contact|support|helpdesk)$/i;
+
+function emailLocalPart(raw: string): string {
+  const v = raw.trim().toLowerCase();
+  return v.includes("@") ? (v.split("@")[0] ?? v) : v;
+}
+
+function isRoleMailbox(raw: string): boolean {
+  return ROLE_MAILBOX_LOCAL.test(emailLocalPart(raw));
+}
+
+/** "office@federation-sport.example" → Federation / Verband. */
+function orgBrandFromAddress(raw: string, lang: "de" | "en" = "en"): string {
+  const domain = (raw.includes("@") ? raw.split("@")[1] : raw)?.toLowerCase() ?? "";
+  const root = (domain.split(".")[0] ?? "").replace(/-/g, " ").trim();
+  if (/federation|verband|verbandssport/i.test(root) || /federation|verband/i.test(domain)) {
+    return lang === "de" ? "Verbandsbüro" : "Federation office";
+  }
+  if (!root) return lang === "de" ? "Büro" : "office";
+  const brand = root
+    .split(/\s+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+  return lang === "de" ? `${brand}-Büro` : `${brand} office`;
+}
+
+function attendeeLabel(raw: string, lang: "de" | "en" = "en"): string {
   const v = raw.trim();
   if (!v) return v;
+  if (isRoleMailbox(v)) {
+    const org = orgBrandFromAddress(v, lang);
+    // Keep article so "with the Federation office" / "mit dem Verbandsbüro" read cleanly.
+    if (lang === "de") {
+      return /^dem\s/i.test(org) ? org : `dem ${org}`;
+    }
+    return /^the\s/i.test(org) ? org : `the ${org}`;
+  }
   if (v.includes("@")) {
     const local = v.split("@")[0] ?? v;
     return local.replace(/[._]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
@@ -219,6 +255,7 @@ function attendeeLabel(raw: string): string {
 export function formatAttendees(
   event: BriefEvent,
   selfHints: string[] = DEFAULT_SELF_HINTS,
+  lang: "de" | "en" = "en",
 ): string {
   if (isSelfOnlyBlock(event, selfHints)) {
     return SOLO_TITLE.test(event.title) && /training|race sim/i.test(event.title)
@@ -228,7 +265,7 @@ export function formatAttendees(
   const names = [...(event.attendees ?? []), event.organizer]
     .filter((x): x is string => Boolean(x))
     .filter((x) => !isSelfIdentity(x, selfHints))
-    .map(attendeeLabel);
+    .map((x) => attendeeLabel(x, lang));
   const uniq = [...new Set(names)];
   return uniq.join(", ");
 }
@@ -302,42 +339,156 @@ export type RelatedEmail = {
   receivedAt: string;
   /** Stored briefing text (not a body). */
   summary?: string;
+  /** When set, render as “+N similar …” instead of a normal email line. */
+  similarCount?: number;
 };
 
+/** Expand title tokens with EN↔DE synonyms for related-mail matching. */
+function titleMatchKeywords(title: string): string[] {
+  const bits = title
+    .toLowerCase()
+    .split(/\W+/)
+    .filter((w) => w.length > 3);
+  const out = new Set<string>(bits);
+  for (const b of bits) {
+    if (/select|committee|nomin|auswahl|komitee/.test(b)) {
+      out.add("selection");
+      out.add("committee");
+      out.add("nominierung");
+      out.add("nominierungsfragebogen");
+      out.add("auswahl");
+      out.add("komitee");
+    }
+    if (/squad|logistic|verband|federation/.test(b)) {
+      out.add("squad");
+      out.add("verband");
+      out.add("federation");
+      out.add("verbandsinfo");
+    }
+  }
+  return [...out];
+}
+
+function briefingMatchesTitleKeywords(
+  m: StoredEmailBriefing,
+  keywords: string[],
+): boolean {
+  if (!keywords.length) return false;
+  const blob = `${m.subject} ${m.summary ?? ""} ${m.from}`.toLowerCase();
+  return keywords.some((k) => blob.includes(k));
+}
+
+function briefingMatchesSender(
+  m: StoredEmailBriefing,
+  keys: string[],
+): boolean {
+  if (!keys.length) return false;
+  const hay = [m.from, ...(m.to ?? []), ...(m.cc ?? [])].map((e) => e.toLowerCase());
+  return keys.some((k) =>
+    hay.some(
+      (h) => h === k || h.includes(k.split("@")[0]!) || k.includes(h.split("@")[0]!),
+    ),
+  );
+}
+
+function similarSubjectKey(subject: string): string {
+  return subject
+    .toLowerCase()
+    .replace(/\d+/g, "#")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
- * Match stored inbox/lastResult briefings by attendee address or title
- * keywords in subject+summary. Do not pass or search full email bodies.
+ * Match stored inbox/lastResult briefings by title keywords first, then at most
+ * 2 sender-only hits. Collapse repeated federation updates into one “+N similar” line.
+ * Cap at 3 display lines. Do not pass or search full email bodies.
  */
 export function relatedEmailsForEvent(
   event: BriefEvent,
   briefings: StoredEmailBriefing[],
-  limit = 5,
+  limit = 3,
 ): RelatedEmail[] {
   const keys = [...(event.attendees ?? []), event.organizer]
     .filter((x): x is string => Boolean(x))
     .map((e) => e.toLowerCase());
-  const titleBits = event.title.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
-  const hits = briefings
-    .filter((m) => {
-      const hay = [m.from, ...(m.to ?? []), ...(m.cc ?? [])].map((e) => e.toLowerCase());
-      const byPerson =
-        keys.length > 0 &&
-        keys.some((k) =>
-          hay.some((h) => h === k || h.includes(k.split("@")[0]!) || k.includes(h.split("@")[0]!)),
-        );
-      const blob = `${m.subject} ${m.summary ?? ""}`.toLowerCase();
-      const byTitle = titleBits.length > 0 && titleBits.some((b) => blob.includes(b));
-      return byPerson || byTitle;
-    })
-    .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
-    .slice(0, limit);
-  return hits.map((m) => ({
-    id: m.messageId,
-    from: m.from,
-    subject: m.subject,
-    receivedAt: m.receivedAt,
-    summary: m.summary || undefined,
-  }));
+  const keywords = titleMatchKeywords(event.title);
+  const orgishKeys = keys.some((k) => isRoleMailbox(k));
+
+  const titleHits = briefings
+    .filter((m) => briefingMatchesTitleKeywords(m, keywords))
+    .sort((a, b) => {
+      // Prefer Nominierungsfragebogen / exact selection asks over generic updates.
+      const score = (m: StoredEmailBriefing) =>
+        /nominierungsfragebogen|selection|nominierung|committee/i.test(
+          `${m.subject} ${m.summary ?? ""}`,
+        )
+          ? 2
+          : 1;
+      return score(b) - score(a) || b.receivedAt.localeCompare(a.receivedAt);
+    });
+
+  const titleIds = new Set(titleHits.map((m) => m.messageId));
+  const senderOnly = briefings
+    .filter((m) => !titleIds.has(m.messageId) && briefingMatchesSender(m, keys))
+    .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+
+  const out: RelatedEmail[] = [];
+
+  for (const m of titleHits) {
+    if (out.length >= limit) break;
+    out.push({
+      id: m.messageId,
+      from: m.from,
+      subject: m.subject,
+      receivedAt: m.receivedAt,
+      summary: m.summary || undefined,
+    });
+  }
+
+  // At most 2 concrete sender-only matches; collapse a repeated series.
+  const senderSlots = Math.min(2, Math.max(0, limit - out.length));
+  if (senderSlots > 0 && senderOnly.length > 0) {
+    const first = senderOnly[0]!;
+    const seriesKey = similarSubjectKey(first.subject);
+    const series = senderOnly.filter((m) => similarSubjectKey(m.subject) === seriesKey);
+    const otherSender = senderOnly.filter((m) => similarSubjectKey(m.subject) !== seriesKey);
+
+    out.push({
+      id: first.messageId,
+      from: first.from,
+      subject: first.subject,
+      receivedAt: first.receivedAt,
+      summary: first.summary || undefined,
+    });
+
+    const similarLeft = series.length - 1;
+    if (similarLeft > 0 && out.length < limit) {
+      const orgish =
+        orgishKeys ||
+        /verband|federation|office|info@/i.test(first.from + first.subject);
+      out.push({
+        id: `similar:${first.messageId}`,
+        from: first.from,
+        subject: orgish
+          ? `+${similarLeft} similar federation updates`
+          : `+${similarLeft} similar updates`,
+        receivedAt: first.receivedAt,
+        similarCount: similarLeft,
+      });
+    } else if (otherSender[0] && out.length < limit && senderSlots >= 2) {
+      const second = otherSender[0];
+      out.push({
+        id: second.messageId,
+        from: second.from,
+        subject: second.subject,
+        receivedAt: second.receivedAt,
+        summary: second.summary || undefined,
+      });
+    }
+  }
+
+  return out.slice(0, limit);
 }
 
 export type NextMeetingLastResult = {
@@ -447,7 +598,7 @@ export function formatNextMeetingBrief(input: {
   const time = formatTimeInTz(event.start, tz);
   const end = formatTimeInTz(event.end, tz);
   const solo = isSelfOnlyBlock(event);
-  const who = formatAttendees(event);
+  const who = formatAttendees(event, DEFAULT_SELF_HINTS, input.lang);
   const notes = eventDescription(event);
   // Lead "about …" only when the calendar description has notes. Never invent
   // a topic from a related email; if no description, the title in the lead is enough.
@@ -524,11 +675,16 @@ export function formatNextMeetingBrief(input: {
   lines.push("");
   if (input.emails.length) {
     for (const e of input.emails) {
+      if (e.similarCount && e.similarCount > 0) {
+        lines.push(`- ${e.subject}`);
+        continue;
+      }
+      const fromLabel = attendeeLabel(e.from, input.lang);
       const brief = e.summary?.trim();
       lines.push(
         brief
-          ? `- ${attendeeLabel(e.from)} — ${e.subject}: ${brief}`
-          : `- ${attendeeLabel(e.from)} — ${e.subject}`,
+          ? `- ${fromLabel} — ${e.subject}: ${brief}`
+          : `- ${fromLabel} — ${e.subject}`,
       );
     }
   } else {

@@ -17,24 +17,227 @@ export interface RegexRoute {
   args: Record<string, unknown>;
 }
 
+/** Levenshtein distance (small strings only). */
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 0; i < a.length; i++) {
+    let prev = i + 1;
+    for (let j = 0; j < b.length; j++) {
+      const cur =
+        a[i] === b[j] ? row[j]! : 1 + Math.min(row[j]!, prev, row[j + 1]!);
+      row[j] = prev;
+      prev = cur;
+    }
+    row[b.length] = prev;
+  }
+  return row[b.length]!;
+}
+
+const TYPO_TARGETS = [
+  "today",
+  "tomorrow",
+  "tonight",
+  "conflicts",
+  "conflict",
+  "calendar",
+  "meeting",
+  "termin",
+  "morgen",
+  "heute",
+  "woche",
+  "erinnerung",
+  "erinnerungen",
+  "reminder",
+  "reminders",
+  "physio",
+  "weekend",
+] as const;
+
+/** Never rewrite these — “monday”↔“today”, “welche”↔“woche” are Levenshtein-2. */
+const TYPO_SAFE = new Set([
+  ...TYPO_TARGETS,
+  "every",
+  "jeden",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+  "montag",
+  "dienstag",
+  "mittwoch",
+  "donnerstag",
+  "freitag",
+  "samstag",
+  "sonntag",
+  "remind",
+  "email",
+  "emails",
+  "mails",
+  "mail",
+  "slot",
+  "slots",
+  "free",
+  "busy",
+  "week",
+  "cheers",
+  "thanks",
+  "danke",
+  "passt",
+  "perfekt",
+  "welche",
+  "welcher",
+  "welches",
+  "brauchen",
+  "braucht",
+  "liegt",
+  "steht",
+  "zeige",
+  "zeig",
+  "meine",
+  "meinen",
+  "meinem",
+  "kalender",
+  "nachmittag",
+  "vormittag",
+  "abend",
+  "about",
+  "what",
+  "when",
+  "where",
+  "which",
+  "with",
+  "write",
+  "that",
+  "this",
+  "then",
+  "than",
+  "from",
+  "have",
+  "make",
+  "more",
+  "most",
+  "next",
+  "left",
+  "looking",
+  "prepare",
+  "please",
+  "after",
+  "before",
+  "there",
+  "their",
+  "anything",
+  "something",
+  "clashes",
+  "clash",
+  "absolutely",
+  "answer",
+  "friday",
+]);
+
+/** Fix key-word typos within Levenshtein ≤ 2 (word tokens ≥ 4 chars). */
+function correctTypos(lower: string): string {
+  return lower
+    .split(/(\s+)/)
+    .map((tok) => {
+      if (!/^[a-zäöüß]{4,}$/i.test(tok)) return tok;
+      if (TYPO_SAFE.has(tok)) return tok;
+      let best: string | null = null;
+      let bestDist = 3;
+      for (const t of TYPO_TARGETS) {
+        if (Math.abs(t.length - tok.length) > 2) continue;
+        const d = levenshtein(tok, t);
+        if (d > 0 && d <= 2 && d < bestDist) {
+          bestDist = d;
+          best = t;
+        }
+      }
+      return best ?? tok;
+    })
+    .join("");
+}
+
 /** Normalize casual typos before intent checks. */
 export function normalizeIntentText(userText: string): string {
-  return userText
+  const base = userText
     .trim()
     .toLowerCase()
     .replace(/tmorrow/g, "tomorrow")
     .replace(/tomorow/g, "tomorrow")
     .replace(/tommorow/g, "tomorrow")
     .replace(/tommorrow/g, "tomorrow")
+    .replace(/tday\b/g, "today")
+    .replace(/\bwat\b/g, "what")
+    .replace(/\bwats\b/g, "whats")
+    .replace(/conflcts?/g, "conflicts")
+    .replace(/calender/g, "calendar")
     .replace(/’/g, "'");
+  return correctTypos(base);
+}
+
+/** Strip a leading greeting (+ optional Iselle) so the rest can be routed. */
+export function stripGreetingPrefix(userText: string): string {
+  const stripped = userText
+    .trim()
+    .replace(
+      /^(?:hi|hello|hey|hallo|moin|servus|guten\s+(?:morgen|tag|abend)|good\s+(?:morning|evening|afternoon))(?:\s+iselle)?\s*[,!.:]+\s*/i,
+      "",
+    )
+    .replace(
+      /^(?:hi|hello|hey|hallo|moin|servus|guten\s+(?:morgen|tag|abend)|good\s+(?:morning|evening|afternoon))(?:\s+iselle)?\s+/i,
+      "",
+    )
+    .trim();
+  return stripped;
+}
+
+/** True when the whole utterance is only a greeting (+ optional name). */
+export function isGreetingOnly(userText: string): boolean {
+  const t = userText.trim();
+  if (!t) return false;
+  return /^(?:hi|hello|hey|hallo|moin|servus|guten\s+(?:morgen|tag|abend)|good\s+(?:morning|evening|afternoon))(?:\s+iselle)?\s*[!?.]*$/i.test(
+    t,
+  );
+}
+
+/** Emoji-only / reaction turns — never subject search. */
+export function isEmojiOnly(userText: string): boolean {
+  const t = userText.trim();
+  if (!t || t.length > 12) return false;
+  // Strip common emoji + ZWJ / variation selectors; leftover must be empty or punctuation
+  const without = t
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, "")
+    .replace(/[\s!?.]+/g, "");
+  return without.length === 0 && /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(t);
+}
+
+export function emojiReplyHint(userText: string): "thanks" | "clarify" {
+  if (/[👍👌✅🙏]/u.test(userText)) return "thanks";
+  return "clarify";
 }
 
 const WEEKDAY =
   "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag";
 
-/** Day token for daily_briefing from casual phrasing (today/tomorrow only; weekdays via parseBriefingDateArg). */
-export function briefingDateFromText(lower: string): "today" | "tomorrow" {
-  if (/\btomorrow\b|\bmorgen\b/i.test(lower)) return "tomorrow";
+/** Day token for daily_briefing from casual phrasing (today/tomorrow/weekend/week; weekdays via parseBriefingDateArg). */
+export function briefingDateFromText(
+  lower: string,
+): "today" | "tomorrow" | "weekend" | "week" {
+  const t = normalizeIntentText(lower);
+  if (/\b(this\s+)?weekend\b|\bam\s+wochenende\b|\bwochenende\b/i.test(t)) return "weekend";
+  if (
+    /\b(my week|this week|diese woche|calendar for this week|what does my week|zeig .{0,20}woche)\b/i.test(
+      t,
+    )
+  ) {
+    return "week";
+  }
+  if (/\btomorrow\b|\bmorgen\b/i.test(t)) return "tomorrow";
   return "today";
 }
 
@@ -71,7 +274,10 @@ export function parseDurationMinutes(raw: string): number | undefined {
     const word = t.match(
       /\b(a|an|one|two|three|ein|eine|einer|einen|zwei|drei)\s+(?:hours?|stunden?|stunde)\b/,
     );
-    const mins = t.match(/(\d{1,3})\s*(?:min|mins|minute|minutes|minuten)\b/);
+    // "45 min", "45-minute", "45-minütiges", "45 minütigen"
+    const mins = t.match(
+      /(\d{1,3})\s*[-]?\s*(?:min|mins|minute|minutes|minuten|minütig\w*|minuetig\w*)\b/,
+    );
     const bare = t.match(
       /\b(?:duration|dauer|länge|laenge)\s*(?:of|von|auf|to|:)?\s*(\d{1,3})\b(?!\s*[:.]\d)/,
     );
@@ -102,12 +308,26 @@ export function isSlotDurationAsk(text: string): boolean {
 
 export function isScheduleMeetingIntent(text: string): boolean {
   const t = normalizeIntentText(text);
+  // Duration / soft modifiers between verb and noun: "book a 45 minute call", "schedule a quick sync"
+  const enModifier =
+    "(?:\\d+[\\s-]?(?:min|mins|minute|minutes|hour|hours|h)|quick|short|30-minute|30\\s*min(?:ute)?s?)";
   return (
-    /\b((schedule|plan|book|set(\s+up)?|add)\s+(a\s+)?(meeting|call|event|termin)|schedule\s+coffee|meeting\s+with|meet\s+with|termin\s+mit|termin\s+für|termin vereinbaren|wanna\s+schedule|want\s+to\s+schedule)\b/i.test(
+    new RegExp(
+      String.raw`\b(?:book|set(?:\s+up)?|schedule|plan|add|arrange)\s+(?:an?\s+)?(?:${enModifier}\s+)?(?:call|meeting|sync|catch-?up|event|termin)\b`,
+      "i",
+    ).test(t) ||
+    /\b(schedule\s+coffee|meeting\s+with|meet\s+with|termin\s+mit|termin\s+für|termin vereinbaren|wanna\s+schedule|want\s+to\s+schedule)\b/i.test(
       t,
     ) ||
-    /\b(termin|meeting).{0,40}\b(anlegen|eintragen|machen|planen|vereinbaren)\b/i.test(t) ||
-    /\b(anlegen|eintragen|planen|vereinbaren)\b.{0,40}\b(termin|meeting)\b/i.test(t) ||
+    // DE: "ein 45-minütiges Meeting / einen Call … buchen/planen"
+    /\b(?:ein(?:en|em|e)?\s+)?(?:\d+[\s-]?minütig\w*\s+)?(?:meeting|call|sync|termin|treffen|catch-?up)\b.{0,80}\b(?:buch(?:e|en)?|plan(?:e|en)?|anleg(?:e|en)?|eintrag(?:e|en)?|vereinbar(?:e|en)?)\b/i.test(
+      t,
+    ) ||
+    /\b(?:buch(?:e|en)?|plan(?:e|en)?|anleg(?:e|en)?|eintrag(?:e|en)?|vereinbar(?:e|en)?)\b.{0,80}\b(?:ein(?:en|em|e)?\s+)?(?:\d+[\s-]?minütig\w*\s+)?(?:meeting|call|sync|termin|treffen)\b/i.test(
+      t,
+    ) ||
+    /\b(termin|meeting).{0,40}\b(anlegen|eintragen|machen|planen|vereinbaren|buchen)\b/i.test(t) ||
+    /\b(anlegen|eintragen|planen|vereinbaren|buchen)\b.{0,40}\b(termin|meeting|call)\b/i.test(t) ||
     // Slot + duration (e.g. “need a slot for 1 hour”) — not bare “find a slot” alone
     isSlotDurationAsk(t)
   );
@@ -156,11 +376,12 @@ export function meetingDateFromText(lower: string): string {
   if (/\btoday\b|\bheute\b/i.test(t)) return "today";
   if (/\btomorrow\b|\bmorgen\b/i.test(t)) return "tomorrow";
   if (/\bnext week\b|\bnächste woche\b/i.test(t)) return "next week";
-  if (/\bwed\b|\bwednesday\b|\bmittwoch\b/i.test(t)) return "wednesday";
-  if (/\btue\b|\btuesday\b|\bdienstag\b/i.test(t)) return "tuesday";
-  if (/\bmon\b|\bmonday\b|\bmontag\b/i.test(t)) return "monday";
-  if (/\bthu\b|\bthursday\b|\bdonnerstag\b/i.test(t)) return "thursday";
-  if (/\bfri\b|\bfriday\b|\bfreitag\b/i.test(t)) return "friday";
+  // Compound DE: "donnerstagnachmittag", "freitagvormittag"
+  if (/\bwed(?:nesday)?\b|\bmittwoch(?:vormittag|nachmittag|abend)?\b/i.test(t)) return "wednesday";
+  if (/\btue(?:sday)?\b|\bdienstag(?:vormittag|nachmittag|abend)?\b/i.test(t)) return "tuesday";
+  if (/\bmon(?:day)?\b|\bmontag(?:vormittag|nachmittag|abend)?\b/i.test(t)) return "monday";
+  if (/\bthu(?:rsday)?\b|\bdonnerstag(?:vormittag|nachmittag|abend)?\b/i.test(t)) return "thursday";
+  if (/\bfri(?:day)?\b|\bfreitag(?:vormittag|nachmittag|abend)?\b/i.test(t)) return "friday";
   if (/\bsat\b|\bsaturday\b|\bsamstag\b/i.test(t)) return "saturday";
   if (/\bsun\b|\bsunday\b|\bsonntag\b/i.test(t)) return "sunday";
   // Booking with no day → today (soon), not next week
@@ -203,7 +424,7 @@ function isBriefingExcluded(lower: string): boolean {
   if (/\b(move .{0,40}(call|meeting)|reschedule|verschieb)\b/i.test(lower)) return true;
   // Cancel / rename a named meeting — not a day-plan briefing
   if (
-    /\b(cancel|absagen|sag ab|rename|umbenennen|nenn)\b/i.test(lower) &&
+    (isCancelEventPhrase(lower) || /\b(rename|umbenennen|nenn)\b/i.test(lower)) &&
     /\b(meeting|call|termin|event|physio|squad|apex|camp)\b/i.test(lower)
   ) {
     return true;
@@ -220,6 +441,16 @@ export type RegexEventHint = {
 
 const EVENT_LOOKUP_CUES =
   /\b(call|meeting|termin|event|physio|squad|apex(?:wear)?|hydro|camp|interview|medical|committee)\b/i;
+
+/** EN cancel / DE absagen / “sag … ab”. */
+export function isCancelEventPhrase(text: string): boolean {
+  const t = text.toLowerCase();
+  return (
+    /\b(cancel|absagen)\b/i.test(t) ||
+    /\bsag\b[\s\S]{0,80}\bab\b/i.test(t) ||
+    /\bsag ab\b/i.test(t)
+  );
+}
 
 /** Best title fragments from utterance + optional ctx.events (call/meeting/physio/squad…). */
 export function extractEventTitleHint(
@@ -444,21 +675,57 @@ export function wantsDailyBriefing(lower: string): boolean {
     return true;
   }
 
+  // Day-plan families (EN): what's my day looking like / what's left / prepare me for …
+  if (
+    /\b(what'?s|what is|how'?s|how does|how is)\b.{0,24}\b(my )?(day|today|tomorrow|tonight|weekend|week)\b.{0,24}\b(look(ing)? like|have|hold|going|lined up)?/i.test(
+      text,
+    ) ||
+    /\bwhat'?s left\b.{0,12}\b(today|tonight)?/i.test(text) ||
+    /\bprepare me for\b.{0,20}\b(tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|weekend|week)\b/i.test(
+      text,
+    ) ||
+    /\banything (left|on|i should worry)\b.{0,24}\b(today|tonight|this week|this weekend)?/i.test(
+      text,
+    ) ||
+    /\b(show me|walk me through)\b.{0,20}\b(my )?(calendar|day|week|agenda|schedule)\b/i.test(text)
+  ) {
+    return true;
+  }
+
+  // Day-plan families (DE): was liegt/steht … an, zeig mir meine Woche, was ist heute
+  if (
+    /\bwas (liegt|steht)\b.{0,24}\b(heute|morgen|heute abend|heute noch|(am )?(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|wochenende))\b.{0,12}\ban\b/i.test(
+      text,
+    ) ||
+    /\bwas (liegt|steht) (heute|morgen).{0,8}an\b/i.test(text) ||
+    /\bzeig( mir)?( meine)?(n|m)?\b.{0,16}\b(woche|tag|kalender|termine)\b/i.test(text) ||
+    /\bwas ist (heute|morgen|am \w+)\b/i.test(text) ||
+    /\bwas hab(?:e)? ich\b.{0,20}\b(heute|morgen|übermorgen|diese woche)\b/i.test(text)
+  ) {
+    return true;
+  }
+
+  // Bare day after a brief is handled by follow-up; still accept bare "tomorrow" / "morgen" as briefing
+  if (/^(tomorrow|morgen|today|heute|tonight)\s*[?.!]*$/i.test(text)) return true;
+
   const hasDay =
-    /\b(tomorrow|today|tonight|morgen|heute|next week|nächste woche)\b/i.test(text) ||
-    new RegExp(`\\b(${WEEKDAY})\\b`, "i").test(text);
+    /\b(tomorrow|today|tonight|morgen|heute|weekend|wochenende|next week|nächste woche)\b/i.test(
+      text,
+    ) || new RegExp(`\\b(${WEEKDAY})\\b`, "i").test(text);
 
   const hasPlanSense =
-    /\b(plan|plans|agenda|schedule|calendar|appointments?|meetings?|termine|terminplan|programm|day|lined up|walk me through|how's my day|how is my day|what's on|whats on|what do i have|what i have|what have i|was steht|was hab(?:e)? ich|was ist|wie sieht|my week|this week|diese woche)\b/i.test(
+    /\b(plan|plans|agenda|schedule|calendar|appointments?|meetings?|termine|terminplan|programm|day|lined up|walk me through|how's my day|how is my day|what's on|whats on|what do i have|what i have|what have i|was steht|was liegt|was hab(?:e)? ich|was ist|wie sieht|my week|this week|diese woche|looking like)\b/i.test(
       text,
     );
 
   // “what i have tomorrow”, “anything tomorrow?”, “what's on Friday?”, “tell me about tomorrow”
   if (hasDay && hasPlanSense) return true;
-  if (hasDay && /\b(have|has|got|having|anything|doing|happening|going on|look like|up to)\b/i.test(text)) {
+  if (hasDay && /\b(have|has|got|having|anything|doing|happening|going on|look like|up to|left)\b/i.test(text)) {
     return true;
   }
-  if (hasDay && /\b(tell me about|show me|walk me through|wie sieht)\b/i.test(text)) return true;
+  if (hasDay && /\b(tell me about|show me|walk me through|wie sieht|prepare me)\b/i.test(text)) {
+    return true;
+  }
   if (
     hasDay &&
     (/\?/.test(text) ||
@@ -469,7 +736,7 @@ export function wantsDailyBriefing(lower: string): boolean {
   }
 
   if (
-    /\b(my plan|the plan|plan for|day plan|agenda|what's on|whats on|what do i have|what i have|what have i|schedule for|terminplan|was steht|was hab(?:e)? ich|was ist morgen|walk me through|my week|this week|diese woche|calendar for)\b/i.test(
+    /\b(my plan|the plan|plan for|day plan|agenda|what's on|whats on|what do i have|what i have|what have i|schedule for|terminplan|was steht|was liegt|was hab(?:e)? ich|was ist morgen|walk me through|my week|this week|diese woche|calendar for|what's on this weekend)\b/i.test(
       text,
     )
   ) {
@@ -483,17 +750,50 @@ export function wantsDailyBriefing(lower: string): boolean {
 export function wantsAvailabilityCheck(text: string): boolean {
   const t = normalizeIntentText(text);
   if (!t) return false;
-  // Slot-search phrasing stays find_free_slots
+  // Week free-window overview is daily_briefing with freeWindows mode
+  if (/\b(diese woche|this week|my week)\b/i.test(t) && /\b(zeit|free|frei)\b/i.test(t)) {
+    return false;
+  }
+  // Open slot hunts ("wann hab ich zeit morgen") stay find_free_slots
   if (/\b(slots?|spots?|termini|fenster|find .{0,20}free)\b/i.test(t)) return false;
+  if (
+    /\bwann hab(?:e)? ich .{0,24}zeit\b/i.test(t) &&
+    !/\b(um\s+\d|at\s+\d|\d{1,2}:\d{2}|\d\s*uhr|drei|busy)\b/i.test(t)
+  ) {
+    return false;
+  }
   return (
-    /\b(am i free|when am i free|bin ich .{0,40}frei|habe ich zeit|wann habe ich .{0,20}zeit)\b/i.test(
+    /\b(am i (free|busy)|when am i free|bin ich .{0,40}(frei|busy)|habe ich zeit)\b/i.test(t) ||
+    /\b(am i (free|busy)|bin ich)\b.{0,40}\b(thursday|wednesday|monday|tuesday|friday|saturday|sunday|donnerstag|mittwoch|dienstag|montag|freitag|samstag|sonntag)\b/i.test(
       t,
     ) ||
-    /\b(am i free|bin ich)\b.{0,40}\b(thursday|wednesday|monday|tuesday|friday|donnerstag|mittwoch|dienstag|montag|freitag)\b/i.test(
+    // Yes/no with a day + time: "hab ich Donnerstag um drei Zeit?"
+    /\bhab(?:e)? ich\b.{0,30}\b(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|heute|morgen)\b.{0,30}\b(zeit|frei)\b/i.test(
       t,
     ) ||
-    (/\b(free|frei)\b.{0,30}\b(\d{1,2}(?::\d{2})?\s*(?:am|pm|uhr)?)\b/i.test(t) &&
+    (/\b(free|busy|frei)\b.{0,30}\b(\d{1,2}(?::\d{2})?\s*(?:am|pm|uhr)?|drei)\b/i.test(t) &&
       !/\b(slots?|spots?|termini)\b/i.test(t))
+  );
+}
+
+/** List / cancel reminder asks — before set_reminder. */
+export function wantsListReminders(text: string): boolean {
+  const t = normalizeIntentText(text);
+  return (
+    /\b(what|which|show|list|any)\b.{0,24}\breminders?\b/i.test(t) ||
+    /\breminders?\b.{0,16}\b(do i have|have i|outstanding|open)\b/i.test(t) ||
+    /\b(welche|zeig|meine|hast du)\b.{0,24}\berinnerungen?\b/i.test(t) ||
+    /\berinnerungen?\b.{0,16}\b(habe ich|offen|stehen)\b/i.test(t) ||
+    /^(reminders?|erinnerungen?)\s*[?.!]*$/i.test(t)
+  );
+}
+
+export function wantsCancelReminder(text: string): boolean {
+  const t = normalizeIntentText(text);
+  return (
+    /\b(cancel|delete|remove|drop|clear)\b.{0,40}\breminders?\b/i.test(t) ||
+    /\b(lösch|loesch|streich|absag|nehm .+ weg|entferne)\b.{0,40}\berinnerung/i.test(t) ||
+    /\berinnerung\b.{0,24}\b(löschen|loeschen|streichen|absagen|weg)\b/i.test(t)
   );
 }
 
@@ -540,13 +840,27 @@ export function regexRouteIntent(
   userText: string,
   opts?: { contextRef?: string; now?: Date; events?: RegexEventHint[] },
 ): RegexRoute {
-  const text = userText.trim();
+  const rawText = userText.trim();
+  // Greeting prefix with a request → strip and route the rest
+  if (!isGreetingOnly(rawText) && stripGreetingPrefix(rawText) !== rawText) {
+    const rest = stripGreetingPrefix(rawText);
+    if (rest) return regexRouteIntent(rest, opts);
+  }
+  const text = rawText;
   const lower = normalizeIntentText(text);
   const now = opts?.now ?? new Date();
   const events = opts?.events;
 
+  // Emoji-only reactions — never draft_reply / subject search
+  if (isEmojiOnly(text)) {
+    return {
+      tool: "general_chat",
+      args: { replyHint: emojiReplyHint(text) === "thanks" ? "thanks" : "hmm" },
+    };
+  }
+
   if (
-    /^(thanks|thank you|thanks a lot|thx|cool|nice|ok|okay|great|perfect|danke|danke dir|vielen dank|dankeschön|super)[!?.]*$/i.test(
+    /^(thanks|thank you|thanks a lot|thx|cheers|cool|nice|ok|okay|great|perfect|perfekt|super|top|alles klar|danke|danke dir|vielen dank|dankeschön|passt|passt danke|passt,? danke)[!?.]*$/i.test(
       lower,
     )
   ) {
@@ -592,6 +906,16 @@ export function regexRouteIntent(
     };
   }
 
+  // Waiting / needs-you inbox BEFORE “welche mail…” priority (brauchen mich ≠ prioritize)
+  if (
+    /\b(waiting on me|owing a reply|haven'?t answered|threads? i haven|emails? (are )?waiting|needs? (me|you)|unanswered)\b/i.test(
+      lower,
+    ) ||
+    /\b(welche mails? brauchen mich|was wartet auf mich|unbeantwortet)\b/i.test(lower)
+  ) {
+    return { tool: "search_email", args: { query: "needs_you" } };
+  }
+
   // Priority / ordinal follow-ups about the last briefing or email list
   if (
     /\b(most important|more important|priorit|welche mail|wichtigst|am wichtigsten|what's the priority|whats the priority)\b/i.test(
@@ -623,16 +947,6 @@ export function regexRouteIntent(
     };
   }
 
-  // Waiting / needs-you inbox (not greeting — “which emails…” must not match hi)
-  if (
-    /\b(waiting on me|owing a reply|haven'?t answered|threads? i haven|emails? (are )?waiting|needs? (me|you)|unanswered)\b/i.test(
-      lower,
-    ) ||
-    /\b(welche mails brauchen mich|was wartet auf mich|unbeantwortet)\b/i.test(lower)
-  ) {
-    return { tool: "search_email", args: { query: "needs_you" } };
-  }
-
   // Inbox summary (read-only — never a reply card)
   if (
     /\b(summarize|summary|zusammenfass)\b.{0,40}\b(inbox|mails?|emails?|posteingang)\b/i.test(
@@ -646,13 +960,9 @@ export function regexRouteIntent(
   }
 
   if (
-    /^(hi|hello|hey|hallo|moin|servus|guten morgen|guten tag|guten abend|good morning|good evening|good afternoon)\b/.test(
-      lower,
-    ) ||
+    isGreetingOnly(text) ||
     /\bwho are you\b/.test(lower) ||
-    /\byour name\b/.test(lower) ||
-    /\b(hallo|hey|hi)\s+iselle\b/.test(lower) ||
-    /^good morning\b/.test(lower)
+    /\byour name\b/.test(lower)
   ) {
     return { tool: "general_chat", args: { replyHint: "greeting" } };
   }
@@ -680,7 +990,17 @@ export function regexRouteIntent(
   }
 
   // Show / explain original email text before draft heuristics
-  if (isAskingAboutEmailContent(lower, { hasFocusedEmail: Boolean(opts?.contextRef) })) {
+  // Skip when the utterance is clearly a multi-intent day/conflict + mail ask
+  const multiIntentLong =
+    lower.length > 80 &&
+    /\b(wednesday|thursday|friday|mittwoch|donnerstag|freitag|day|looks like|steht|clashes?|konflikt)\b/i.test(
+      lower,
+    ) &&
+    /\b(email|mail|e-?mail)\b/i.test(lower);
+  if (
+    !multiIntentLong &&
+    isAskingAboutEmailContent(lower, { hasFocusedEmail: Boolean(opts?.contextRef) })
+  ) {
     const qMatch =
       lower.match(
         /\b(?:the\s+)?([a-zäöüß][\wäöüß.-]{2,40})\s+(?:e-?mail|mail|message|thread)\b/i,
@@ -780,17 +1100,23 @@ export function regexRouteIntent(
   }
 
   // Draft / reply asks → mail specialist intake (compose_email already handled above)
+  // Calendar "draft an invite" after free-slot → not draft_reply
+  const calendarInvite =
+    /\b(draft|schreib).{0,24}\b(invite|einladung)\b/i.test(lower) &&
+    /\b(slot|free|availability|termin|meeting|find)\b/i.test(lower);
   if (
-    /\b(draft|write).{0,40}\b(reply|antwort)\b/i.test(lower) ||
-    /\b(email|mail|reply|antwort).{0,20}\b(draft|schreiben|entwurf)\b/i.test(lower) ||
-    /\b(draft a reply|reply to|antwort(en)? (auf|an)|entwurf)\b/i.test(lower) ||
-    /\bcan you (write|draft)\b/i.test(lower) ||
-    /\b(write|draft).{0,20}\bdraft of (an? )?(email|mail)\b/i.test(lower) ||
-    /\b(tell|sag)\s+\S+.{0,40}\b(i'?m in|yes|zu)\b/i.test(lower) ||
-    /\breply to .{0,40}(saying|that)\b/i.test(lower) ||
-    /\bantworte\s+\S+/i.test(lower) ||
-    (/\b(draft|write).{0,40}\b(email|mail|einladung|invite)\b/i.test(lower) &&
-      /\b(reply|antwort|this email|that email|diese mail|draft)\b/i.test(lower))
+    !calendarInvite &&
+    (/\b(draft|write).{0,40}\b(reply|antwort)\b/i.test(lower) ||
+      /\b(email|mail|reply|antwort).{0,20}\b(draft|schreiben|entwurf)\b/i.test(lower) ||
+      /\b(draft a reply|reply to|antwort(en)? (auf|an)|entwurf)\b/i.test(lower) ||
+      /\bcan you (write|draft)\b/i.test(lower) ||
+      /\b(write|draft).{0,20}\bdraft of (an? )?(email|mail)\b/i.test(lower) ||
+      /\b(tell|sag)\s+\S+.{0,40}\b(i'?m in|yes|zu)\b/i.test(lower) ||
+      /\breply to .{0,40}(saying|that)\b/i.test(lower) ||
+      /\bantworte\s+\S+/i.test(lower) ||
+      (/\b(draft|write).{0,40}\b(email|mail)\b/i.test(lower) &&
+        /\b(reply|antwort|this email|that email|diese mail|draft)\b/i.test(lower) &&
+        !/\binvite|einladung\b/i.test(lower)))
   ) {
     const fromRaw =
       lower.match(/\b(?:from|von|by)\s+([a-z0-9._@+-]+(?:\s+[a-z0-9._@+-]+)?)/i)?.[1] ??
@@ -820,16 +1146,28 @@ export function regexRouteIntent(
       lower,
     );
 
-  // Week overview before free-slot / availability heuristics
-  if (
-    /\b(my week|this week|diese woche|calendar for this week|what does my week|wann habe ich diese woche)\b/i.test(
-      lower,
-    )
-  ) {
-    return { tool: "daily_briefing", args: { date: "week" } };
+  // Weekend Sat+Sun combined
+  if (/\b(this\s+)?weekend\b|\bam\s+wochenende\b|\bwochenende\b/i.test(lower) && wantsDailyBriefing(lower)) {
+    return { tool: "daily_briefing", args: { date: "weekend" } };
   }
 
-  // “Am I free Thursday 3pm?” before free-slot search
+  // Week overview / free windows before free-slot / availability heuristics
+  if (
+    /\b(my week|this week|diese woche|calendar for this week|what does my week|zeig .{0,20}woche)\b/i.test(
+      lower,
+    ) ||
+    /\bwann hab(?:e)? ich diese woche\b/i.test(lower)
+  ) {
+    const freeWindows =
+      /\b(zeit|free|frei|availability|windows?)\b/i.test(lower) ||
+      /\bwann hab(?:e)? ich diese woche\b/i.test(lower);
+    return {
+      tool: "daily_briefing",
+      args: { date: "week", ...(freeWindows ? { mode: "free_windows" } : {}) },
+    };
+  }
+
+  // “Am I free/busy Thursday 3pm?” / “Hab ich Donnerstag um drei Zeit?” before free-slot search
   if (wantsAvailabilityCheck(text) || wantsAvailabilityCheck(lower)) {
     const dateToken =
       /\btoday\b|\bheute\b/i.test(lower)
@@ -839,16 +1177,57 @@ export function regexRouteIntent(
           : meetingDateFromText(lower);
     const timeMatch =
       lower.match(/\b([01]?\d|2[0-3]):([0-5]\d)\s*(uhr|am|pm)?\b/i) ||
-      lower.match(/\bat\s+([01]?\d)(?::([0-5]\d))?\s*(am|pm)?\b/i) ||
-      lower.match(/\b([01]?\d|2[0-3])\s*(uhr)\b/i);
+      lower.match(/\b(?:at|um)\s+([01]?\d)(?::([0-5]\d))?\s*(am|pm|uhr)?\b/i) ||
+      lower.match(/\b([01]?\d|2[0-3])\s*(uhr)\b/i) ||
+      lower.match(/\b(drei|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eins|zwei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b/i);
     let start: string | undefined;
     if (timeMatch) {
-      let h = Number(timeMatch[1]);
+      const wordHour: Record<string, number> = {
+        one: 1,
+        two: 2,
+        three: 3,
+        four: 4,
+        five: 5,
+        six: 6,
+        seven: 7,
+        eight: 8,
+        nine: 9,
+        ten: 10,
+        eleven: 11,
+        twelve: 12,
+        eins: 1,
+        zwei: 2,
+        drei: 3,
+        vier: 4,
+        fünf: 5,
+        sechs: 6,
+        sieben: 7,
+        acht: 8,
+        neun: 9,
+        zehn: 10,
+        elf: 11,
+        zwölf: 12,
+      };
+      const raw = timeMatch[1]!.toLowerCase();
+      let h = wordHour[raw] ?? Number(raw);
       const mm = timeMatch[2] && /^\d+$/.test(timeMatch[2]) ? Number(timeMatch[2]) : 0;
       const ap = (timeMatch[3] ?? "").toLowerCase();
       if (ap === "pm" && h < 12) h += 12;
       if (ap === "am" && h === 12) h = 0;
+      // DE "um drei" without am/pm → afternoon if ≤ 7
+      if (!ap && wordHour[raw] != null && h > 0 && h < 8) h += 12;
+      if (!ap && /\bpm\b|nachmittag|abend/i.test(lower) && h < 12) h += 12;
       start = `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+    }
+    // "3pm" / "15 Uhr" without at/um
+    if (!start) {
+      const pm = lower.match(/\b([01]?\d)\s*(am|pm)\b/i);
+      if (pm) {
+        let h = Number(pm[1]);
+        if (pm[2]!.toLowerCase() === "pm" && h < 12) h += 12;
+        if (pm[2]!.toLowerCase() === "am" && h === 12) h = 0;
+        start = `${String(h).padStart(2, "0")}:00`;
+      }
     }
     return {
       tool: "check_attendee_availability",
@@ -960,6 +1339,23 @@ export function regexRouteIntent(
     };
   }
 
+  // List / cancel reminders BEFORE create (so "cancel the stretch reminder" ≠ new reminder)
+  if (wantsListReminders(text) || wantsListReminders(lower)) {
+    return { tool: "list_reminders", args: {} };
+  }
+  if (wantsCancelReminder(text) || wantsCancelReminder(lower)) {
+    const hint =
+      lower
+        .replace(
+          /\b(cancel|delete|remove|drop|clear|lösch(?:e|en)?|loesch(?:e|en)?|streich(?:e|en)?|die|the|mein(?:e)?|my)\b/gi,
+          " ",
+        )
+        .replace(/\breminders?\b|\berinnerungen?\b/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim() || undefined;
+    return { tool: "cancel_reminder", args: { ...(hint ? { query: hint } : {}) } };
+  }
+
   if (
     /\bremind(er| me)?\b|\bset a reminder\b|\berinner(e)?\s*mich\b|\berinnerung\b|\bdon'?t let me forget\b/i.test(
       lower,
@@ -988,9 +1384,10 @@ export function regexRouteIntent(
   const looksLikeEventAsk =
     Boolean(eventHint) ||
     (EVENT_LOOKUP_CUES.test(lower) &&
-      /\b(when is|wann (ist|geht|findet)|move|reschedule|verschieb|cancel|absagen|rename|umbenennen|nenn)\b/i.test(
+      (/\b(when is|wann (ist|geht|findet)|move|reschedule|verschieb|rename|umbenennen|nenn)\b/i.test(
         lower,
-      ));
+      ) ||
+        isCancelEventPhrase(lower)));
 
   if (looksLikeEventAsk) {
     // “when is the ApexWear call?” → read-only day/time/overlaps
@@ -1023,9 +1420,9 @@ export function regexRouteIntent(
       };
     }
 
-    // Cancel named meeting
+    // Cancel named meeting (incl. DE “sag … ab”)
     if (
-      /\b(cancel|absagen|sag ab)\b/i.test(lower) &&
+      isCancelEventPhrase(lower) &&
       (eventHint || /\b(meeting|call|termin|event|physio|squad)\b/i.test(lower))
     ) {
       return {
@@ -1096,7 +1493,7 @@ export function regexRouteIntent(
 
   // Cancel named meeting that missed the event-ask branch (e.g. no cue word matched)
   if (
-    /\b(cancel|absagen)\b/i.test(lower) &&
+    isCancelEventPhrase(lower) &&
     /\b(meeting|call|termin|event|physio|squad)\b/i.test(lower)
   ) {
     return {

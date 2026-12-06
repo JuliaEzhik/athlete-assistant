@@ -54,6 +54,8 @@ export interface ConversationFocus {
   lastResult?: LastResult;
   /** Guided Scheduler meeting-booking draft (one question per turn). */
   meetingDraft?: import("../meetingFlow.ts").MeetingDraft | null;
+  /** Meeting draft parked while composing mail (“Back to the meeting”). */
+  parkedMeetingDraft?: import("../meetingFlow.ts").MeetingDraft | null;
   /** Meeting she just created — follow-ups like “make it 1 hour” refer to this. */
   lastCreatedEvent?: import("../editEvent.ts").LastCreatedEvent | null;
   /** Track-reply choose/confirm step (which email to watch). */
@@ -64,6 +66,8 @@ export interface ConversationFocus {
   composeDraft?: import("../composeEmail.ts").ComposeDraft | null;
   /** Last approved outgoing compose — only for explicit reuse. */
   lastSentEmail?: import("../composeEmail.ts").LastSentEmail | null;
+  /** Approved (or test-seeded) reminders for list/cancel. */
+  reminders?: Array<{ id: string; text: string; when: string }>;
 }
 
 export interface TurnContextContact {

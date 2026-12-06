@@ -41,12 +41,14 @@ export function nextConversationState(
     | "pendingClarification"
     | "lastResult"
     | "meetingDraft"
+    | "parkedMeetingDraft"
     | "lastCreatedEvent"
     | "focusedEventId"
     | "pendingTrackReply"
     | "replyWatches"
     | "composeDraft"
     | "lastSentEmail"
+    | "reminders"
   >,
   opts?: {
     pinnedMessageId?: string;
@@ -143,6 +145,13 @@ export function nextConversationState(
         ? result.meetingDraft
         : undefined;
 
+  const parkedMeetingDraft =
+    result.parkedMeetingDraft === null
+      ? undefined
+      : result.parkedMeetingDraft !== undefined
+        ? result.parkedMeetingDraft
+        : prev?.parkedMeetingDraft;
+
   const lastCreatedEvent =
     result.lastCreatedEvent === null
       ? undefined
@@ -178,6 +187,13 @@ export function nextConversationState(
         ? result.lastSentEmail
         : prev?.lastSentEmail;
 
+  const reminders =
+    result.reminders === null
+      ? undefined
+      : result.reminders !== undefined
+        ? result.reminders
+        : prev?.reminders;
+
   return {
     focusedMessageId,
     focusedEventId,
@@ -188,6 +204,9 @@ export function nextConversationState(
     lastClarifyQuestion,
     lastResult: result.lastResult ?? prev?.lastResult,
     ...(meetingDraft !== undefined ? { meetingDraft } : { meetingDraft: undefined }),
+    ...(parkedMeetingDraft !== undefined
+      ? { parkedMeetingDraft }
+      : { parkedMeetingDraft: undefined }),
     ...(lastCreatedEvent !== undefined
       ? { lastCreatedEvent }
       : { lastCreatedEvent: undefined }),
@@ -197,5 +216,6 @@ export function nextConversationState(
     ...(replyWatches !== undefined ? { replyWatches } : {}),
     ...(composeDraft !== undefined ? { composeDraft } : { composeDraft: undefined }),
     ...(lastSentEmail !== undefined ? { lastSentEmail } : { lastSentEmail: undefined }),
+    ...(reminders !== undefined ? { reminders } : {}),
   };
 }

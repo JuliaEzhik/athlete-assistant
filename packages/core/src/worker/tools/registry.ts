@@ -6,6 +6,8 @@ export const TOOL_NAMES = [
   "move_meeting",
   "edit_event",
   "set_reminder",
+  "list_reminders",
+  "cancel_reminder",
   "check_attendee_availability",
   "search_email",
   "draft_reply",
@@ -194,7 +196,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "set_reminder",
     description:
-      "Use when: remind / don't forget / erinnere mich (EN+DE). Not for: calendar meetings or email drafts. Always needs Approve. Prefer when as YYYY-MM-DDTHH:MM Europe/Berlin (e.g. 2026-12-03T18:00).",
+      "Use when: remind / don't forget / erinnere mich (EN+DE). Not for: listing or cancelling reminders, calendar meetings or email drafts. Always needs Approve. Prefer when as YYYY-MM-DDTHH:MM Europe/Berlin (e.g. 2026-12-03T18:00).",
     requiresApproval: true,
     requiredSlots: ["what", "when"],
     parameters: {
@@ -207,6 +209,29 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         },
       },
       required: ["text", "when"],
+    },
+  },
+  {
+    name: "list_reminders",
+    description:
+      "Use when: what/which reminders do I have, welche Erinnerungen (EN+DE). Read-only. Not for creating or cancelling.",
+    requiresApproval: false,
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "cancel_reminder",
+    description:
+      "Use when: cancel/delete/remove a reminder, lösch/streich Erinnerung (EN+DE). Proposes a cancel card — never creates a new reminder.",
+    requiresApproval: true,
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Hint matching the reminder text." },
+        reminderId: { type: "string", description: "Id of the reminder to cancel." },
+      },
     },
   },
   {

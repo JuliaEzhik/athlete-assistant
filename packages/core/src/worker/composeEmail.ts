@@ -82,16 +82,19 @@ export function wantsComposeEmail(text: string): boolean {
   if (
     /\b(email|e-?mail|mail|message|ping)\s+[a-zäöü][\wäöüß.\-]{1,30}\s*[:]/i.test(t) ||
     (/\b(email|e-?mail|mail)\s+(?:to\s+|an\s+)?[a-zäöü]/i.test(t) &&
-      /\b(ask|asking|frag|about|wegen|zu|ob|nach)\b/i.test(t)) ||
+      /\b(ask|asking|frag|about|wegen|zu|ob|nach|that|dass)\b/i.test(t)) ||
     /\b(email|e-?mail|mail|schreib)\s+(?:to\s+|an\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?[a-zäöü][\wäöüß.\-]{1,30}\s+(about|wegen|zu)\b/i.test(
       t,
     )
   ) {
     return true;
   }
-  // DE: “schreib an meinen Manager …”, “mail an Markus …”, “schick … E-Mail an …”
+  // DE: “schreib an meinen Manager …”, “Schreib Markus, dass …”, “mail an Markus …”, “schick … E-Mail an …”
   if (
     /\b(schreib(?:e)?\s+an|mail an)\b.{0,40}\b(manager|chef|markus|[a-zäöü][\wäöüß.\-]{2,})\b/i.test(
+      t,
+    ) ||
+    /\bschreib(?:e)?\s+(?:mein(?:en|e|em)?\s+)?[a-zäöü][\wäöüß.\-]{2,}(?:\s*[,:]\s*|\s+)(?:dass|that|und|and|ob)\b/i.test(
       t,
     ) ||
     /\bschick(?:e)?.{0,40}\b(e-?mail|mail)\s+an\b/i.test(t)
@@ -194,8 +197,7 @@ export function shouldContinueCompose(
   // New compose phrasing always starts a new draft (never edit a stale/sent body).
   if (wantsComposeEmail(text)) return false;
   // Open unsent card only — refine the SAME proposed draft.
-  if (draft.body && isDraftRefineRequest(text)) return true;
-  if (draft.body && /\b(add that|füge|ergänz|deadline|frist)\b/i.test(text)) return true;
+  if (draft.body && isComposeRefineRequest(text)) return true;
   // Finished/stale draft with a body is not a slot-fill target.
   if (draft.body) return false;
   // Filling missing slots
@@ -222,9 +224,23 @@ const ASK_CONTENT_DE = "Was soll in der Mail stehen?";
 const ASK_WHO_EN = "Who should it go to?";
 const ASK_WHO_DE = "An wen soll die Mail gehen?";
 const ASK_EMAIL_EN = (name: string) =>
-  `I don't have a contact called ${name} — what's his email?`;
+  `I don't have an address for ${name} — what's their email?`;
 const ASK_EMAIL_DE = (name: string) =>
-  `Ich habe keinen Kontakt namens ${name} — wie lautet seine E-Mail?`;
+  `Ich habe keine Adresse für ${name} — wie lautet die E-Mail?`;
+
+/** Words that must never become a recipient name. */
+const NON_RECIPIENT_NAME =
+  /^(e-?mails?|mails?|send|schicken|schick|ask|frag(?:e|en)?|asking|message|ping|schreib(?:e)?|compose|write|the|a|an|eine?|einer?|der|die|das|den|dem|my|mein(?:en|e|em)?|to|für|und|and|about|wegen|zu|ob|nach|that|dass|saying)$/i;
+
+/** Refine phrasing for an open compose draft (EN + DE). */
+function isComposeRefineRequest(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (isDraftRefineRequest(t)) return true;
+  return /\b(add that|füg(?:e)?\s+hinzu|füge|ergänz|freundlicher|förmlicher|more formal|friendlier|deadline|frist)\b/i.test(
+    t,
+  );
+}
 
 function pickNonRepeatingAsk(
   preferred: string,
@@ -246,29 +262,143 @@ function profileOf(ctx: AssistantContext): AthleteProfile {
   return ctx.profile ?? DEFAULT_ATHLETE_PROFILE;
 }
 
-export function resolveComposeRecipient(
+export type ComposeRecipientHit = { email: string; name: string };
+
+function displayNameFromLocal(email: string, fallback: string): string {
+  const local = (email.split("@")[0] ?? fallback).replace(/[._]+/g, " ").trim();
+  const parts = local.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(" ");
+  }
+  return firstName(parts[0] ?? fallback);
+}
+
+function emailLocalMatches(email: string, query: string): boolean {
+  const lower = query.toLowerCase().trim();
+  const local = (email.split("@")[0] ?? "").toLowerCase();
+  const spaced = local.replace(/[._]+/g, " ");
+  if (!lower) return false;
+  if (local.includes(lower) || spaced.includes(lower)) return true;
+  const tokens = lower.split(/\s+/).filter((tok) => tok.length > 1);
+  return tokens.length > 0 && tokens.every((tok) => local.includes(tok) || spaced.includes(tok));
+}
+
+/** Collect recipient candidates: DEMO_PEOPLE → mail senders → event attendees. */
+export function findComposeRecipients(
   hint: string | undefined,
   ctx: AssistantContext,
-): { email: string; name: string } | null {
-  if (!hint?.trim()) return null;
+): ComposeRecipientHit[] {
+  if (!hint?.trim()) return [];
   const raw = hint.trim();
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
-    return { email: raw, name: firstName(raw.split("@")[0] ?? raw) };
+    return [{ email: raw, name: firstName(raw.split("@")[0] ?? raw) }];
   }
+  if (NON_RECIPIENT_NAME.test(raw)) return [];
+
   const lower = raw.toLowerCase();
   const profile = profileOf(ctx);
   if (/\b(my )?manager\b|\bmein(en)? (manager|chef)\b|\bmarkus\b/i.test(lower)) {
-    return { email: profile.managerEmail, name: firstName(profile.managerName) };
+    return [{ email: profile.managerEmail, name: firstName(profile.managerName) }];
   }
+
+  const out: ComposeRecipientHit[] = [];
+  const seen = new Set<string>();
+  const push = (email: string | undefined, name: string) => {
+    if (!email || seen.has(email.toLowerCase())) return;
+    seen.add(email.toLowerCase());
+    out.push({ email, name: firstName(name) });
+  };
+
   const people: PersonDoc[] = ctx.people?.length ? ctx.people : DEMO_PEOPLE;
-  const hits = findPeople(people, raw, 3);
-  if (hits[0]?.emails[0]) {
-    return {
-      email: hits[0].emails[0]!,
-      name: firstName(hits[0].names[0] ?? hits[0].emails[0]!),
-    };
+  for (const hit of findPeople(people, raw, 5)) {
+    push(hit.emails[0], hit.names[0] ?? hit.emails[0] ?? raw);
   }
-  return null;
+
+  for (const m of ctx.messages ?? []) {
+    const from = m.from ?? "";
+    const email = from.match(/[\w.+-]+@[\w.-]+/)?.[0];
+    if (!email) continue;
+    if (
+      from.toLowerCase().includes(lower) ||
+      emailLocalMatches(email, lower) ||
+      (m.subject ?? "").toLowerCase().includes(lower)
+    ) {
+      push(email, displayNameFromLocal(email, raw));
+    }
+  }
+
+  for (const e of ctx.events ?? []) {
+    for (const a of e.attendees ?? []) {
+      const email = a.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? (/@/.test(a) ? a : undefined);
+      if (!email || /@ava|athlete|self/i.test(email)) continue;
+      if (emailLocalMatches(email, lower) || a.toLowerCase().includes(lower)) {
+        const titleName = (e.title ?? "")
+          .split(/[—–\-|]/)
+          .map((p) => p.trim())
+          .find((p) => p.toLowerCase().includes(lower));
+        push(email, titleName || displayNameFromLocal(email, raw));
+      }
+    }
+    if ((e.title ?? "").toLowerCase().includes(lower)) {
+      const emailHit =
+        (e.attendees ?? []).find((a) => /@/.test(a) && emailLocalMatches(a, lower)) ??
+        (e.attendees ?? []).find((a) => /@/.test(a) && !/@ava|athlete|self/i.test(a));
+      if (emailHit) {
+        const email = emailHit.match(/[\w.+-]+@[\w.-]+/)?.[0] ?? emailHit;
+        const titleName = (e.title ?? "")
+          .split(/[—–\-|]/)
+          .map((p) => p.trim())
+          .find((p) => p.toLowerCase().includes(lower));
+        push(email, titleName || displayNameFromLocal(email, raw));
+      }
+    }
+  }
+
+  return out;
+}
+
+export function resolveComposeRecipient(
+  hint: string | undefined,
+  ctx: AssistantContext,
+): ComposeRecipientHit | null {
+  return findComposeRecipients(hint, ctx)[0] ?? null;
+}
+
+function cleanRecipientHint(raw: string | undefined): string | undefined {
+  if (!raw?.trim()) return undefined;
+  let h = raw
+    .trim()
+    .replace(/^(my|mein(?:en|e|em)?)\s+/i, "")
+    .replace(/\s+(manager|chef)$/i, "manager")
+    .replace(/[:]+$/g, "")
+    .trim();
+  if (/^manager$|^chef$/i.test(h)) return "my manager";
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(h)) return h;
+
+  const first = h.split(/\s+/)[0] ?? "";
+  // Verb phrases after “ask her to …” must never become a recipient.
+  if (
+    /^(send|schicken|schick|call|tell|give|please|bitte|me|mir|mich|him|her|them|us)$/i.test(
+      first,
+    )
+  ) {
+    return undefined;
+  }
+  if (NON_RECIPIENT_NAME.test(first)) {
+    // Salvage “email to Ben” / “Mail Anna” — never “Email” alone.
+    const salvaged = h
+      .split(/\s+/)
+      .find(
+        (p) =>
+          !NON_RECIPIENT_NAME.test(p) &&
+          !/^(to|an|für|me|mir|mich|him|her|the|a|an)$/i.test(p),
+      );
+    return salvaged && !NON_RECIPIENT_NAME.test(salvaged) ? salvaged : undefined;
+  }
+  // Keep at most first+last name
+  h = h.split(/\s+/).slice(0, 2).join(" ").trim();
+  if (!h || NON_RECIPIENT_NAME.test(h)) return undefined;
+  return h;
 }
 
 /** Pull recipient + intent from a free-form compose utterance. */
@@ -288,34 +418,55 @@ export function parseComposeSlots(text: string): {
     return {};
   }
 
-  // "email/mail Markus about/wegen/zu <topic>"
-  const aboutMatch = t.match(
-    /\b(?:email|mail|e-mail|message|ping|schreib(?:e)?)\s+(?:to\s+|an\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?([a-zäöü][\wäöüß.\-]{1,40})\s+(?:about|wegen|zu)\s+(.+)$/i,
+  // Content clause: "that …" / "dass …" / "saying …" / "sagen, dass …"
+  const clauseMatch = t.match(
+    /\b(?:saying(?:\s+that)?|sagen,?\s*dass|that|dass)\s+(.+)$/i,
   );
 
-  // "send email to my manager, ask if…" / "Schreib eine E-Mail an meinen Manager und frag…"
-  // "write to my manager asking…" / "email my manager…" / "mail Markus: …"
-  const toMatch =
+  // "email/mail Markus about/wegen/zu <topic>" — never treat "an email" as recipient
+  const aboutMatch = t.match(
+    /\b(?:email|mail|e-mail|message|ping|schreib(?:e)?)\s+(?:to\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?([a-zäöü][\wäöüß.\-]{1,40})\s+(?:about|wegen|zu)\s+(.+)$/i,
+  );
+
+  // Name token allowing initials ("T. Berger") — do not stop at the initial's period.
+  const nameToken =
+    String.raw`((?:[A-Za-zÄÖÜäöü]\.\s*)?[A-Za-zÄÖÜäöü][\wäöüß\-]*(?:\s+(?:[A-Za-zÄÖÜäöü]\.\s*)?[A-Za-zÄÖÜäöü][\wäöüß\-]*)*)`;
+  const nameStop =
+    String.raw`(?=\s*[,:]|\s+(?:and|und|ask|frag|asking|ob|about|wegen|zu|that|dass|saying|sagen)\b|$|\.(?:\s|$))`;
+
+  // Recipient only from to/an/für <name>, email/mail/write to/schreib an <name>, or known alias.
+  const recipientMatch =
     aboutMatch ??
     t.match(
-      /\b(?:to|an|für)\s+(?:my\s+|mein(?:en|e|em)?\s+)?([^,.]+?)(?=\s*[,.:]|\s+(?:and|und|ask|frag|to ask|ob|about|wegen|zu|asking)\b|$)/i,
+      new RegExp(
+        String.raw`\b(?:write to|schreib(?:e)?\s+an)\s+(?:my\s+|mein(?:en|e|em)?\s+)?${nameToken}${nameStop}`,
+        "i",
+      ),
     ) ??
     t.match(
-      /\b(?:email|mail|e-mail|message|ping)\s+(?:to|an\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?([^,.]+?)(?=\s*[,.:]|\s+(?:and|und|ask|frag|asking|about|wegen|zu)\b|$)/i,
+      /\bschreib(?:e)?\s+(?:mein(?:en|e|em)?\s+)?([a-zäöü][\wäöüß.\-]{1,40})\s*[,:]?\s*(?:dass|that|und|and|ob)\b/i,
     ) ??
     t.match(
-      /\b(?:write to|schreib(?:e)?\s+an)\s+(?:my\s+|mein(?:en|e|em)?\s+)?([^,.]+?)(?=\s*[,.:]|\s+(?:and|und|ask|frag|asking|ob|about|wegen|zu)\b|$)/i,
+      /\b(?:email|mail|e-mail|message|ping)\s+(?:to\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?([a-zäöü][\wäöüß.\-]{1,40})\b/i,
+    ) ??
+    t.match(
+      new RegExp(
+        String.raw`\b(?:to|für)\s+(?:my\s+|mein(?:en|e|em)?\s+)?${nameToken}${nameStop}`,
+        "i",
+      ),
+    ) ??
+    // DE "an <name>" — never "an email/mail"
+    t.match(
+      new RegExp(
+        String.raw`\ban\s+(?!e-?mails?\b|mails?\b)(?:mein(?:en|e|em)?\s+)?${nameToken}${nameStop}`,
+        "i",
+      ),
     );
 
-  let recipientHint = aboutMatch?.[1]?.trim() ?? toMatch?.[1]?.trim();
-  if (recipientHint) {
-    recipientHint = recipientHint
-      .replace(/^(my|mein(?:en|e|em)?)\s+/i, "")
-      .replace(/\s+(manager|chef)$/i, "manager")
-      .replace(/[:]+$/g, "")
-      .trim();
-    if (/^manager$|^chef$/i.test(recipientHint)) recipientHint = "my manager";
-  }
+  let recipientHint = cleanRecipientHint(
+    aboutMatch?.[1]?.trim() ?? recipientMatch?.[1]?.trim(),
+  );
+
   if (!recipientHint && /\b(my manager|mein(?:en|em|e)? manager|mein chef)\b/i.test(lower)) {
     recipientHint = "my manager";
   }
@@ -330,7 +481,9 @@ export function parseComposeSlots(text: string): {
   }
 
   let intent: string | undefined;
-  if (aboutMatch?.[2]) {
+  if (clauseMatch?.[1]) {
+    intent = clauseMatch[1].replace(/[?.!]+$/, "").trim();
+  } else if (aboutMatch?.[2]) {
     intent = aboutMatch[2].replace(/[?.!]+$/, "").trim();
   }
   const askMatch = t.match(
@@ -344,18 +497,85 @@ export function parseComposeSlots(text: string): {
   } else if (!intent && recipientHint) {
     const after = t
       .replace(
-        /^[\s\S]*?\b(?:to|an|write to|email|mail|e-mail|message|ping)\s+(?:to\s+|an\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?[^,.:]+[.,:]?\s*/i,
+        /^[\s\S]*?\b(?:write to|schreib(?:e)?(?:\s+an)?|email|mail|e-mail|message|ping|to|für|an)\s+(?:to\s+|an\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?[^,.:]+[.,:]?\s*/i,
         "",
       )
       .replace(/^(and|und)\s+/i, "")
-      .replace(/^(about|wegen|zu)\s+/i, "")
+      .replace(/^(about|wegen|zu|that|dass|saying|sagen,?\s*dass)\s+/i, "")
+      .replace(/^(ask(?:ing)?|frag(?:e|en)?)\s+/i, "")
       .trim();
-    if (after.length > 3 && !/^(my manager|mein(?:en)? manager)$/i.test(after)) {
+    if (
+      after.length > 3 &&
+      !/^(my manager|mein(?:en)? manager)$/i.test(after) &&
+      !NON_RECIPIENT_NAME.test(after.split(/\s+/)[0] ?? "")
+    ) {
       intent = after.replace(/[?.!]+$/, "").trim();
     }
   }
 
   return { recipientHint, intent };
+}
+
+/** 3rd → 2nd person for the recipient (EN + DE verb agreement). */
+function secondPersonForRecipient(text: string, langDe: boolean): string {
+  let s = text;
+  if (langDe) {
+    s = s
+      .replace(/\ber\b/gi, "du")
+      .replace(/\bsie\b/gi, "du")
+      .replace(/\bihn\b/gi, "dich")
+      .replace(/\bihr\b/gi, "dir")
+      .replace(/\bsein(?:e|en|em|er)?\b/gi, "dein")
+      .replace(/\bhat\b/gi, "hast")
+      .replace(/\bist\b/gi, "bist")
+      .replace(/\bkann\b/gi, "kannst")
+      .replace(/\bwill\b/gi, "willst")
+      .replace(/\bmuss\b/gi, "musst")
+      .replace(/\bsoll\b/gi, "sollst")
+      .replace(/\bwird\b/gi, "wirst")
+      .replace(/\bhat\b/gi, "hast");
+  } else {
+    s = s
+      .replace(/\bhe\b/gi, "you")
+      .replace(/\bshe\b/gi, "you")
+      .replace(/\bhim\b/gi, "you")
+      .replace(/\bhis\b/gi, "your")
+      .replace(/\bher\b/gi, "your")
+      .replace(/\bthey\b/gi, "you")
+      .replace(/\btheir\b/gi, "your")
+      .replace(/\bhas\b/gi, "have")
+      .replace(/\bis\b/gi, "are")
+      .replace(/\bwas\b/gi, "were")
+      .replace(/\bdoes\b/gi, "do");
+  }
+  return s;
+}
+
+function isStatementIntent(intent: string): boolean {
+  const s = intent.trim();
+  return (
+    /^(i |ich |we |wir |can't|cannot|won't|don't|didn't)/i.test(s) ||
+    /\b(can't|cannot|won't|nicht)\b/i.test(s)
+  );
+}
+
+function isAboutTopicIntent(intent: string): boolean {
+  const s = intent
+    .trim()
+    .replace(/^(about|wegen|zu)\s+/i, "");
+  if (!s) return false;
+  if (/^(if|whether|ob|to |ask|frag|i |ich |he |she |er |sie |you |du |we |wir )/i.test(s)) {
+    return false;
+  }
+  if (isStatementIntent(s)) return false;
+  if (
+    /\b(can|could|will|would|has|have|had|hat|hast|kann|kannst|join|book|booked|arranged|send|schicken|make|attend)\b/i.test(
+      s,
+    )
+  ) {
+    return false;
+  }
+  return s.split(/\s+/).length <= 8;
 }
 
 function politeRewriteIntent(intent: string, langDe: boolean): string {
@@ -364,30 +584,43 @@ function politeRewriteIntent(intent: string, langDe: boolean): string {
     .replace(/^(ask(?:ing)?(?:\s+him|\s+her)?(?:\s+if|\s+whether)?\s+)/i, "")
     .replace(/^(frag(?:e|en)?(?:\s+ihn|\s+sie)?(?:\s*,?\s*ob)?\s+)/i, "")
     .replace(/^ob\s+/i, "")
-    .replace(/^(to\s+)/i, "")
+    .replace(/^(about|wegen|zu)\s+/i, "")
     .trim();
+
+  // Statement content clause — keep as the body sentence
+  if (isStatementIntent(s) || /^(i |ich )/i.test(s)) {
+    const stmt = secondPersonForRecipient(s, langDe).replace(/[?.!]+$/, "");
+    return `${stmt}.`;
+  }
+
+  // "to send me …" after ask her/him
+  if (/^to\s+[a-zäöü]/i.test(s)) {
+    const rest = secondPersonForRecipient(s.replace(/^to\s+/i, ""), langDe).replace(
+      /[?.!]+$/,
+      "",
+    );
+    return langDe ? `Könntest du bitte ${rest}?` : `Could you please ${rest}?`;
+  }
+
+  // About <noun topic>
+  if (isAboutTopicIntent(s)) {
+    const topic = s.replace(/[?.!]+$/, "").trim();
+    if (langDe) {
+      return `Ich wollte kurz wegen ${topic} nachfragen.`;
+    }
+    return `I wanted to check in about ${topic} — let me know what you think.`;
+  }
+
   // Recipient is the subject of the ask — swap third person → you / du
   if (langDe) {
-    s = s
-      .replace(/\ber\b/gi, "du")
-      .replace(/\bsie\b/gi, "du")
-      .replace(/\bihn\b/gi, "dich")
-      .replace(/\bihr\b/gi, "dir");
+    s = secondPersonForRecipient(s, true);
     if (!/[.?!]$/.test(s)) s = `${s}?`;
     return `Ich wollte dich freundlich fragen, ob ${s.replace(/\?$/, "")}.`;
   }
-  // Prefer a complete polite sentence
   if (/^(if|whether)\b/i.test(s)) {
     s = s.replace(/^(if|whether)\s+/i, "");
   }
-  s = s
-    .replace(/\bhe\b/gi, "you")
-    .replace(/\bshe\b/gi, "you")
-    .replace(/\bhim\b/gi, "you")
-    .replace(/\bhis\b/gi, "your")
-    .replace(/\bher\b/gi, "your")
-    .replace(/\bthey\b/gi, "you")
-    .replace(/\btheir\b/gi, "your");
+  s = secondPersonForRecipient(s, false);
   if (/^(you)\b/i.test(s)) {
     return `I wanted to kindly check whether ${s.replace(/[?.!]+$/, "")}.`;
   }
@@ -404,25 +637,39 @@ function subjectFromIntent(intent: string, langDe: boolean): string {
     .replace(/^(frag(?:e|en)?(?:\s+ihn|\s+sie)?(?:\s*,?\s*ob)?\s+)/i, "")
     .replace(/^ob\s+/i, "")
     .replace(/^nach\s+/i, "")
+    .replace(/^(about|wegen|zu)\s+/i, "")
     .replace(/^(if|whether)\s+/i, "")
-    .replace(/^(he|she|they|you|er|sie)\s+(can|could|will|would|hat|kann|könnte)\s+/i, "")
+    .replace(/^(to\s+)/i, "")
     .trim();
 
-  // DE full clause → noun phrase (“Der Vertrag schon unterschrieben ist” → “Vertrag unterschrieben?”)
+  // "I can't make the squad meeting on Thursday" → "Squad meeting on Thursday"
+  short = short
+    .replace(/^(i |we )?(can't|cannot|won't|don't|didn't)\s+(make|attend|join|come to)\s+(the\s+)?/i, "")
+    .replace(/^ich\s+.+\s+nicht\s+(zum|zur|zu dem|zu der)\s+/i, "")
+    .replace(/^ich\s+am\s+\w+\s+nicht\s+(zum|zur|zu dem|zu der)\s+/i, "")
+    .replace(/\s+kann$/i, "")
+    .trim();
+
+  // Strip leading pronouns (never “Er die Reiseunterlagen…”)
+  short = short
+    .replace(/^(he|she|they|you|er|sie|du)\s+/i, "")
+    .replace(/^(can|could|will|would|hat|hast|kann|kannst|könnte)\s+/i, "")
+    .trim();
+
+  // DE full clause → noun phrase (“die Reiseunterlagen hat” → “Reiseunterlagen?”)
   if (langDe) {
     short = short
       .replace(/^(der|die|das|den|dem|ein|eine|einen)\s+/i, "")
       .replace(/\s+(schon|bereits)\s+/i, " ")
-      .replace(/\s+ist\s*$/i, "")
-      .replace(/\s+wurde\s*$/i, "")
+      .replace(/\s+(hat|hast|ist|bist|kann|kannst|wurde|wird|wirst)\s*$/i, "")
       .trim();
     const words = short.split(/\s+/).filter(Boolean).slice(0, 4);
     short = words.join(" ");
     if (short && !/[?]$/.test(short)) short = `${short}?`;
   } else {
-    // Keep a tight noun phrase (≈ 3–6 words)
+    // Keep a tight noun phrase (≈ 3–6 words); keep “on Thursday” etc.
     const words = short
-      .replace(/\b(the|a|an)\b/gi, "")
+      .replace(/^(the|a|an)\s+/i, "")
       .split(/\s+/)
       .filter(Boolean)
       .slice(0, 6);
@@ -450,26 +697,49 @@ export function buildComposeBody(input: {
   const subject = subjectFromIntent(input.intent, input.langDe);
   if (input.baseBody?.trim()) {
     let body = input.baseBody.trim();
-    const tone = detectDraftTone(input.refineIntent);
-    const add = input.refineIntent?.match(
-      /\b(?:add that|füge hinzu|ergänze|mention)\s+(.+)$/i,
+    const refine = input.refineIntent ?? "";
+    const tone = detectDraftTone(refine);
+    const add = refine.match(
+      /\b(?:add that|füg(?:e)?\s+hinzu(?:,?\s*dass)?|füge hinzu|ergänze(?:\s*,?\s*dass)?|mention)\s+(.+)$/i,
     )?.[1];
     if (add) {
-      const line = input.langDe
-        ? `Außerdem: ${add.replace(/[?.!]+$/, "")}.`
-        : `Also: ${add.replace(/[?.!]+$/, "")}.`;
-      body = body.replace(/(\n(?:Kind regards|Viele Grüße),)/i, `\n${line}\n$1`);
-    } else if (tone === "concise" || /\b(short|shorter|kürzer)\b/i.test(input.refineIntent ?? "")) {
+      const converted = secondPersonForRecipient(add.replace(/[?.!]+$/, ""), input.langDe);
+      const line = input.langDe ? `Außerdem: ${converted}.` : `Also: ${converted}.`;
+      body = body.replace(
+        /(\n(?:Kind regards|Viele Grüße|Warmly|Best regards|Mit freundlichen Grüßen),)/i,
+        `\n${line}\n$1`,
+      );
+      if (!/\nAußerdem:|\nAlso:/i.test(body)) {
+        body = `${body}\n${line}`;
+      }
+    } else if (
+      tone === "friendly" ||
+      /\b(friendli|freundlicher|warmer|nicer)\b/i.test(refine)
+    ) {
+      body = body
+        .replace(/^Dear\b/i, "Hi")
+        .replace(/^Hallo\b/i, "Hi")
+        .replace(/^Sehr geehrte\/r\b/i, "Hi")
+        .replace(/\bI wanted to kindly check whether\b/gi, "Just wanted to check if")
+        .replace(/\bIch wollte dich freundlich fragen, ob\b/gi, "Kurze Frage —")
+        .replace(/\nKind regards,/i, "\nWarmly,")
+        .replace(/\nViele Grüße,/i, "\nLiebe Grüße,");
+    } else if (tone === "concise" || /\b(short|shorter|kürzer)\b/i.test(refine)) {
       body = body
         .replace(/\nI hope you are doing well!\n?/i, "\n")
         .replace(/\nIch hoffe, dir geht.?s gut!\n?/i, "\n")
         .replace(/\n{3,}/g, "\n\n")
         .replace(/(\n\n)\s+/g, "$1")
         .trim();
-    } else if (tone === "formal" || /\bformal\b/i.test(input.refineIntent ?? "")) {
+    } else if (
+      tone === "formal" ||
+      /\b(formal|förmlicher|offiziell)\b/i.test(refine)
+    ) {
       body = body
-        .replace(/^Dear /i, "Dear ")
-        .replace(/^Hallo /i, "Sehr geehrte/r ");
+        .replace(/^Hi\b/i, "Dear")
+        .replace(/^Hallo\b/i, "Sehr geehrte/r ")
+        .replace(/\nWarmly,/i, "\nKind regards,")
+        .replace(/\nLiebe Grüße,/i, "\nMit freundlichen Grüßen,");
     }
     return { subject, body: body.trim() };
   }
@@ -487,18 +757,30 @@ export function buildComposeBody(input: {
   };
 }
 
-function composeAskChips(langDe: boolean) {
-  return [
-    {
+function composeAskChips(
+  langDe: boolean,
+  opts?: { includeManager?: boolean; candidates?: ComposeRecipientHit[] },
+) {
+  const chips: { label: string; value: string }[] = [];
+  if (opts?.candidates?.length) {
+    for (const c of opts.candidates.slice(0, 3)) {
+      chips.push({
+        label: `${c.name} <${c.email}>`,
+        value: c.email,
+      });
+    }
+  } else if (opts?.includeManager !== false) {
+    chips.push({
       label: langDe ? "An meinen Manager…" : "To my manager…",
       // Partial only — never a canned full email request.
       value: langDe ? "an meinen Manager" : "to my manager",
-    },
-    {
-      label: langDe ? "Abbrechen" : "Cancel",
-      value: langDe ? "abbrechen" : "cancel",
-    },
-  ];
+    });
+  }
+  chips.push({
+    label: langDe ? "Abbrechen" : "Cancel",
+    value: langDe ? "abbrechen" : "cancel",
+  });
+  return chips;
 }
 
 export function runComposeEmail(
@@ -595,15 +877,9 @@ export function runComposeEmail(
   }
 
   // Refine existing unsent draft only — never for a bare / new compose phrasing.
-  if (
-    !bare &&
-    !wantsComposeEmail(userText) &&
-    prev?.body &&
-    prev.to &&
-    (isDraftRefineRequest(userText) || /\b(add that|füge|ergänz)\b/i.test(userText))
-  ) {
+  if (!bare && !wantsComposeEmail(userText) && prev?.body && isComposeRefineRequest(userText)) {
     const built = buildComposeBody({
-      toName: prev.toName ?? firstName(prev.to),
+      toName: prev.toName ?? firstName(prev.to ?? "there"),
       intent: prev.intent ?? "follow-up",
       langDe,
       signOff,
@@ -635,10 +911,11 @@ export function runComposeEmail(
   // Slots from this utterance (+ router to/intent only); never router body/subject.
   const utteranceHint = bare ? undefined : parsed.recipientHint || args?.to;
   const utteranceIntent = bare ? undefined : parsed.intent || args?.intent;
-  const utteranceResolved = resolveComposeRecipient(utteranceHint, ctx);
+  const utteranceCandidates = findComposeRecipients(utteranceHint, ctx);
+  const utteranceResolved = utteranceCandidates[0] ?? null;
 
   const hadPendingAsk = Boolean(openPrev) && !openPrev?.body;
-  const utteranceGaveNothing = !utteranceResolved && !utteranceIntent?.trim();
+  const utteranceGaveNothing = !utteranceResolved && !utteranceIntent?.trim() && !utteranceHint;
 
   // Unclear fill while compose is pending — never repeat the same who/what line.
   if (hadPendingAsk && !bare && utteranceGaveNothing) {
@@ -653,18 +930,21 @@ export function runComposeEmail(
       toName: openPrev?.toName,
       intent: openPrev?.intent,
     };
+    const chips = composeAskChips(langDe, {
+      includeManager: !pending.to && !pending.recipientHint,
+    });
     return {
       message: {
         role: "assistant",
         text: recovery,
-        clarifyOptions: composeAskChips(langDe),
+        clarifyOptions: chips,
       },
       actionCards: [],
       toolUsed: "compose_email",
       composeDraft: pending,
       pendingClarification: {
         question: recovery,
-        options: composeAskChips(langDe),
+        options: chips,
         forTool: "compose_email",
         missingSlot: "to",
         utterance: userText,
@@ -678,7 +958,9 @@ export function runComposeEmail(
     : utteranceHint || openPrev?.recipientHint || openPrev?.to;
   let intent = freshStart ? utteranceIntent : utteranceIntent || openPrev?.intent;
 
-  let resolved = resolveComposeRecipient(recipientHint, ctx) ?? utteranceResolved;
+  let candidates = findComposeRecipients(recipientHint, ctx);
+  if (!candidates.length && utteranceCandidates.length) candidates = utteranceCandidates;
+  let resolved = candidates[0] ?? utteranceResolved;
   // Bare email address while pending unknown recipient → finish
   const emailOnly = userText.trim().match(/^([^\s@]+@[^\s@]+\.[^\s@]+)$/);
   if (!resolved && emailOnly && openPrev && !openPrev.to && (openPrev.intent || intent)) {
@@ -686,11 +968,49 @@ export function runComposeEmail(
       email: emailOnly[1]!,
       name: firstName(emailOnly[1]!.split("@")[0] ?? emailOnly[1]!),
     };
+    candidates = [resolved];
     recipientHint = resolved.email;
     intent = intent || openPrev.intent;
   }
+  if (openPrev?.to && !utteranceHint && !freshStart) {
+    resolved = {
+      email: openPrev.to,
+      name: openPrev.toName ?? firstName(openPrev.to),
+    };
+    candidates = [resolved];
+    recipientHint = openPrev.to;
+  }
   if (resolved) {
     recipientHint = resolved.email;
+  }
+
+  // Several contact matches → ask with chips
+  if (candidates.length > 1 && intent?.trim() && !openPrev?.to) {
+    const question = langDe
+      ? `Wen meinst du mit ${firstName(utteranceHint || recipientHint || "")}?`
+      : `Which ${firstName(utteranceHint || recipientHint || "")} should I email?`;
+    const chips = composeAskChips(langDe, { includeManager: false, candidates });
+    const pending: ComposeDraft = {
+      recipientHint: utteranceHint || recipientHint,
+      intent,
+    };
+    return {
+      message: {
+        role: "assistant",
+        text: question,
+        clarifyOptions: chips,
+      },
+      actionCards: [],
+      toolUsed: "compose_email",
+      composeDraft: pending,
+      pendingClarification: {
+        question,
+        options: chips,
+        forTool: "compose_email",
+        missingSlot: "to",
+        utterance: userText,
+      },
+    };
   }
 
   if (!resolved || !intent?.trim()) {
@@ -702,7 +1022,8 @@ export function runComposeEmail(
       !resolved &&
       recipientHint &&
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientHint) &&
-      !/\b(my manager|manager|chef)\b/i.test(recipientHint)
+      !/\b(my manager|manager|chef)\b/i.test(recipientHint) &&
+      !NON_RECIPIENT_NAME.test(recipientHint)
         ? firstName(recipientHint)
         : undefined;
     if (resolved && !intent?.trim()) {
@@ -713,6 +1034,9 @@ export function runComposeEmail(
       missingSlot = "to";
     } else if (!resolved && intent?.trim()) {
       question = langDe ? ASK_WHO_DE : ASK_WHO_EN;
+      missingSlot = "to";
+    } else if (unknownName) {
+      question = langDe ? ASK_EMAIL_DE(unknownName) : ASK_EMAIL_EN(unknownName);
       missingSlot = "to";
     } else {
       question = langDe ? WHO_WHAT_DE : WHO_WHAT_EN;
@@ -728,18 +1052,21 @@ export function runComposeEmail(
           toName: resolved?.name,
           intent: intent || undefined,
         };
+    const chips = composeAskChips(langDe, {
+      includeManager: !pending.to && !unknownName,
+    });
     return {
       message: {
         role: "assistant",
         text: question,
-        clarifyOptions: composeAskChips(langDe),
+        clarifyOptions: chips,
       },
       actionCards: [],
       toolUsed: "compose_email",
       composeDraft: pending,
       pendingClarification: {
         question,
-        options: composeAskChips(langDe),
+        options: chips,
         forTool: "compose_email",
         missingSlot,
         utterance: userText,

@@ -23,6 +23,13 @@ export const SetReminderArgs = z.object({
   when: z.string().min(1),
 });
 
+export const ListRemindersArgs = z.object({});
+
+export const CancelReminderArgs = z.object({
+  query: z.string().optional(),
+  reminderId: z.string().optional(),
+});
+
 export const SearchEmailArgs = z.object({
   query: z.string().min(1),
 });
@@ -48,6 +55,7 @@ export const ReadEmailArgs = z.object({
 });
 
 export const DailyBriefingArgs = z.object({
+  mode: z.string().optional(),
   date: z.string().optional(),
 });
 
@@ -136,6 +144,8 @@ export const TOOL_ZOD: Record<ToolName, z.ZodTypeAny> = {
   move_meeting: MoveMeetingArgs,
   edit_event: EditEventArgs,
   set_reminder: SetReminderArgs,
+  list_reminders: ListRemindersArgs,
+  cancel_reminder: CancelReminderArgs,
   check_attendee_availability: CheckAttendeeAvailabilityArgs,
   search_email: SearchEmailArgs,
   draft_reply: DraftReplyArgs,
@@ -155,6 +165,8 @@ export const TOOL_ZOD: Record<ToolName, z.ZodTypeAny> = {
 export type FindFreeSlotsArgsT = z.infer<typeof FindFreeSlotsArgs>;
 export type CreateMeetingArgsT = z.infer<typeof CreateMeetingArgs>;
 export type SetReminderArgsT = z.infer<typeof SetReminderArgs>;
+export type ListRemindersArgsT = z.infer<typeof ListRemindersArgs>;
+export type CancelReminderArgsT = z.infer<typeof CancelReminderArgs>;
 export type SearchEmailArgsT = z.infer<typeof SearchEmailArgs>;
 export type DraftReplyArgsT = z.infer<typeof DraftReplyArgs>;
 export type ComposeEmailArgsT = z.infer<typeof ComposeEmailArgs>;

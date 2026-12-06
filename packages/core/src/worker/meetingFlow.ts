@@ -76,6 +76,8 @@ export interface MeetingDraft {
   offeredSlots?: string[];
   /** Daypart from the booking utterance (afternoon = 12–18, …). */
   partOfDay?: "morning" | "afternoon" | "evening";
+  /** Sticky earliest HH:MM from “other time” / after-N refine. */
+  earliest?: string;
   askedSteps: string[];
   /** Sticky flow language from the turn that started the draft. */
   lang?: "de" | "en";
@@ -93,6 +95,8 @@ export interface MeetingDraft {
   changeField?: MeetingChangeField;
   /** Values before a summary-step edit (for "keep previous"). */
   editBackup?: { durationMinutes?: number; start?: string; date?: string };
+  /** Rotate ask wording when the user sends filler (ok / thanks / …). */
+  askVariant?: number;
 }
 
 export type MeetingFlowResult = AssistantTurnResult & {
@@ -173,10 +177,18 @@ export function isMeetingTopicSwitch(text: string): boolean {
   // Multi-intent yields even when the text also looks like a booking cue.
   if (isMeetingMultiIntentYield(t)) return true;
   if (isMeetingBookingIntent(t)) return false;
+  // Compose / mail phrasing parks the meeting draft.
   if (
     /\b(write an email|write a mail|e-mail schreiben|compose (an? )?e-?mail|send email to|schreib(?:e)? (eine? )?e-?mail)\b/i.test(
       t,
-    )
+    ) ||
+    /\b(send\s+(a\s+)?(message|email|mail|e-?mail)\s+to|write\s+to|email\s+to|mail\s+to)\b/i.test(
+      t,
+    ) ||
+    /\b(schreib(?:e)?\s+an|mail\s+an|schick(?:e)?\s+(?:eine?\s+)?(?:e-?mail|mail)\s+an)\b/i.test(
+      t,
+    ) ||
+    /\b(email|mail|message|ping)\s+[a-zäöü]/i.test(t)
   ) {
     return true;
   }
@@ -211,6 +223,61 @@ export function isMeetingTopicSwitch(text: string): boolean {
   }
   if (/\b(remind me|erinnere)\b/i.test(t)) return true;
   return false;
+}
+
+/** Filler that must never be stored as a slot answer. */
+export function isMeetingFiller(text: string): boolean {
+  return /^(ok|okay|okey|thanks|thx|ok thanks|okay thanks|cheers|perfekt|passt|danke|super|top|alles klar|👍|👌|✅)[.!]*$/i.test(
+    text.trim(),
+  );
+}
+
+/** Confirm / book-it words that skip optional title/agenda → summary. */
+export function isMeetingConfirmSkip(text: string): boolean {
+  return /^(yes|yep|yeah|y|ja|jo|book it|yes,?\s*book it|confirm|bestätigen|bestaetigen|passt so|buchen|buch(?:e)?(?:\s+(?:es|das))?|nimm(?:\s+das)?|take it)[.!]*$/i.test(
+    text.trim(),
+  );
+}
+
+/** After rejecting a create_event card — rebook with a new day/daypart. */
+export function isMeetingRebookAsk(text: string): boolean {
+  const t = normalizeIntentText(text);
+  if (!t) return false;
+  const hasDay =
+    /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|today|tomorrow|heute|morgen)\b/i.test(
+      t,
+    ) ||
+    /\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)(?:vormittag|nachmittag|abend)\b/i.test(
+      t,
+    );
+  const hasPart =
+    /\b(morning|afternoon|evening|vormittag|nachmittag|abend)\b/i.test(t) ||
+    /\b(?:montag|dienstag|mittwoch|donnerstag|freitag)(?:vormittag|nachmittag|abend)\b/i.test(t);
+  const hasRebookCue =
+    /\b(try|instead|rather|lieber|stattdessen|nochmal|anders|alternative)\b/i.test(t);
+  return hasRebookCue && (hasDay || hasPart);
+}
+
+/** Seed a collecting draft from a rejected / unapproved create_event. */
+export function meetingDraftFromLastCreated(
+  created: {
+    title: string;
+    durationMinutes: number;
+    attendees: MeetingDraftAttendee[];
+    date?: string;
+  },
+  lang?: "de" | "en",
+): MeetingDraft {
+  return emptyDraft({
+    title: created.title,
+    durationMinutes: created.durationMinutes || DEFAULT_DURATION,
+    attendees: [...(created.attendees ?? [])],
+    blockForSelf: !(created.attendees?.length),
+    askedSteps: ["title", "who", "agenda"],
+    lang,
+    status: "collecting",
+    step: "date",
+  });
 }
 
 function de(text: string): boolean {
@@ -511,6 +578,9 @@ function extractFromUtterance(
     /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\b/i.test(
       lower,
     ) ||
+    /\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)(?:vormittag|nachmittag|abend)\b/i.test(
+      lower,
+    ) ||
     /\b\d{1,2}\.\s*(jan|feb|mär|mar|apr|mai|may|jun|jul|aug|sep|okt|oct|nov|dez|dec)/i.test(lower) ||
     /\b\d{4}-\d{2}-\d{2}\b/.test(lower);
 
@@ -602,17 +672,24 @@ export function parseSlotConstraint(
   const lower = normalizeIntentText(text);
   const out: SlotSearchConstraint = {};
 
-  if (/\b(morning|vormittag)\b/i.test(lower)) {
+  if (
+    /\b(morning|vormittag)\b/i.test(lower) ||
+    /\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)vormittag\b/i.test(lower)
+  ) {
     out.partOfDay = "morning";
     out.earliest = "08:00";
     out.latest = "12:00";
   } else if (
-    /\b(afternoon|nachmittag|after lunch|arvo|nachmittags)\b/i.test(lower)
+    /\b(afternoon|nachmittag|after lunch|arvo|nachmittags)\b/i.test(lower) ||
+    /\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)nachmittag\b/i.test(lower)
   ) {
     out.partOfDay = "afternoon";
     out.earliest = "12:00";
     out.latest = "18:00";
-  } else if (/\b(evening|abend|abends)\b/i.test(lower)) {
+  } else if (
+    /\b(evening|abend|abends)\b/i.test(lower) ||
+    /\b(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)abend\b/i.test(lower)
+  ) {
     out.partOfDay = "evening";
     out.earliest = "18:00";
     out.latest = "21:00";
@@ -1388,7 +1465,14 @@ function advance(
   const step = nextMissingStep(draft);
   if (step === "date") return askDate(draft, langDe);
   if (step === "time") {
-    return askTime(draft, ctx, now, langDe, constraintFromPartOfDay(draft.partOfDay));
+    const pod = constraintFromPartOfDay(draft.partOfDay);
+    const constraint: SlotSearchConstraint | undefined = pod || draft.earliest
+      ? {
+          ...pod,
+          ...(draft.earliest ? { earliest: draft.earliest } : {}),
+        }
+      : undefined;
+    return askTime(draft, ctx, now, langDe, constraint);
   }
   if (step === "conflict") {
     const ev = ctx.events.find((e) => e.sourceEventId === draft.conflictEventId);
@@ -1427,9 +1511,16 @@ function mergeExtracted(draft: MeetingDraft, extracted: Partial<MeetingDraft>): 
     attendees: [...(draft.attendees ?? [])],
   };
   if (extracted.date) next.date = extracted.date;
-  if (extracted.partOfDay) next.partOfDay = extracted.partOfDay;
+  if (extracted.partOfDay) {
+    next.partOfDay = extracted.partOfDay;
+    if (!next.earliest) {
+      const pod = constraintFromPartOfDay(extracted.partOfDay);
+      if (pod?.earliest) next.earliest = pod.earliest;
+    }
+  }
   if (extracted.start) next.start = extracted.start;
   if (extracted.durationMinutes != null) next.durationMinutes = extracted.durationMinutes;
+  if (extracted.earliest) next.earliest = extracted.earliest;
   if (extracted.blockForSelf) {
     next.blockForSelf = true;
     next.attendees = [];
@@ -1477,8 +1568,10 @@ function pickOfferedSlotOrdinal(
 ): string | undefined {
   if (!offered?.length) return undefined;
   const lower = text.trim().toLowerCase();
+  // Never treat filler (ok / thanks) as “first slot”.
+  if (isMeetingFiller(lower)) return undefined;
   if (
-    /^(yes|ja|ok|okay|book it|buch(?:e)?(?:\s+(?:es|das))?|nimm(?:\s+die)?\s+erste|take(?:\s+the)?\s+first)[.!?]*$/i.test(
+    /^(yes|ja|book it|buch(?:e)?(?:\s+(?:es|das))?|nimm(?:\s+die)?\s+erste|take(?:\s+the)?\s+first)[.!?]*$/i.test(
       lower,
     ) ||
     /^(the\s+)?first(\s+one)?[.!?]*$/i.test(lower) ||
@@ -1508,6 +1601,143 @@ function pickOfferedSlotOrdinal(
 
 const AGENDA_SKIP_RE =
   /^(skip|überspringen|no|nein|confirm|bestätigen|passt|weiter|ok|okay|yes|ja)[.!?]*$/i;
+
+function fillerAck(langDe: boolean, variant: number): string {
+  const en = ["No rush — ", "Sure — ", "All good — ", "Got it — "];
+  const de = ["Alles gut — ", "Klar — ", "Passt — ", "Alles klar — "];
+  const pool = langDe ? de : en;
+  return pool[variant % pool.length]!;
+}
+
+/** Re-ask the current step with rotated wording (never store filler). */
+function reaskAfterFiller(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+  now: Date,
+  langDe: boolean,
+): MeetingFlowResult {
+  const variant = (draft.askVariant ?? 0) + 1;
+  const next: MeetingDraft = { ...draft, askVariant: variant };
+  const ack = fillerAck(langDe, variant);
+  const step = draft.step;
+
+  if (step === "time" && draft.date) {
+    const base = askTime(
+      next,
+      ctx,
+      now,
+      langDe,
+      constraintFromPartOfDay(draft.partOfDay) ??
+        (draft.earliest ? { earliest: draft.earliest, partOfDay: draft.partOfDay } : undefined),
+    );
+    const slots = (base.meetingDraft?.offeredSlots ?? draft.offeredSlots ?? []).slice(0, 3);
+    const slotBit = slots.length ? ` ${slots.join(" · ")}` : "";
+    const ask =
+      variant % 2 === 0
+        ? langDe
+          ? `Welche Zeit passt dir?${slotBit}`
+          : `Which time works?${slotBit}`
+        : langDe
+          ? `Wann soll's sein?${slotBit}`
+          : `No rush — which time works?${slotBit}`;
+    return {
+      ...base,
+      meetingDraft: { ...(base.meetingDraft ?? next), askVariant: variant },
+      message: {
+        ...base.message,
+        text: `${ack}${ask}`.replace(/\s+/g, " ").trim(),
+      },
+    };
+  }
+  if (step === "title") {
+    const base = askSubject(next, ctx, langDe);
+    const ask =
+      variant % 2 === 0
+        ? langDe
+          ? "Wie soll der Termin heißen?"
+          : "What should we call it?"
+        : langDe
+          ? "Worum geht’s in dem Meeting?"
+          : "What's the meeting about?";
+    return {
+      ...base,
+      meetingDraft: { ...(base.meetingDraft ?? next), askVariant: variant },
+      message: { ...base.message, text: `${ack}${ask}` },
+    };
+  }
+  if (step === "agenda") {
+    const base = askAgenda(next, langDe);
+    const ask =
+      variant % 2 === 0
+        ? langDe
+          ? "Noch Notizen zur Agenda — oder überspringen?"
+          : "Any notes for the agenda, or skip?"
+        : langDe
+          ? "Agenda oder Notizen? Du kannst überspringen."
+          : "Any agenda or notes? You can skip.";
+    return {
+      ...base,
+      meetingDraft: { ...(base.meetingDraft ?? next), askVariant: variant },
+      message: { ...base.message, text: `${ack}${ask}` },
+    };
+  }
+  if (step === "date") {
+    const base = askDate(next, langDe);
+    const ask =
+      variant % 2 === 0
+        ? langDe
+          ? "An welchem Tag?"
+          : "Which day works?"
+        : langDe
+          ? "Für welchen Tag?"
+          : "For which day?";
+    return {
+      ...base,
+      meetingDraft: { ...(base.meetingDraft ?? next), askVariant: variant },
+      message: { ...base.message, text: `${ack}${ask}` },
+    };
+  }
+  if (step === "who") {
+    const base = askWho(next, ctx, langDe);
+    const ask =
+      variant % 2 === 0
+        ? langDe
+          ? "Mit wem soll ich planen?"
+          : "Who should I invite?"
+        : langDe
+          ? "Mit wem?"
+          : "With whom?";
+    return {
+      ...base,
+      meetingDraft: { ...(base.meetingDraft ?? next), askVariant: variant },
+      message: { ...base.message, text: `${ack}${ask}` },
+    };
+  }
+  const base = advance(next, ctx, now, langDe);
+  return {
+    ...base,
+    message: {
+      ...base.message,
+      text: `${ack}${base.message.text}`,
+    },
+  };
+}
+
+function skipToSummary(
+  draft: MeetingDraft,
+  langDe: boolean,
+  now: Date,
+  tz: string,
+): MeetingFlowResult {
+  const next: MeetingDraft = {
+    ...draft,
+    title: draft.title?.trim() || (langDe ? "Meeting" : "Meeting"),
+    status: "summary",
+    step: "summary",
+    askedSteps: [...new Set([...draft.askedSteps, "title", "agenda", "who"])],
+  };
+  return buildSummary(next, langDe, now, tz);
+}
 
 function askDateWithAck(
   draft: MeetingDraft,
@@ -1722,6 +1952,20 @@ function relabelEditClash(
   };
 }
 
+/** Re-ask the current step after restoring a parked draft. */
+export function resumeMeetingDraft(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+): MeetingFlowResult {
+  const now = ctx.now ?? new Date();
+  const langDe = draft.lang === "de";
+  const next = { ...draft, attendees: [...(draft.attendees ?? [])] };
+  if (next.status === "summary" || next.step === "summary") {
+    return buildSummary(next, langDe, now, ctx.timeZone ?? DEFAULT_TZ);
+  }
+  return advance(next, ctx, now, langDe);
+}
+
 /** Start or continue the guided meeting flow. */
 export function runMeetingFlow(
   userText: string,
@@ -1760,6 +2004,32 @@ export function runMeetingFlow(
     return result;
   }
 
+  // Rejected create_event → “try Friday morning” keeps title/attendee/duration.
+  if (
+    existing?.status === "confirmed" &&
+    isMeetingRebookAsk(text) &&
+    !isBareMeetingPrompt(text)
+  ) {
+    const extracted = extractFromUtterance(text, now, tz, ctx);
+    const seeded = emptyDraft({
+      title: existing.title,
+      attendees: [...(existing.attendees ?? [])],
+      durationMinutes: existing.durationMinutes ?? DEFAULT_DURATION,
+      blockForSelf: existing.blockForSelf,
+      agenda: existing.agenda,
+      videoLink: existing.videoLink,
+      location: existing.location,
+      lang: existing.lang ?? (langDe ? "de" : "en"),
+      askedSteps: ["title", "who", "agenda"],
+      date: extracted.date,
+      partOfDay: extracted.partOfDay,
+      earliest: extracted.partOfDay === "morning" ? "08:00" : extracted.partOfDay === "afternoon" ? "12:00" : undefined,
+    });
+    const result = advance(seeded, ctx, now, langDe);
+    stampLog(text, result, result.meetingDraft);
+    return result;
+  }
+
   let draft: MeetingDraft =
     !restartFresh && existing && (existing.status === "collecting" || existing.status === "summary")
       ? { ...existing, attendees: [...(existing.attendees ?? [])] }
@@ -1778,12 +2048,14 @@ export function runMeetingFlow(
         date = localDateInTz(now, tz);
       }
     }
+    const podEarliest = constraintFromPartOfDay(extracted.partOfDay)?.earliest;
     draft = emptyDraft({
       ...extracted,
       date,
       attendees: extracted.attendees ?? [],
       durationMinutes: extracted.durationMinutes ?? DEFAULT_DURATION,
       partOfDay: extracted.partOfDay,
+      earliest: extracted.earliest ?? podEarliest,
       offeredSlots: undefined,
       lang: langDe ? "de" : "en",
     });
@@ -1799,6 +2071,29 @@ export function runMeetingFlow(
     draft.lang = langDe ? "de" : "en";
     // Answer to current step
     const step = draft.step;
+
+    // Filler at any collecting step → short ack + rephrased question; never store.
+    if (
+      isMeetingFiller(text) &&
+      (draft.status === "collecting" || draft.status === "summary") &&
+      step !== "summary" &&
+      step !== "change" &&
+      step !== "conflict"
+    ) {
+      const result = reaskAfterFiller(draft, ctx, now, langDe);
+      stampLog(text, result, result.meetingDraft);
+      return result;
+    }
+
+    // Confirm words at title / agenda → skip to summary (no agenda stored).
+    if (
+      (step === "title" || step === "agenda") &&
+      isMeetingConfirmSkip(text)
+    ) {
+      const result = skipToSummary(draft, langDe, now, tz);
+      stampLog(text, result, result.meetingDraft);
+      return result;
+    }
 
     if (step === "summary") {
       if (/^(confirm|yes|ok|okay|bestätigen|passt|ja)[.!?]*$/i.test(lower) || lower === "confirm") {
@@ -2139,11 +2434,23 @@ export function runMeetingFlow(
         if (dayOrPartChanged || durationChanged) {
           draft.start = undefined;
           if (extracted.partOfDay) draft.partOfDay = extracted.partOfDay;
-          const constraint =
-            constraintFromPartOfDay(draft.partOfDay) ??
-            parseSlotConstraint(text, draft.offeredSlots);
-          if (extracted.partOfDay && constraint) constraint.partOfDay = extracted.partOfDay;
-          const result = askTime(draft, ctx, now, langDe, constraint);
+          const constraint: SlotSearchConstraint = {
+            ...(constraintFromPartOfDay(draft.partOfDay) ?? {}),
+            ...(draft.earliest ? { earliest: draft.earliest } : {}),
+            ...parseSlotConstraint(text, draft.offeredSlots),
+          };
+          if (extracted.partOfDay) constraint.partOfDay = extracted.partOfDay;
+          // Keep sticky earliest from prior “other time” / afternoon refine.
+          if (draft.earliest && (!constraint.earliest || constraint.earliest < draft.earliest)) {
+            constraint.earliest = draft.earliest;
+          }
+          if (constraint.earliest) draft.earliest = constraint.earliest;
+          const ack = durationChanged
+            ? langDe
+              ? `Alles klar, ${formatDurationLabel(draft.durationMinutes ?? DEFAULT_DURATION)} — `
+              : `Got it, ${formatDurationLabel(draft.durationMinutes ?? DEFAULT_DURATION)} — `
+            : ackTakenBits(extracted, langDe);
+          const result = askTimeWithAck(draft, ctx, now, langDe, ack, constraint);
           stampLog(text, result, result.meetingDraft);
           return result;
         }
@@ -2174,6 +2481,20 @@ export function runMeetingFlow(
             }
           }
           if (constraint.partOfDay) draft.partOfDay = constraint.partOfDay;
+          if (constraint.earliest) draft.earliest = constraint.earliest;
+          // Preserve daypart window when only excluding prior slots.
+          if (!constraint.partOfDay && draft.partOfDay) {
+            const pod = constraintFromPartOfDay(draft.partOfDay);
+            if (pod) {
+              constraint.partOfDay = pod.partOfDay;
+              if (!constraint.latest) constraint.latest = pod.latest;
+              if (draft.earliest && (!constraint.earliest || constraint.earliest < draft.earliest)) {
+                constraint.earliest = draft.earliest;
+              } else if (!constraint.earliest && pod.earliest) {
+                constraint.earliest = pod.earliest;
+              }
+            }
+          }
           const result = askTime(draft, ctx, now, langDe, constraint);
           stampLog(text, result, result.meetingDraft);
           return result;

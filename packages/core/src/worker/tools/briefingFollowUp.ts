@@ -224,11 +224,17 @@ export function isBriefingDayFollowUp(userText: string): boolean {
   const dateArg = parseBriefingDateArg(text);
   if (!dateArg) return false;
 
-  // Explicit continuation phrasing only — not every message that contains a date.
+  // Explicit continuation phrasing — plus bare day after a briefing ("tomorrow?", "Mittwoch?")
   return (
-    /^(and|also|what about|how about|same for|same on|und|auch|was ist mit|wie sieht)\b/.test(
+    /^(and|also|what about|how about|same for|same on|und|auch|was ist mit|wie sieht|was ist mit)\b/.test(
       text,
-    ) || /^(for|on|am|für)\b/.test(text)
+    ) ||
+    /^(for|on|am|für)\b/.test(text) ||
+    /^(tomorrow|today|tonight|morgen|heute|übermorgen|uebermorgen)[?.!]*$/i.test(text) ||
+    new RegExp(
+      `^(and |und )?(${"monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag"})[?.!]*$`,
+      "i",
+    ).test(text)
   );
 }
 

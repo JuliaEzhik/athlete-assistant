@@ -88,6 +88,8 @@ export interface AssistantTurnResult {
   };
   /** Guided meeting-booking draft to persist on conversation state. */
   meetingDraft?: import("./meetingFlow.ts").MeetingDraft | null;
+  /** Parked meeting draft while composing (“Back to the meeting”). */
+  parkedMeetingDraft?: import("./meetingFlow.ts").MeetingDraft | null;
   /** Meeting she just created — follow-ups like “make it 1 hour” refer to this. */
   lastCreatedEvent?: import("./editEvent.ts").LastCreatedEvent | null;
   /** Event she just referred to / briefed — persist via nextConversationState. */
@@ -98,4 +100,6 @@ export interface AssistantTurnResult {
   composeDraft?: import("./composeEmail.ts").ComposeDraft | null;
   /** Last approved outgoing compose — only for explicit reuse. */
   lastSentEmail?: import("./composeEmail.ts").LastSentEmail | null;
+  /** Reminder list updates from list/cancel/set handlers. */
+  reminders?: Array<{ id: string; text: string; when: string }> | null;
 }

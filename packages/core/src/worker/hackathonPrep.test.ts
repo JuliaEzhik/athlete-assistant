@@ -30,7 +30,8 @@ describe("chip swap + conflicts (#compose / compact / local)", () => {
     const multi = detectMultiDelegate(
       "Find a free slot tomorrow afternoon and draft an invite",
     );
-    expect(multi?.map((m) => m.tool).sort()).toEqual(["draft_reply", "find_free_slots"].sort());
+    // Invite drafts stay on Scheduler (slots → create_event), not Mail draft_reply.
+    expect(multi?.map((m) => m.tool)).toEqual(["find_free_slots"]);
 
     const meeting = regexRouteIntent("Set a meeting with my manager Tuesday afternoon");
     expect(["create_meeting", "find_free_slots", "ask_clarification"]).toContain(meeting.tool);

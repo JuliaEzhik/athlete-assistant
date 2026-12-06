@@ -102,7 +102,10 @@ describe("improve from testing §§7,9,10,11", () => {
   it("40 unknown Ben then email", () => {
     const c = ctx();
     const first = runAssistantTurnSync("email Ben about dinner on Friday", c);
-    expect(first.message.text).toMatch(/don't have a contact|keinen Kontakt/i);
+    expect(first.message.text).toMatch(
+      /don't have an address for Ben|keine Adresse für Ben|don't have a contact|keinen Kontakt/i,
+    );
+    expect(first.message.text).toMatch(/their email|die E-Mail/i);
     expect(first.actionCards.length).toBe(0);
     const focus = nextConversationState(undefined, first, "email Ben about dinner on Friday");
     const second = runAssistantTurnSync("ben@example.com", c, { focus });

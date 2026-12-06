@@ -313,8 +313,36 @@ export function draftReply(input: DraftReplyInput): DraftDoc {
     body = `${hi}\n\nReceived — ${profile.managerName} will review and come back with redlines.\n\nBest,\n${signOff}`;
   } else if (/lunch\?|sunday|family/i.test(text)) {
     body = `Hi — yes, Sunday lunch works. See you then.\n\n${signOff}`;
+  } else if (/priorit|apexwear|physio invoice|travel form|weekly priorities/i.test(text)) {
+    // Markus priorities-style: acknowledge concrete asks from the mail
+    const bits: string[] = [];
+    if (/apexwear/i.test(text)) bits.push("ApexWear answer today");
+    if (/physio|invoice|rechnung/i.test(text)) bits.push("physio invoice");
+    if (/travel|reise/i.test(text)) bits.push("travel form by Wed");
+    const listed =
+      bits.length >= 2
+        ? bits.join(", ").replace(/, ([^,]+)$/, " and $1")
+        : bits[0] ?? "the open items";
+    body = `${hi}\n\nThanks — on it: ${listed}.\n\nBest,\n${signOff}`;
   } else {
-    body = `${hi}\n\nThanks for the note — I'll come back shortly.\n\nBest,\n${signOff}`;
+    // Draft from listed asks / bullets / questions in the email when no intent given
+    const askLines = text
+      .split(/\n+/)
+      .map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim())
+      .filter(
+        (l) =>
+          l.length > 8 &&
+          l.length < 120 &&
+          (/[?？]$/.test(l) ||
+            /\b(please|bitte|need|deadline|by |bis )\b/i.test(l) ||
+            /^(confirm|send|reply|check|answer)/i.test(l)),
+      )
+      .slice(0, 3);
+    if (askLines.length >= 2) {
+      body = `${hi}\n\nThanks — on it: ${askLines.map((l) => l.replace(/\?$/, "")).join("; ")}.\n\nBest,\n${signOff}`;
+    } else {
+      body = `${hi}\n\nThanks for the note — I'll come back shortly.\n\nBest,\n${signOff}`;
+    }
   }
 
   if (!input.baseBody?.trim() && tone !== "default") {

@@ -43,6 +43,7 @@ import {
   type IntentLlm,
   type IntentToolCall,
 } from "./tools/intentRouter.ts";
+import { isDraftRefineRequest } from "./draftReply.ts";
 import {
   briefingDateFromText,
   isSlotDurationAsk,
@@ -64,6 +65,10 @@ function eventHintsForRoute(ctx: { events?: Array<{ title: string; attendees?: s
 }
 import {
   isMeetingBookingIntent,
+  isMeetingRebookAsk,
+  isMeetingTopicSwitch,
+  meetingDraftFromLastCreated,
+  resumeMeetingDraft,
   runMeetingFlow,
   shouldContinueMeetingFlow,
   type MeetingDraft,
@@ -173,34 +178,53 @@ function guardIdenticalReply(
   if (!prev) return out;
   if (normalizeReplyText(out.message.text) !== normalizeReplyText(prev)) return out;
   const dur = parseDurationMinutes(userText);
-  const langDe = /\b(ich|eine|stunde|termin|ändern|brauche)\b/i.test(userText);
+  const langDe =
+    /\b(ich|eine|stunde|termin|ändern|brauche|nicht|sicher)\b/i.test(userText) ||
+    /\b(nicht sicher|tagesplan|posteingang)\b/i.test(prev);
+  const hmmish = /^(hmm|hm+|äh+|eh+|asdf)/i.test(userText.trim());
   const slotAsk = isSlotDurationAsk(userText) || dur != null;
-  const text = slotAsk
+  const text = hmmish
     ? langDe
-      ? `Soll ich heute ein ${dur ?? 60}-Minuten-Fenster für ein Meeting oder Fokuszeit suchen?`
-      : `Do you want me to find a ${dur ?? 60}-minute slot today for a meeting or focus time?`
-    : langDe
-      ? "Was soll ich ändern — Dauer, Zeit oder Teilnehmer?"
-      : "What should I change — duration, time, or attendees?";
-  const clarifyOptions = slotAsk
+      ? "Noch unklar — Kalender, Posteingang oder eine E-Mail?"
+      : "Still not clear — calendar, inbox, or compose an email?"
+    : slotAsk
+      ? langDe
+        ? `Soll ich heute ein ${dur ?? 60}-Minuten-Fenster für ein Meeting oder Fokuszeit suchen?`
+        : `Do you want me to find a ${dur ?? 60}-minute slot today for a meeting or focus time?`
+      : langDe
+        ? "Was soll ich ändern — Dauer, Zeit oder Teilnehmer?"
+        : "What should I change — duration, time, or attendees?";
+  const clarifyOptions = hmmish
     ? langDe
       ? [
-          { label: "Meeting", value: "schedule a meeting" },
-          { label: "Fokuszeit", value: "Focus time" },
+          { label: "Tagesplan", value: "Was ist heute wichtig?" },
+          { label: "Posteingang", value: "Welche Mails brauchen mich?" },
+          { label: "E-Mail schreiben", value: "E-Mail schreiben" },
         ]
       : [
-          { label: "Meeting", value: "schedule a meeting" },
-          { label: "Focus time", value: "Focus time" },
+          { label: "Today's plan", value: "What's urgent today?" },
+          { label: "Inbox", value: "what needs me in my inbox?" },
+          { label: "Write an email", value: "Write an email" },
         ]
-    : langDe
-      ? [
-          { label: "Ändern", value: "change" },
-          { label: "Bestätigen", value: "confirm" },
-        ]
-      : [
-          { label: "Change", value: "change" },
-          { label: "Confirm", value: "confirm" },
-        ];
+    : slotAsk
+      ? langDe
+        ? [
+            { label: "Meeting", value: "schedule a meeting" },
+            { label: "Fokuszeit", value: "Focus time" },
+          ]
+        : [
+            { label: "Meeting", value: "schedule a meeting" },
+            { label: "Focus time", value: "Focus time" },
+          ]
+      : langDe
+        ? [
+            { label: "Ändern", value: "change" },
+            { label: "Bestätigen", value: "confirm" },
+          ]
+        : [
+            { label: "Change", value: "change" },
+            { label: "Confirm", value: "confirm" },
+          ];
   return {
     ...out,
     message: {
@@ -322,18 +346,72 @@ export function detectMultiDelegate(userText: string): Array<{
   args: Record<string, unknown>;
 }> | null {
   const lower = userText.toLowerCase();
-  const wantsSlot =
-    /\b(slot|free|availability|termin|schedule|meeting)\b/i.test(lower) &&
-    /\b(tomorrow|heute|morgen|tuesday|monday|week|arvo|afternoon)\b/i.test(lower);
-  // Only pair Mail when she explicitly asked for an email / invite / Einladungsmail
-  const wantsDraft =
-    /\b(and|und|plus|,).{0,40}\b(draft|schreib).{0,20}\b(email|mail|einladungs?mail|invite|einladung)\b/i.test(
-      lower,
-    ) ||
-    /\b(draft|schreib).{0,20}\b(email|mail|einladungs?mail|invite|einladung).{0,20}\b(and|und)\b/i.test(
+
+  // "move training … and tell Markus" → scheduler move + mail compose
+  const moveAndTell =
+    /\b(move|verschieb|reschedule)\b.{0,60}\b(training|workout|session|termin)\b/i.test(lower) &&
+    /\b(and|und)\b.{0,40}\b(tell|email|message|schreib|sag|mail)\b.{0,30}\b(markus|manager|\w+)/i.test(
       lower,
     );
-  if (!(wantsSlot && wantsDraft)) return null;
+  if (moveAndTell) {
+    const who =
+      lower.match(/\b(?:tell|email|message|schreib|sag|mail)\s+(?:an\s+)?(markus|manager|[a-zäöü]+)/i)?.[1] ??
+      "Markus";
+    return [
+      {
+        agent: "scheduler",
+        tool: "move_meeting",
+        args: {
+          titleHint: "training",
+          newTime: /\bafternoon\b|\bnachmittag\b/i.test(lower)
+            ? "afternoon"
+            : /\btomorrow\b|\bmorgen\b/i.test(lower)
+              ? "tomorrow"
+              : undefined,
+        },
+      },
+      {
+        agent: "mail",
+        tool: "compose_email",
+        args: { to: who[0]!.toUpperCase() + who.slice(1), intent: userText },
+      },
+    ];
+  }
+
+  const wantsSlot =
+    /\b(slot|free|availability|termin|schedule|meeting|invite)\b/i.test(lower) &&
+    /\b(tomorrow|heute|morgen|tuesday|monday|week|arvo|afternoon)\b/i.test(lower);
+  // Pair Scheduler + create_event invite (not email search for "invite")
+  const wantsInvite =
+    /\b(and|und|plus|,).{0,40}\b(draft|schreib).{0,24}\b(invite|einladung|einladungs?mail)\b/i.test(
+      lower,
+    ) ||
+    /\b(draft|schreib).{0,24}\b(invite|einladung).{0,20}\b(and|und)\b/i.test(lower) ||
+    /\b(and|und).{0,20}\bdraft an invite\b/i.test(lower);
+  const wantsDraftEmail =
+    /\b(and|und|plus|,).{0,40}\b(draft|schreib).{0,20}\b(email|mail)\b/i.test(lower) &&
+    !/\binvite|einladung\b/i.test(lower);
+
+  if (wantsSlot && wantsInvite) {
+    // Slots first; picking a slot should propose create_event (not an email search for "invite").
+    const date = /\btomorrow\b|\bmorgen\b/i.test(lower)
+      ? "tomorrow"
+      : /\btuesday\b|\btue\b/i.test(lower)
+        ? "tuesday"
+        : "tomorrow";
+    return [
+      {
+        agent: "scheduler",
+        tool: "find_free_slots",
+        args: {
+          date,
+          partOfDay: /\bafternoon\b|\barvo\b|\bnachmittag\b/i.test(lower) ? "afternoon" : undefined,
+        },
+      },
+    ];
+  }
+
+  if (!(wantsSlot && wantsDraftEmail)) return null;
 
   const date = /\btomorrow\b|\bmorgen\b/i.test(lower)
     ? "tomorrow"
@@ -351,10 +429,86 @@ export function detectMultiDelegate(userText: string): Array<{
     },
     {
       agent: "mail",
-      tool: "draft_reply",
-      args: { query: "invite", topic: "invite", intent: userText },
+      tool: "compose_email",
+      args: { intent: userText },
     },
   ];
+}
+
+/**
+ * Split a long multi-question message into up to 3 known intents (manager fan-out).
+ */
+export function splitMultiQuestionIntents(
+  userText: string,
+  now: Date,
+): Array<{ tool: ToolName; args: Record<string, unknown> }> | null {
+  const t = userText.trim();
+  if (t.length < 80) return null;
+
+  // Long manager-style asks: day plan + conflicts + urgent mail (cap 3)
+  const hasDay =
+    /\b(wednesday|thursday|friday|monday|tuesday|mittwoch|donnerstag|freitag|montag|dienstag|tomorrow|morgen|today|heute)\b/i.test(
+      t,
+    ) && /\b(looks like|what's on|was steht|day|plan|an)\b/i.test(t);
+  const hasConflict = /\b(clash|clashes|conflict|konflikt|überschneid|overlap)\b/i.test(t);
+  const hasMail =
+    /\b(email|mail|e-?mail)\b/i.test(t) &&
+    /\b(answer|reply|need|urgent|wichtig|antwort|markus|geschrieben)\b/i.test(t);
+
+  if (hasDay || hasConflict || hasMail) {
+    const routes: Array<{ tool: ToolName; args: Record<string, unknown> }> = [];
+    if (hasDay) {
+      const day =
+        /\btomorrow\b|\bmorgen\b/i.test(t)
+          ? "tomorrow"
+          : /\bwednesday\b|\bmittwoch\b/i.test(t)
+            ? "wednesday"
+            : /\bthursday\b|\bdonnerstag\b/i.test(t)
+              ? "thursday"
+              : /\bfriday\b|\bfreitag\b/i.test(t)
+                ? "friday"
+                : /\btuesday\b|\bdienstag\b/i.test(t)
+                  ? "tuesday"
+                  : "today";
+      routes.push({ tool: "daily_briefing", args: { date: day } });
+    }
+    if (hasConflict) {
+      routes.push({ tool: "list_conflicts", args: { range: "all" } });
+    }
+    if (hasMail) {
+      routes.push({ tool: "search_email", args: { query: "needs_you" } });
+    }
+    if (routes.length >= 2) return routes.slice(0, 3);
+  }
+
+  // Split on ?, and/und with a following question cue — keep chunks that route usefully
+  const chunks = t
+    .split(
+      /\?\s*|,\s*(?=(?:and|und|whether|ob|if)\b)|\band\b(?=\s+(?:whether|if|can|what|ob))\s+|\bund\b(?=\s+(?:ob|was|kann))\s+/i,
+    )
+    .map((c) => c.trim())
+    .filter((c) => c.length > 8)
+    .slice(0, 3);
+  if (chunks.length < 2) return null;
+
+  const routes: Array<{ tool: ToolName; args: Record<string, unknown> }> = [];
+  for (const chunk of chunks) {
+    // Strip leftover greeting crumbs
+    const cleaned = chunk.replace(/^(hi|hello|hey|hallo|iselle)\b[,!\s]*/i, "").trim();
+    if (!cleaned) continue;
+    const r = regexRouteIntent(cleaned, { now });
+    if (
+      r.tool === "general_chat" &&
+      !["when_is_event"].includes(String((r.args as { replyHint?: string }).replyHint ?? ""))
+    ) {
+      continue;
+    }
+    if (routes.some((x) => x.tool === r.tool && JSON.stringify(x.args) === JSON.stringify(r.args))) {
+      continue;
+    }
+    routes.push({ tool: r.tool, args: r.args as Record<string, unknown> });
+  }
+  return routes.length >= 2 ? routes.slice(0, 3) : null;
 }
 
 /** Run one or more domain tool calls from the LLM (specialist allowlists enforced). */
@@ -938,6 +1092,41 @@ function tryPendingRoute(
   // Only fall back to best-guess read-only if that would clarify again.
   if (resolved.kind === "clear" || resolved.kind === "rephrase") {
     const now = ctx.now ?? new Date();
+    // Refine while email picker is open → keep pending in focus so draft_reply can pick #1
+    if (
+      resolved.kind === "rephrase" &&
+      isDraftRefineRequest(text) &&
+      pending.forTool === "draft_reply" &&
+      pending.options?.length
+    ) {
+      const pick = pending.bestGuess || pending.options[0]?.value;
+      return finishPlan({
+        text,
+        ctx: { ...ctx, focus: opts?.focus },
+        uid: opts?.uid,
+        specialistPlan: {
+          agent: "mail",
+          tool: "draft_reply",
+          args: {
+            ...(pick ? { messageId: pick } : {}),
+            intent: text,
+          },
+          source: "orchestrator",
+        },
+        trace: [
+          {
+            agent: "iselle",
+            tool: "pending_refine_pick",
+            ok: true,
+            latencyMs: 0,
+            note: String(pick ?? "none"),
+          },
+        ],
+        turnCtx,
+        turnCtxMs,
+        runRetry: runSpecialistWithRetrySync,
+      });
+    }
     const clearedFocus = { ...(opts?.focus ?? {}), pendingClarification: undefined };
     const clearedCtx = { ...ctx, focus: clearedFocus };
     const normal = regexRouteIntent(text, {
@@ -1236,6 +1425,7 @@ function tryComposeEmailRoute(
   extraTrace: AgentTraceStep[] = [],
 ): OrchestratorResult | null {
   const draft = opts?.focus?.composeDraft;
+  const openMeeting = opts?.focus?.meetingDraft as MeetingDraft | null | undefined;
   // Pending compose must not swallow conflicts / briefing / meetings / track.
   if (draft && !wantsComposeEmail(text) && !wantsReuseLastEmail(text) && isOtherDomainIntent(text)) {
     return null;
@@ -1268,6 +1458,23 @@ function tryComposeEmailRoute(
       : ctx,
     text,
   );
+  // Open meeting draft + compose phrasing → park meeting, offer resume chip.
+  const parkMeeting =
+    openMeeting &&
+    (openMeeting.status === "collecting" || openMeeting.status === "summary") &&
+    isMeetingTopicSwitch(text) &&
+    wantsComposeEmail(text);
+  const langDe = openMeeting?.lang === "de" || /\b(schreib|mail an|an )\b/i.test(text);
+  const backChip = parkMeeting
+    ? {
+        label: langDe ? "Zurück zum Meeting" : "Back to the meeting",
+        value: "back_to_meeting",
+      }
+    : null;
+  const clarifyOptions = [
+    ...(out.message.clarifyOptions ?? []),
+    ...(backChip ? [backChip] : []),
+  ];
   return finalizeTurn(
     {
       ...out,
@@ -1279,6 +1486,16 @@ function tryComposeEmailRoute(
         ...extraTrace,
         { agent: "mail", tool: "compose_email", ok: true, latencyMs: 0 },
       ],
+      ...(parkMeeting
+        ? {
+            meetingDraft: null,
+            parkedMeetingDraft: openMeeting,
+            message: {
+              ...out.message,
+              clarifyOptions: clarifyOptions.length ? clarifyOptions : undefined,
+            },
+          }
+        : {}),
     },
     turnCtx,
     turnCtxMs,
@@ -1567,6 +1784,34 @@ function tryMeetingFlowRoute(
   extraTrace: AgentTraceStep[] = [],
 ): OrchestratorResult | null {
   const draft = opts?.focus?.meetingDraft as MeetingDraft | null | undefined;
+  const parked = opts?.focus?.parkedMeetingDraft as MeetingDraft | null | undefined;
+
+  // Restore a parked draft after a compose detour.
+  if (
+    parked &&
+    /^(back to the meeting|zurück zum meeting|zurueck zum meeting|back_to_meeting)[.!]*$/i.test(
+      text.trim(),
+    )
+  ) {
+    const resumed = resumeMeetingDraft(parked, ctx);
+    const langDe = parked.lang === "de";
+    const out = meetingFlowToOrchestrator(
+      {
+        ...resumed,
+        message: {
+          ...resumed.message,
+          text: `${langDe ? "Weiter mit dem Meeting." : "Back to the meeting."} ${resumed.message.text}`.trim(),
+        },
+      },
+      turnCtx,
+      turnCtxMs,
+      opts?.uid,
+      extraTrace,
+      { userText: text, recentTurns: opts?.recentTurns },
+    );
+    return { ...out, parkedMeetingDraft: null };
+  }
+
   if (shouldContinueMeetingFlow(text, draft)) {
     return meetingFlowToOrchestrator(
       runMeetingFlow(text, ctx, draft),
@@ -1580,6 +1825,32 @@ function tryMeetingFlowRoute(
   if (isMeetingBookingIntent(text)) {
     return meetingFlowToOrchestrator(
       runMeetingFlow(text, ctx, null),
+      turnCtx,
+      turnCtxMs,
+      opts?.uid,
+      extraTrace,
+      { userText: text, recentTurns: opts?.recentTurns },
+    );
+  }
+
+  // After reject (meetingDraft cleared): keep title/attendee via lastCreatedEvent.
+  const created = opts?.focus?.lastCreatedEvent as LastCreatedEvent | null | undefined;
+  if (
+    created &&
+    !created.approved &&
+    isMeetingRebookAsk(text) &&
+    (!draft || draft.status === "confirmed")
+  ) {
+    const seed = meetingDraftFromLastCreated(
+      {
+        title: created.title,
+        durationMinutes: created.durationMinutes,
+        attendees: created.attendees ?? [],
+      },
+      undefined,
+    );
+    return meetingFlowToOrchestrator(
+      runMeetingFlow(text, ctx, seed),
       turnCtx,
       turnCtxMs,
       opts?.uid,
@@ -1606,7 +1877,13 @@ export function orchestrateAssistantTurnSync(
     meetingFirst &&
     (opts?.focus?.meetingDraft?.status === "collecting" ||
       opts?.focus?.meetingDraft?.status === "summary" ||
-      isMeetingBookingIntent(text))
+      opts?.focus?.meetingDraft?.status === "confirmed" ||
+      isMeetingBookingIntent(text) ||
+      (isMeetingRebookAsk(text) && opts?.focus?.lastCreatedEvent && !opts.focus.lastCreatedEvent.approved) ||
+      (opts?.focus?.parkedMeetingDraft &&
+        /^(back to the meeting|zurück zum meeting|zurueck zum meeting|back_to_meeting)[.!]*$/i.test(
+          text.trim(),
+        )))
   ) {
     return meetingFirst;
   }
@@ -1678,8 +1955,18 @@ export function orchestrateAssistantTurnSync(
   if (lessonHit) return lessonHit;
 
   const multi = detectMultiDelegate(text);
-  if (multi) {
+  if (multi && multi.length >= 1) {
     return runMulti(text, ctxFocused, opts?.uid, multi, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
+  }
+
+  const splitQs = splitMultiQuestionIntents(text, ctx.now ?? new Date());
+  if (splitQs && splitQs.length >= 2) {
+    const jobs = splitQs.map((r) => ({
+      agent: (specialistForTool(r.tool, text) ?? "briefing") as SpecialistId,
+      tool: r.tool,
+      args: r.args,
+    }));
+    return runMulti(text, ctxFocused, opts?.uid, jobs, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
   }
 
   const focusRef = opts?.focus?.focusedMessageId || ctx.activeEmail?.messageId || ctx.contextRef;
@@ -1795,7 +2082,15 @@ export async function orchestrateAssistantTurn(
   if (
     meetingContinue &&
     (opts?.focus?.meetingDraft?.status === "collecting" ||
-      opts?.focus?.meetingDraft?.status === "summary")
+      opts?.focus?.meetingDraft?.status === "summary" ||
+      opts?.focus?.meetingDraft?.status === "confirmed" ||
+      (isMeetingRebookAsk(text) &&
+        opts?.focus?.lastCreatedEvent &&
+        !opts.focus.lastCreatedEvent.approved) ||
+      (opts?.focus?.parkedMeetingDraft &&
+        /^(back to the meeting|zurück zum meeting|zurueck zum meeting|back_to_meeting)[.!]*$/i.test(
+          text.trim(),
+        )))
   ) {
     return meetingContinue;
   }
@@ -2288,8 +2583,18 @@ export async function orchestrateAssistantTurn(
   if (meetingOffline) return meetingOffline;
 
   const multi = detectMultiDelegate(text);
-  if (multi) {
+  if (multi && multi.length >= 1) {
     return runMulti(text, ctxFocused, opts?.uid, multi, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
+  }
+
+  const splitQsOffline = splitMultiQuestionIntents(text, ctx.now ?? new Date());
+  if (splitQsOffline && splitQsOffline.length >= 2) {
+    const jobs = splitQsOffline.map((r) => ({
+      agent: (specialistForTool(r.tool, text) ?? "briefing") as SpecialistId,
+      tool: r.tool,
+      args: r.args,
+    }));
+    return runMulti(text, ctxFocused, opts?.uid, jobs, turnCtx, turnCtxMs, runSpecialistWithRetrySync);
   }
 
   const focusRef = opts?.focus?.focusedMessageId || ctx.activeEmail?.messageId || ctx.contextRef;

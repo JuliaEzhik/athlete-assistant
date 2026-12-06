@@ -80,6 +80,7 @@ describe("tool registry", () => {
     expect(names).toEqual(
       [
         "ask_clarification",
+        "cancel_reminder",
         "check_attendee_availability",
         "create_meeting",
         "compose_email",
@@ -90,6 +91,7 @@ describe("tool registry", () => {
         "find_free_slots",
         "general_chat",
         "list_conflicts",
+        "list_reminders",
         "move_meeting",
         "prep_next_meeting",
         "prioritize_emails",

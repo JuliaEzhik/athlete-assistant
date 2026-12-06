@@ -30,7 +30,14 @@ export const MANAGER_TOOL_REGISTRY: ManagerToolDefinition[] = [
         goal: { type: "string", description: "What the scheduler should do." },
         toolHint: {
           type: "string",
-          enum: ["find_free_slots", "create_meeting", "list_conflicts", "set_reminder"],
+          enum: [
+            "find_free_slots",
+            "create_meeting",
+            "list_conflicts",
+            "set_reminder",
+            "list_reminders",
+            "cancel_reminder",
+          ],
           description: "Preferred scheduler tool if clear.",
         },
       },

@@ -75,6 +75,16 @@ const defaultExecutors: Partial<Record<ActionDoc["type"], ActionExecutor>> = {
       result: { simulated: true, when: String(action.payload.when ?? ""), created: true },
     };
   },
+  async cancel_reminder(action) {
+    return {
+      ok: true,
+      result: {
+        simulated: true,
+        reminderId: String(action.payload.reminderId ?? ""),
+        cancelled: true,
+      },
+    };
+  },
   async create_task(action) {
     const title = String(action.payload.title ?? "").trim();
     if (!title) return { ok: false, error: "create_task requires title" };

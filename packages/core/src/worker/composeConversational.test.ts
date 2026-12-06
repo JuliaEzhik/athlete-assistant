@@ -429,3 +429,138 @@ describe("compose always new (never reuse unless asked)", () => {
   });
 });
 
+describe("compose improve-from-testing §2 (tests 6–12)", () => {
+  function seedCtx() {
+    const seed = generateSeed({ anchor: NOW });
+    const events = [...seed.googleEvents, ...seed.microsoftEvents];
+    return {
+      messages: [...seed.googleMessages, ...seed.microsoftMessages],
+      bodies: seed.bodies,
+      events,
+      conflicts: detectConflicts(events),
+      now: NOW,
+      timeZone: "Europe/Berlin" as const,
+    };
+  }
+
+  it("#6 write to Markus that … / Schreib Markus, dass … → card at once", async () => {
+    const { parseComposeSlots } = await import("./composeEmail.ts");
+    const enSlots = parseComposeSlots(
+      "write to Markus that I can't make the squad meeting on Thursday",
+    );
+    expect(enSlots.recipientHint).toMatch(/Markus/i);
+    expect(enSlots.intent).toMatch(/can't make the squad meeting on Thursday/i);
+
+    const en = runAssistantTurnSync(
+      "write to Markus that I can't make the squad meeting on Thursday",
+      emptyCtx(),
+    );
+    expect(en.toolUsed).toBe("compose_email");
+    expect(en.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    expect(String(en.actionCards[0]?.payload.to)).toMatch(/markus@weber-mgmt\.example/i);
+    expect(String(en.actionCards[0]?.payload.body)).toMatch(/can't make the squad meeting on Thursday/i);
+    expect(String(en.actionCards[0]?.payload.subject)).toMatch(/Squad meeting on Thursday/i);
+
+    const deSlots = parseComposeSlots(
+      "Schreib Markus, dass ich am Donnerstag nicht zum Squad-Meeting kann",
+    );
+    expect(deSlots.recipientHint).toMatch(/Markus/i);
+    expect(deSlots.intent).toMatch(/Squad-Meeting|Donnerstag/i);
+
+    const de = runAssistantTurnSync(
+      "Schreib Markus, dass ich am Donnerstag nicht zum Squad-Meeting kann",
+      emptyCtx(),
+    );
+    expect(de.toolUsed).toBe("compose_email");
+    expect(de.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    expect(String(de.actionCards[0]?.payload.body)).toMatch(/Squad-Meeting|Donnerstag/i);
+  });
+
+  it("#7 refine friendlier / add that / freundlicher / füg hinzu", () => {
+    const open = runAssistantTurnSync(
+      "write to Markus that I can't make the squad meeting on Thursday",
+      emptyCtx(),
+    );
+    const to = String(open.actionCards[0]?.payload.to);
+    const body0 = String(open.actionCards[0]?.payload.body);
+    let focus = nextConversationState(undefined, open);
+
+    for (const refine of [
+      "make it friendlier",
+      "add that I'll call him tomorrow",
+      "freundlicher",
+      "füg hinzu, dass ich dich morgen anrufe",
+    ]) {
+      const out = runAssistantTurnSync(refine, emptyCtx(), { focus });
+      expect(out.toolUsed, refine).toBe("compose_email");
+      expect(out.actionCards.length, refine).toBe(1);
+      expect(out.actionCards[0]?.type, refine).toBe("send_email");
+      expect(String(out.actionCards[0]?.payload.to), refine).toBe(to);
+      expect(String(out.actionCards[0]?.payload.body), refine).not.toBe(body0);
+      if (/add that|füg/i.test(refine)) {
+        expect(String(out.actionCards[0]?.payload.body), refine).toMatch(/call you|dich morgen/i);
+      }
+      focus = nextConversationState(focus, out);
+    }
+  });
+
+  it("#8 to Anna → ask her to send invoice → never Send", () => {
+    const ctx = emptyCtx();
+    let focus = nextConversationState(undefined, runAssistantTurnSync("Write an email", ctx));
+    const who = runAssistantTurnSync("to Anna", ctx, { focus });
+    expect(who.composeDraft?.to).toMatch(/anna@clinic\.example/i);
+    expect(who.message.text).toMatch(/What should the email say/i);
+    focus = nextConversationState(focus, who);
+
+    const draft = runAssistantTurnSync("ask her to send me the physio invoice", ctx, { focus });
+    expect(draft.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    expect(String(draft.actionCards[0]?.payload.to)).toMatch(/anna@clinic\.example/i);
+    expect(draft.message.text).not.toMatch(/contact called\s+Send|address for\s+Send|namens\s+Send/i);
+    expect(String(draft.actionCards[0]?.payload.to).toLowerCase()).not.toMatch(/send/);
+    expect(String(draft.actionCards[0]?.payload.body)).toMatch(/physio invoice/i);
+  });
+
+  it("#9 email to Ben → ask address; never called Email; neutral pronoun", () => {
+    const out = runAssistantTurnSync("send an email to Ben asking about dinner", emptyCtx());
+    expect(out.actionCards.length).toBe(0);
+    expect(out.message.text).toMatch(/don't have an address for Ben/i);
+    expect(out.message.text).toMatch(/their email/i);
+    expect(out.message.text).not.toMatch(/called Email|contact called Email/i);
+    expect(out.message.text).not.toMatch(/\bhis email\b/i);
+    expect(out.composeDraft?.intent).toMatch(/dinner/i);
+  });
+
+  it("#10 email Pia about moving the physio → pia.hofmann", () => {
+    const out = runAssistantTurnSync("email Pia about moving the physio", seedCtx());
+    expect(out.toolUsed).toBe("compose_email");
+    expect(out.actionCards[0]?.type).toBe("send_email");
+    expect(String(out.actionCards[0]?.payload.to)).toBe("pia.hofmann@physio-muc.example");
+    expect(String(out.actionCards[0]?.payload.body)).toMatch(/physio|moving/i);
+  });
+
+  it("#11 DE frag ob er … hat → du/hast; subject not Er", () => {
+    const ctx = emptyCtx();
+    let focus = nextConversationState(undefined, runAssistantTurnSync("E-Mail schreiben", ctx));
+    const who = runAssistantTurnSync("an meinen Manager", ctx, { focus });
+    focus = nextConversationState(focus, who);
+    const draft = runAssistantTurnSync("frag, ob er die Reiseunterlagen hat", ctx, { focus });
+    expect(draft.actionCards.some((c) => c.type === "send_email")).toBe(true);
+    const body = String(draft.actionCards[0]?.payload.body);
+    const subject = String(draft.actionCards[0]?.payload.subject);
+    expect(body).toMatch(/ob du die Reiseunterlagen hast/i);
+    expect(body).not.toMatch(/\ber\b.*\bhat\b/i);
+    expect(subject).not.toMatch(/^Er\s/i);
+    expect(subject).toMatch(/Reiseunterlagen/i);
+  });
+
+  it("#12 no manager chip once composeDraft.to set", () => {
+    const ctx = emptyCtx();
+    let focus = nextConversationState(undefined, runAssistantTurnSync("Write an email", ctx));
+    const who = runAssistantTurnSync("to my manager", ctx, { focus });
+    expect(who.composeDraft?.to).toBeTruthy();
+    const labels = (who.message.clarifyOptions ?? []).map((c) => c.label);
+    expect(labels.some((l) => /manager/i.test(l))).toBe(false);
+    expect(who.message.text).toMatch(/What should the email say/i);
+  });
+});
+

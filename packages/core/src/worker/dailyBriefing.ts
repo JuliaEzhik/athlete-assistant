@@ -4,10 +4,12 @@ import type { CalendarConflict } from "../calendarSync.ts";
 import { DEFAULT_ATHLETE_PROFILE, type AthleteProfile } from "./profile.ts";
 import { resolveDeadlineTextToIso } from "./tools/deadlineResolve.ts";
 import {
+  addDaysToIsoDate,
   dayBoundsInTz,
   DEFAULT_TZ,
   formatTimeInTz,
   localDateInTz,
+  localPartsInTz,
   zonedLocalToUtc,
 } from "./time.ts";
 
@@ -38,6 +40,24 @@ export interface DailyBriefingInput {
    * Defaults to true when the briefing day is today.
    */
   includeAllInbox?: boolean;
+  /**
+   * "left / tonight / noch / heute Abend": only still-ahead items + tomorrow preview.
+   * Hides the collapsed Earlier line.
+   */
+  aheadOnly?: boolean;
+}
+
+/** True for leftover / tonight-style day asks (EN + DE). */
+export function wantsAheadOnlyBriefing(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!t) return false;
+  if (/\b(tonight|heute\s+abend)\b/i.test(t)) return true;
+  if (/\b(what'?s|whats|anything|what is)\s+left\b/i.test(t)) return true;
+  if (/\bleft\s+(today|tonight)\b/i.test(t)) return true;
+  if (/\b(was steht|was liegt|was ist)\s+heute\s+noch\b/i.test(t)) return true;
+  if (/\bheute\s+noch\b/i.test(t) && /\b(an|übrig|offen|termin)/i.test(t)) return true;
+  if (/\bnoch\s+(heute|heute\s+abend)\b/i.test(t)) return true;
+  return false;
 }
 
 function dayBounds(date: Date, tz: string): { start: Date; end: Date; isoDate: string } {
@@ -226,6 +246,113 @@ function formatScheduleLine(
   return `${formatTime(e.start, tz)} ${e.title}`;
 }
 
+function eventTitleById(
+  events: NormalizedEvent[],
+  id: string,
+): string | undefined {
+  return events.find((e) => e.sourceEventId === id)?.title;
+}
+
+function extractDeadlineClock(raw: string): { hour: number; minute: number } | null {
+  const colon = raw.match(/\b(\d{1,2})[:.](\d{2})\b/);
+  if (colon) {
+    const hour = Number(colon[1]);
+    const minute = Number(colon[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return { hour, minute };
+    }
+  }
+  const uhr = raw.match(/\b(\d{1,2})\s*uhr\b/i);
+  if (uhr) {
+    const hour = Number(uhr[1]);
+    if (hour >= 0 && hour <= 23) return { hour, minute: 0 };
+  }
+  return null;
+}
+
+function formatDeadlineLine(
+  when: string,
+  subject: string,
+  opts: {
+    dueIso: string | null;
+    receivedAt: string;
+    now: Date;
+    tz: string;
+    lang: BriefingLang;
+    briefingDayIso: string;
+  },
+): string {
+  const { dueIso, now, tz, lang, briefingDayIso } = opts;
+  const todayIso = localDateInTz(now, tz);
+  const clock = extractDeadlineClock(when);
+  const base = `${when} · ${subject}`;
+
+  // Only mark overdue relative to "today" briefings / due on the briefing day.
+  if (!dueIso) return base;
+
+  if (dueIso < todayIso && briefingDayIso === todayIso) {
+    if (clock) {
+      const hh = String(clock.hour).padStart(2, "0");
+      const mm = String(clock.minute).padStart(2, "0");
+      return lang === "de"
+        ? `überfällig seit ${hh}:${mm} · ${subject}`
+        : `overdue since ${hh}:${mm} · ${subject}`;
+    }
+    return lang === "de" ? `überfällig · ${subject}` : `overdue · ${subject}`;
+  }
+
+  if (dueIso === todayIso && clock && briefingDayIso === todayIso) {
+    const [y, m, d] = dueIso.split("-").map(Number);
+    const dueMs = zonedLocalToUtc(y!, m!, d!, clock.hour, clock.minute, tz).getTime();
+    if (now.getTime() >= dueMs) {
+      const hh = String(clock.hour).padStart(2, "0");
+      const mm = String(clock.minute).padStart(2, "0");
+      return lang === "de"
+        ? `überfällig seit ${hh}:${mm} · ${subject}`
+        : `overdue since ${hh}:${mm} · ${subject}`;
+    }
+  }
+
+  return base;
+}
+
+function formatTomorrowPreview(
+  events: NormalizedEvent[],
+  tomorrowIso: string,
+  tz: string,
+  lang: BriefingLang,
+): string {
+  const { start, end } = dayBoundsInTz(
+    zonedLocalToUtc(
+      Number(tomorrowIso.slice(0, 4)),
+      Number(tomorrowIso.slice(5, 7)),
+      Number(tomorrowIso.slice(8, 10)),
+      12,
+      0,
+      tz,
+    ),
+    tz,
+  );
+  const tomorrowEvents = events
+    .filter((e) => {
+      if (e.status === "cancelled") return false;
+      const t = new Date(e.start).getTime();
+      return t >= start.getTime() && t < end.getTime();
+    })
+    .sort((a, b) => a.start.localeCompare(b.start));
+
+  const prefix = lang === "de" ? "Morgen" : "Tomorrow";
+  if (tomorrowEvents.length === 0) {
+    return lang === "de"
+      ? `${prefix}: keine festen Termine`
+      : `${prefix}: no fixed appointments`;
+  }
+  const bits = tomorrowEvents
+    .slice(0, 3)
+    .map((e) => formatScheduleLine(e, tz, lang));
+  return `${prefix}: ${bits.join(" · ")}`;
+}
+
 /**
  * Deterministic daily briefing (spec §8.3) — schedule, conflicts, top emails,
  * deadlines, rest gaps. Every email item carries a messageId source.
@@ -239,6 +366,9 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
   const todayIso = localDateInTz(now, tz);
   const isBriefingToday = isoDate === todayIso;
   const includeAllInbox = input.includeAllInbox ?? isBriefingToday;
+  const aheadOnly = Boolean(input.aheadOnly) && isBriefingToday;
+  const nowMs = now.getTime();
+  const localHour = localPartsInTz(now, tz).hour;
 
   const dayEvents = input.events
     .filter((e) => {
@@ -259,14 +389,52 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
     timeZone: tz,
   });
   const firstName = profile.name.split(" ")[0];
-  const scheduleBits =
-    todayOnly.length === 0
-      ? [
-          lang === "de"
-            ? `Keine festen Termine am ${dayLabel} für ${firstName}.`
-            : `No fixed appointments on ${dayLabel} for ${firstName}.`,
-        ]
-      : todayOnly.slice(0, 6).map((e) => formatScheduleLine(e, tz, lang));
+
+  let scheduleBits: string[];
+  if (todayOnly.length === 0) {
+    scheduleBits = [
+      lang === "de"
+        ? `Keine festen Termine am ${dayLabel} für ${firstName}.`
+        : `No fixed appointments on ${dayLabel} for ${firstName}.`,
+    ];
+  } else if (isBriefingToday) {
+    const done: NormalizedEvent[] = [];
+    const ahead: NormalizedEvent[] = [];
+    for (const e of todayOnly) {
+      if (e.isAllDay) {
+        ahead.push(e);
+        continue;
+      }
+      const endMs = new Date(e.end).getTime();
+      if (endMs <= nowMs) done.push(e);
+      else ahead.push(e);
+    }
+
+    scheduleBits = [];
+    if (!aheadOnly && done.length > 0) {
+      const earlierLabel = lang === "de" ? "Früher" : "Earlier";
+      const titles = done.map((e) => e.title).join(", ");
+      scheduleBits.push(`${earlierLabel}: ${titles}`);
+    }
+    scheduleBits.push(...ahead.slice(0, 6).map((e) => formatScheduleLine(e, tz, lang)));
+
+    const wantTomorrowPreview = aheadOnly || localHour >= 18;
+    if (wantTomorrowPreview) {
+      scheduleBits.push(
+        formatTomorrowPreview(input.events, addDaysToIsoDate(isoDate, 1), tz, lang),
+      );
+    }
+
+    if (scheduleBits.length === 0) {
+      scheduleBits = [
+        lang === "de"
+          ? `Keine weiteren Termine heute für ${firstName}.`
+          : `Nothing left today for ${firstName}.`,
+      ];
+    }
+  } else {
+    scheduleBits = todayOnly.slice(0, 6).map((e) => formatScheduleLine(e, tz, lang));
+  }
 
   const conflictNotes: BriefingConflict[] = input.conflicts
     .filter((c) => {
@@ -275,13 +443,18 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
       return t >= start.getTime() && t < end.getTime();
     })
     .slice(0, 5)
-    .map((c) => ({
-      eventIds: [c.eventIdA, c.eventIdB],
-      note:
+    .map((c) => {
+      const titleA = eventTitleById(input.events, c.eventIdA) ?? c.eventIdA;
+      const titleB = eventTitleById(input.events, c.eventIdB) ?? c.eventIdB;
+      const when =
         lang === "de"
           ? `Überlappung ${formatTime(c.overlapStart, tz)}–${formatTime(c.overlapEnd, tz)}`
-          : `Overlap ${formatTime(c.overlapStart, tz)}–${formatTime(c.overlapEnd, tz)}`,
-    }));
+          : `Overlap ${formatTime(c.overlapStart, tz)}–${formatTime(c.overlapEnd, tz)}`;
+      return {
+        eventIds: [c.eventIdA, c.eventIdB],
+        note: `${when} · ${titleA} ↔ ${titleB}`,
+      };
+    });
 
   const needYouCount = input.inbox.filter((i) => i.bucket === "needs_you").length;
 
@@ -310,19 +483,34 @@ export function buildDailyBriefing(input: DailyBriefingInput): BriefingDoc {
   }
 
   // One deadline line per message (most specific string wins).
-  const deadlineByMessage = new Map<string, { when: string; subject: string }>();
+  const deadlineByMessage = new Map<
+    string,
+    { when: string; subject: string; dueIso: string | null; receivedAt: string }
+  >();
   for (const i of input.inbox) {
     const candidates = collectDeadlineCandidates(i);
     const best = pickMostSpecificDeadline(candidates);
     if (!best) continue;
     if (!includeAllInbox && !itemDueOnDay(i, isoDate, tz)) continue;
+    const dueIso = resolveDeadlineTextToIso(best, new Date(i.receivedAt), tz);
     deadlineByMessage.set(i.messageId, {
       when: shortDeadlineWhen(best),
       subject: shortDeadlineTitle(i.subject),
+      dueIso,
+      receivedAt: i.receivedAt,
     });
   }
   const deadlines = [...deadlineByMessage.values()]
-    .map((d) => `${d.when} · ${d.subject}`)
+    .map((d) =>
+      formatDeadlineLine(d.when, d.subject, {
+        dueIso: d.dueIso,
+        receivedAt: d.receivedAt,
+        now,
+        tz,
+        lang,
+        briefingDayIso: isoDate,
+      }),
+    )
     .slice(0, 5);
 
   // Protect: gaps on this briefing day only — never fall back to "Tomorrow".

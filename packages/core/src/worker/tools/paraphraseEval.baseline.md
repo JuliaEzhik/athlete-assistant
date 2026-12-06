@@ -1,12 +1,12 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-06T16:07:20.850Z
+Generated: 2026-12-06T16:28:32.065Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 
 ## Summary
 
-**Pass rate: 81/86 (94.2%)**
+**Pass rate: 79/86 (91.9%)**
 
 Pass = expected tool (and Berlin date when relevant), not help-menu, not greeting fallback.
 Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 pass = short reply without help menu.
@@ -68,14 +68,14 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "set up a 30 min call with Anna next week" | find_free_slots|create_meeting | find_free_slots | next week |  |  | ✓ | ok |
+| "set up a 30 min call with Anna next week" | find_free_slots|create_meeting | find_free_slots | 2026-12-10 |  |  | ✓ | ok |
 
-### Group 9 — 3/3 pass
+### Group 9 — 2/3 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
 | "remind me to call the physio at 6" | set_reminder | set_reminder | 2026-12-03 |  |  | ✓ | ok |
-| "don't let me forget the physio, 18:00" | set_reminder | set_reminder | 2026-12-03 |  |  | ✓ | ok |
+| "don't let me forget the physio, 18:00" | set_reminder | general_chat | — | Y |  | ✗ | tool want set_reminder got general_chat; help menu |
 | "erinnere mich um 18 Uhr an Physio" | set_reminder | set_reminder | 2026-12-03 |  |  | ✓ | ok |
 
 ### Group 10 — 3/3 pass
@@ -116,11 +116,11 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 |---|---|---|---|---|---|---|---|
 | "prep me for the MjamJam interview" | general_chat | prep_next_meeting | — |  |  | ✗ | tool want general_chat got prep_next_meeting |
 
-### Group 15 — 1/1 pass
+### Group 15 — 0/1 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "find a slot with Anna tomorrow and draft her an invite" | find_free_slots|draft_reply | find_free_slots | — |  |  | ✓ | ok |
+| "find a slot with Anna tomorrow and draft her an invite" | find_free_slots|draft_reply | find_free_slots | — |  |  | ✗ | multi want scheduler+mail got scheduler |
 
 ### Group 16 — 3/3 pass
 

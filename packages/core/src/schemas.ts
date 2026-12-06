@@ -20,6 +20,7 @@ export const ACTION_TYPES = [
   "create_task",
   "track_reply",
   "create_reminder",
+  "cancel_reminder",
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
