@@ -42,7 +42,7 @@ export function loadFunctionsEnv(): void {
         process.env.GCP_PROJECT ||
         process.env.GOOGLE_CLOUD_PROJECT ||
         "iselle-5339";
-      process.env.OAUTH_REDIRECT_URI = `http://127.0.0.1:5001/${project}/europe-west3/oauthCallback`;
+      process.env.OAUTH_REDIRECT_URI = `http://localhost:5001/${project}/europe-west3/oauthCallback`;
     }
   }
 }

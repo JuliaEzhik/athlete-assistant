@@ -179,13 +179,13 @@ function buildLiveDataset(
   startOfDay.setHours(0, 0, 0, 0);
   const endOfDay = new Date(now);
   endOfDay.setHours(23, 59, 59, 999);
-  let todayEvents = events.filter((e) => {
+  // Strictly today's meetings for the Today tab — do not pad with other days
+  // (that made live calendars look "doubled" / crowded with wrong times).
+  const todayEvents = events.filter((e) => {
+    if (e.status === "cancelled") return false;
     const t = new Date(e.start).getTime();
-    return t >= startOfDay.getTime() && t <= endOfDay.getTime() + 3 * 86400_000 && e.status !== "cancelled";
+    return t >= startOfDay.getTime() && t <= endOfDay.getTime();
   });
-  if (todayEvents.length < 3) {
-    todayEvents = events.filter((e) => e.status !== "cancelled").slice(0, 8);
-  }
   const topInbox = inbox
     .filter((i) => i.bucket === "needs_you" || i.bucket === "needs_manager")
     .slice(0, 3);

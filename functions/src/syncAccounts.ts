@@ -74,17 +74,18 @@ async function persistEvents(
   };
   for (const ev of events) {
     const id = eventDocId(accountId, ev.sourceEventId);
-    batch.set(
-      db.doc(`users/${uid}/events/${id}`),
-      {
-        ...ev,
-        accountId,
-        source: provider,
-        isOnline: Boolean(ev.onlineMeetingUrl),
-        attendeePersonIds: [],
-      },
-      { merge: true },
-    );
+    const payload: Record<string, unknown> = {
+      ...ev,
+      accountId,
+      source: provider,
+      isOnline: Boolean(ev.onlineMeetingUrl),
+      attendeePersonIds: [],
+    };
+    // Firestore rejects explicit `undefined` field values
+    for (const key of Object.keys(payload)) {
+      if (payload[key] === undefined) delete payload[key];
+    }
+    batch.set(db.doc(`users/${uid}/events/${id}`), payload, { merge: true });
     n += 1;
     if (n >= 400) await flush();
   }
@@ -248,7 +249,9 @@ async function syncOneAccount(
         event: state.microsoftEvents.find((e) => e.sourceEventId === msEventId),
       })),
     ];
-    const result = syncMicrosoftDelta(state, msChanges, { autoMirror: true });
+    // Prefer linked display over silent Google copies while dual-account UX settles.
+    // Mirroring created lookalike events that appeared as duplicates in the UI.
+    const result = syncMicrosoftDelta(state, msChanges, { autoMirror: false });
     await executeCalendarOps(
       uid,
       googlePrimary.account,
@@ -272,7 +275,7 @@ async function syncOneAccount(
   return { mail: mailPage.messages.length, events: calPage.events.length };
 }
 
-export const syncAccounts = onCall({ cors: true }, async (req) => {
+export const syncAccounts = onCall({ region: "europe-west3", cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
   const uid = req.auth.uid;
   const db = getFirestore();

@@ -351,6 +351,24 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
     [app, authMode],
   );
 
+  // Pull from Google/Outlook while the app is open — edits there are not push/webhooks yet.
+  useEffect(() => {
+    if (!hasLiveAccounts || authMode !== "firebase" || !app) return;
+    const run = () => {
+      void syncNow();
+    };
+    run();
+    const interval = window.setInterval(run, 120_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") run();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [hasLiveAccounts, authMode, app, syncNow]);
+
   const value = useMemo(
     () => ({
       accounts,

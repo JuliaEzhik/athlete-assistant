@@ -16,7 +16,7 @@ function isLiveSecretRef(ref: string | undefined): boolean {
 describe("live account gating", () => {
   it("treats SM and firestore secret refs as live", () => {
     expect(isLiveSecretRef("projects/p/secrets/chief-u-acc/versions/latest")).toBe(true);
-    expect(isLiveSecretRef("firestore://users/u/_private/oauthSecrets/acc")).toBe(true);
+    expect(isLiveSecretRef("firestore://users/u/_private/acc")).toBe(true);
     expect(isLiveSecretRef("sm://users/demo/google/acc1")).toBe(false);
   });
 

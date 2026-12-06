@@ -25,7 +25,7 @@ async function loadPreferredAccount(
   return rows.find((a) => a.data.provider === prefer) ?? rows[0] ?? null;
 }
 
-export const executeAction = onCall({ cors: true }, async (req) => {
+export const executeAction = onCall({ region: "europe-west3", cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
   const uid = req.auth.uid;
   const actionId = String(req.data?.actionId ?? "");

@@ -97,6 +97,11 @@ export function AppShell() {
           </button>
         </div>
       </header>
+      {accountsApi.lastSyncError && (
+        <div className="auth-banner" role="alert">
+          <span>Connect/sync: {accountsApi.lastSyncError}</span>
+        </div>
+      )}
 
       <main className="chief-main">
         {screen === "today" && <TodayView />}

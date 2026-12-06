@@ -317,14 +317,21 @@ export function ChiefProvider({
           /* ignore */
         }
         setDemoUid(null);
-        // Real MFA: enrolled factors; for hackathon demo treat email/oauth as needing enroll step unless enrolled
+        // Real MFA: enrolled factors. Local/dev bypass (000000) persists in MFA_DEMO_KEY —
+        // do not wipe it on every auth refresh / OAuth redirect reload.
         let enrolled = false;
         try {
           enrolled = multiFactor(next).enrolledFactors.length > 0;
         } catch {
           enrolled = false;
         }
-        setMfaSatisfied(enrolled);
+        let demoMfaOk = false;
+        try {
+          demoMfaOk = localStorage.getItem(MFA_DEMO_KEY) === "1";
+        } catch {
+          demoMfaOk = false;
+        }
+        setMfaSatisfied(enrolled || demoMfaOk);
         recordSignIn(next.uid, `Signed in as ${next.email ?? next.uid}`);
       }
       setAuthReady(true);

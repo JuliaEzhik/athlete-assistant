@@ -18,6 +18,9 @@ import {
   type StoredOAuthSecret,
 } from "./secrets.ts";
 
+/** Personal Microsoft accounts (Outlook.com / .de). Matches Azure userAudience = Consumers. */
+const MS_OAUTH_BASE = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
+
 export function buildAuthorizeUrl(input: {
   provider: OAuthProvider;
   state: string;
@@ -48,8 +51,9 @@ export function buildAuthorizeUrl(input: {
     state: input.state,
     code_challenge: input.codeChallenge,
     code_challenge_method: "S256",
+    prompt: "select_account",
   });
-  return `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?${q.toString()}`;
+  return `${MS_OAUTH_BASE}/authorize?${q.toString()}`;
 }
 
 export type TokenExchangeResult = {
@@ -133,7 +137,7 @@ export async function exchangeAuthorizationCode(input: {
     };
   }
 
-  const body = await fetchJson("https://login.microsoftonline.com/common/oauth2/v2.0/token", {
+  const body = await fetchJson(`${MS_OAUTH_BASE}/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -195,7 +199,7 @@ export async function refreshAccessToken(
       scope: body.scope ? String(body.scope) : undefined,
     };
   }
-  const body = await fetchJson("https://login.microsoftonline.com/common/oauth2/v2.0/token", {
+  const body = await fetchJson(`${MS_OAUTH_BASE}/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({

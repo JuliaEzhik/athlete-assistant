@@ -4,7 +4,7 @@ Use after Functions secrets are set and `npm run deploy:functions` (or emulator 
 
 ## Test emails
 - Google (primary writable calendar): `iselle.test.julia@gmail.com`
-- Microsoft (second mail + calendar): `juliazhuravleva.iselle@outlook.com`
+- Microsoft (second mail + calendar): `juliazhuravleva.iselle@outlook.de`
 
 **No Blaze?** Use the Functions emulator instead — see [local-dual-account.md](./local-dual-account.md).
 

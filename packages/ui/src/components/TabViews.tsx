@@ -566,7 +566,14 @@ export function TodayView() {
               </div>
             </>
           ) : (
-            <p className="today-pane__empty">No deadlines pressing today — clear air.</p>
+            <div className="today-clear-air" role="status">
+              <div className="today-clear-air__fog" aria-hidden="true">
+                <span className="today-clear-air__blot today-clear-air__blot--purple" />
+                <span className="today-clear-air__blot today-clear-air__blot--pink" />
+                <span className="today-clear-air__blot today-clear-air__blot--blue" />
+              </div>
+              <p className="today-clear-air__copy">No deadlines pressing today — clear air.</p>
+            </div>
           )}
         </div>
       )}
@@ -838,7 +845,7 @@ export function InboxView() {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [includeGoogle, setIncludeGoogle] = useState(true);
   const [includeMicrosoft, setIncludeMicrosoft] = useState(true);
-  const [dateOrder, setDateOrder] = useState<"earliest" | "latest">("earliest");
+  const [dateOrder, setDateOrder] = useState<"earliest" | "latest">("latest");
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
@@ -891,10 +898,20 @@ export function InboxView() {
     return c;
   }, [filteredPool]);
 
+  // Live sync often lands mail in no_action first — don't leave Needs you selected empty.
+  useEffect(() => {
+    if (counts[bucket] > 0) return;
+    const next = MESSAGE_BUCKETS.find((b) => counts[b] > 0);
+    if (next) setBucket(next);
+  }, [bucket, counts]);
+
+  const totalMail = filteredPool.length;
   const inboxSub =
     counts.needs_you + counts.needs_manager > 0
       ? `${counts.needs_you + counts.needs_manager} need attention — tap a bucket, move a card to teach.`
-      : "Tap a bucket. Move a card to teach the agent.";
+      : totalMail > 0
+        ? `${totalMail} emails synced — open No action (or another bucket) to review.`
+        : "Tap a bucket. Move a card to teach the agent.";
 
   return (
     <section className="screen" aria-label="Inbox">
@@ -1045,8 +1062,8 @@ export function InboxView() {
         {items.length === 0 && (
           <p className="empty-hint">
             {filteredPool.length === 0
-              ? "No emails match these filters."
-              : "Nothing in this bucket for the current filters."}
+              ? "No emails match these filters. Try widening the date range or Sync now in Settings."
+              : `Nothing in “${BUCKET_LABEL[bucket]}”. Other buckets have ${filteredPool.length} email(s) — tap a tab above.`}
           </p>
         )}
         {items.slice(0, 20).map((item) => (
@@ -1745,9 +1762,8 @@ export function SettingsView({ onOpenOnboarding }: { onOpenOnboarding?: () => vo
           <strong>
             {chief.demoProfile
               ? `${chief.demoProfile.firstName} ${chief.demoProfile.lastName}`.trim()
-              : (chief.user?.displayName ?? "Athlete")}
-          </strong>{" "}
-          · <code>{chief.uid}</code> ({chief.authMode})
+              : (chief.user?.displayName ?? chief.user?.email ?? "Athlete")}
+          </strong>
         </p>
       </header>
 

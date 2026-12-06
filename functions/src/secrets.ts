@@ -24,7 +24,8 @@ function secretIdFor(uid: string, accountId: string): string {
 }
 
 function firestoreSecretPath(uid: string, accountId: string): string {
-  return `users/${uid}/_private/oauthSecrets/${accountId}`;
+  // Must be even path segments (collection/doc/...). `_private/{accountId}` is a doc under the user.
+  return `users/${uid}/_private/${accountId}`;
 }
 
 export function secretRefFor(uid: string, accountId: string): string {

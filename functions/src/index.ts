@@ -7,6 +7,8 @@ import { loadFunctionsEnv } from "./loadEnv.ts";
 
 loadFunctionsEnv();
 initializeApp();
+// Adapters often omit optional fields as undefined — Firestore rejects those by default.
+getFirestore().settings({ ignoreUndefinedProperties: true });
 setGlobalOptions({ region: "europe-west3", maxInstances: 10 });
 
 export { startOAuth, oauthCallback, disconnectAccount, setAccountPaused } from "./oauthHandlers.ts";

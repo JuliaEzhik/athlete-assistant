@@ -21,7 +21,7 @@ function permissionsPlain(provider: OAuthProvider): string[] {
   return provider === "google" ? [...GOOGLE_PERMISSIONS_PLAIN] : [...MICROSOFT_PERMISSIONS_PLAIN];
 }
 
-export const startOAuth = onCall({ cors: true }, async (req) => {
+export const startOAuth = onCall({ region: "europe-west3", cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
   const provider = String(req.data?.provider ?? "") as OAuthProvider;
   if (provider !== "google" && provider !== "microsoft") {
@@ -68,14 +68,21 @@ export const startOAuth = onCall({ cors: true }, async (req) => {
 
 export const oauthCallback = onRequest({ cors: true }, async (req, res) => {
     const err = String(req.query.error ?? "");
+    const errDesc = String(req.query.error_description ?? "");
     if (err) {
-      res.redirect(302, `${appOrigin()}/?oauth_error=${encodeURIComponent(err)}`);
+      const detail = errDesc || err;
+      console.error("[oauthCallback] provider error", { err, errDesc, query: req.query });
+      res.redirect(302, `${appOrigin()}/?oauth_error=${encodeURIComponent(detail.slice(0, 240))}`);
       return;
     }
     const code = String(req.query.code ?? "");
     const state = String(req.query.state ?? "");
     if (!code || !state) {
-      res.status(400).send("missing code or state");
+      console.error("[oauthCallback] missing code or state", { query: req.query });
+      res.redirect(
+        302,
+        `${appOrigin()}/?oauth_error=${encodeURIComponent("OAuth callback missing code or state")}`,
+      );
       return;
     }
 
@@ -99,26 +106,34 @@ export const oauthCallback = onRequest({ cors: true }, async (req, res) => {
     const stateRef = db.doc(`oauthStates/${parsed.nonce}`);
     const stateSnap = await stateRef.get();
     if (!stateSnap.exists) {
-      res.status(400).send("state expired or unknown");
+      console.error("[oauthCallback] state expired or unknown", { nonce: parsed.nonce, provider });
+      res.redirect(
+        302,
+        `${appOrigin()}/?oauth_error=${encodeURIComponent("OAuth state expired — try Connect again")}`,
+      );
       return;
     }
     const st = stateSnap.data() ?? {};
     await stateRef.delete().catch(() => undefined);
     if (st.uid !== parsed.uid || st.provider !== provider) {
-      res.status(400).send("state mismatch");
+      res.redirect(302, `${appOrigin()}/?oauth_error=${encodeURIComponent("OAuth state mismatch")}`);
       return;
     }
     if (Number(st.expiresAt ?? 0) < Date.now()) {
-      res.status(400).send("state expired");
+      res.redirect(
+        302,
+        `${appOrigin()}/?oauth_error=${encodeURIComponent("OAuth state expired — try Connect again")}`,
+      );
       return;
     }
     const codeVerifier = String(st.codeVerifier ?? "");
     if (!codeVerifier) {
-      res.status(400).send("missing PKCE verifier");
+      res.redirect(302, `${appOrigin()}/?oauth_error=${encodeURIComponent("Missing PKCE verifier")}`);
       return;
     }
 
     try {
+      console.info("[oauthCallback] exchanging code", { provider, uid: parsed.uid });
       const tokens = await exchangeAuthorizationCode({ provider, code, codeVerifier });
       const accountId = `acc_${provider}_${Date.now().toString(36)}`;
       const secretRef = await writeOAuthSecret(parsed.uid, accountId, {
@@ -157,7 +172,7 @@ export const oauthCallback = onRequest({ cors: true }, async (req, res) => {
     }
 });
 
-export const disconnectAccount = onCall({ cors: true }, async (req) => {
+export const disconnectAccount = onCall({ region: "europe-west3", cors: true }, async (req) => {
     if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
     const accountId = String(req.data?.accountId ?? "");
     if (!accountId) throw new HttpsError("invalid-argument", "accountId required");
@@ -207,7 +222,7 @@ export const disconnectAccount = onCall({ cors: true }, async (req) => {
 });
 
 /** Pause / resume sync without disconnecting. */
-export const setAccountPaused = onCall({ cors: true }, async (req) => {
+export const setAccountPaused = onCall({ region: "europe-west3", cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
   const accountId = String(req.data?.accountId ?? "");
   const paused = req.data?.paused === true;
