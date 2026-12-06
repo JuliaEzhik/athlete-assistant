@@ -3,9 +3,10 @@
 Use after Functions secrets are set and `npm run deploy:functions` (or emulator with `OAUTH_DEV_STORE=1`).
 
 ## Test emails
-Provide:
-- Google mailbox (Gmail) used as **primary writable calendar**
-- Microsoft mailbox (Outlook / work) used as **second mail + calendar source**
+- Google (primary writable calendar): `iselle.test.julia@gmail.com`
+- Microsoft (second mail + calendar): `juliazhuravleva.iselle@outlook.com`
+
+**No Blaze?** Use the Functions emulator instead — see [local-dual-account.md](./local-dual-account.md).
 
 Sign in to the PWA with a **Firebase** user (not offline Ava demo).
 

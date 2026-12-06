@@ -216,6 +216,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       }
       // Production OAuth when Firebase-authenticated
       if (authMode === "firebase" && app) {
+        const useEmu = import.meta.env.VITE_USE_FUNCTIONS_EMULATOR === "1";
         try {
           const { authorizeUrl } = await callStartOAuth(
             app,
@@ -224,8 +225,11 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
           window.location.assign(authorizeUrl);
           return null;
         } catch (e) {
-          setLastSyncError(e instanceof Error ? e.message : String(e));
-          // Fall through to demo connect if OAuth not configured (local pitch)
+          const msg = e instanceof Error ? e.message : String(e);
+          setLastSyncError(msg);
+          // Live/emulator path: surface the error (do not silently fake-connect).
+          if (useEmu || hasLiveAccounts) return null;
+          // Offline pitch without Functions: keep demo connect.
           const n = accounts.filter((a) => a.provider === provider).length;
           return connectDemo(provider, demoEmail(provider, n));
         }
@@ -233,7 +237,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       const n = accounts.filter((a) => a.provider === provider).length;
       return connectDemo(provider, demoEmail(provider, n));
     },
-    [accounts, connectDemo, authMode, app],
+    [accounts, connectDemo, authMode, app, hasLiveAccounts],
   );
 
   const setPaused = useCallback(

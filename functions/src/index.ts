@@ -3,7 +3,9 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { setGlobalOptions } from "firebase-functions/v2";
+import { loadFunctionsEnv } from "./loadEnv.ts";
 
+loadFunctionsEnv();
 initializeApp();
 setGlobalOptions({ region: "europe-west3", maxInstances: 10 });
 

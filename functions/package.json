@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=lib/index.js --external:firebase-admin --external:firebase-functions --external:@google-cloud/secret-manager --alias:@chief/core=../packages/core/src/index.ts --alias:@chief/adapters=../packages/adapters/src/index.ts",
-    "serve": "npm run build && npx -y firebase-tools@latest emulators:start --only functions,firestore"
+    "serve": "npm run build && npx -y firebase-tools@latest emulators:start --only functions --project iselle-5339"
   },
   "dependencies": {
     "@google-cloud/secret-manager": "^5.6.0",

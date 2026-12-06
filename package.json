@@ -20,7 +20,9 @@
     "simulate:reschedule": "node --experimental-strip-types --no-warnings scripts/simulate-reschedule.ts",
     "simulate:reply": "node --experimental-strip-types --no-warnings scripts/simulate-reply.ts",
     "deploy": "npm run build && npx -y firebase-tools@latest deploy --only hosting,firestore,remoteconfig",
-    "deploy:functions": "npx -y firebase-tools@latest deploy --only functions"
+    "deploy:functions": "npx -y firebase-tools@latest deploy --only functions",
+    "emu:functions": "npm run build:functions && npx -y firebase-tools@latest emulators:start --only functions --project iselle-5339",
+    "dev:live": "echo \"Terminal A: npm run emu:functions\\nTerminal B: VITE_USE_FUNCTIONS_EMULATOR=1 npm run dev\\nSee docs/local-dual-account.md\""
   },
   "devDependencies": {
     "typescript": "^5.9.3",

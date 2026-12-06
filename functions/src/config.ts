@@ -21,6 +21,9 @@ export function oauthRedirectUri(): string {
   const fromEnv =
     optionalEnv("OAUTH_REDIRECT_URI") || optionalEnv("FUNCTION_OAUTH_CALLBACK_URL");
   if (fromEnv) return fromEnv;
+  if (process.env.FUNCTIONS_EMULATOR === "true") {
+    return `http://127.0.0.1:5001/${gcpProjectId()}/europe-west3/oauthCallback`;
+  }
   return requireEnv("OAUTH_REDIRECT_URI");
 }
 
@@ -80,6 +83,6 @@ export function gcpProjectId(): string {
     optionalEnv("GCLOUD_PROJECT") ||
     optionalEnv("GCP_PROJECT") ||
     optionalEnv("GOOGLE_CLOUD_PROJECT") ||
-    "demo-chief"
+    "iselle-5339"
   );
 }

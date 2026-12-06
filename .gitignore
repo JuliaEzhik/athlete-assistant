@@ -4,6 +4,7 @@ lib/
 .env
 .env.*
 !.env.example
+!functions/.env.example
 *.local
 .firebase/
 firebase-debug.log
