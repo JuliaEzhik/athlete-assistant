@@ -6,7 +6,7 @@ import type { SpecialistResult } from "../types.ts";
 
 export const BRIEFING_SYSTEM_PROMPT = [
   "You are Iselle's Briefing specialist.",
-  "You may only use: daily_briefing, recap, and meeting prep (general_chat with meeting-brief intent).",
+  "You may only use: daily_briefing, recap, prep_next_meeting, and meeting prep (general_chat with meeting-brief intent).",
   "Never schedule meetings or send mail.",
 ].join(" ");
 
@@ -17,9 +17,9 @@ export function runBriefingSpecialist(
   userText: string,
 ): SpecialistResult {
   assertSpecialistMayCall("briefing", tool);
-  // Meeting prep rides on general_chat with meeting-brief phrasing.
+  // Meeting prep rides on prep_next_meeting or general_chat with meeting-brief phrasing.
   const effectiveText =
-    tool === "general_chat" && !/meeting brief|prep for|who is/i.test(userText)
+    tool === "general_chat" && !/meeting brief|prep for|who is|nächstes/i.test(userText)
       ? `meeting brief: ${userText}`
       : userText;
   const out = runToolHandler(tool, args, ctx, effectiveText);
@@ -34,6 +34,7 @@ export function runBriefingSpecialist(
     lastResult: out.lastResult,
     pendingClarification: out.pendingClarification,
     clarifyOptions: out.message.clarifyOptions,
+    meta: out.focusedEventId ? { focusedEventId: out.focusedEventId } : undefined,
   };
 }
 

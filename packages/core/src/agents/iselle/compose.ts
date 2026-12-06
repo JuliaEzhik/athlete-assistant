@@ -1,4 +1,8 @@
 import type { AssistantContext } from "../../worker/assistantTypes.ts";
+import {
+  fallbackWithSuggestions,
+  isGenericFallbackText,
+} from "../../worker/nextMeetingBrief.ts";
 import { AGENT_LABEL, type SpecialistResult } from "../types.ts";
 
 /** Combine specialist outputs into one Iselle-voice reply. */
@@ -6,25 +10,40 @@ export function composeIselleReply(
   results: SpecialistResult[],
   ctx: AssistantContext,
   opts?: { directText?: string },
-): { text: string; sources: string[]; actionCards: SpecialistResult["actionCards"]; meetingIntake?: SpecialistResult["meetingIntake"] } {
+): {
+  text: string;
+  sources: string[];
+  actionCards: SpecialistResult["actionCards"];
+  meetingIntake?: SpecialistResult["meetingIntake"];
+  clarifyOptions?: Array<{ label: string; value: string }>;
+} {
   void ctx;
   if (opts?.directText) {
-    // Capability blurbs only when the model dumps a menu unprompted — keep short ask instead
-    if (/i can brief|here — i can|what should we tackle|i can help with/i.test(opts.directText)) {
+    // Capability / generic blurbs → suggestions with chips (never “What would you like to do?.”)
+    if (
+      isGenericFallbackText(opts.directText) ||
+      /i can brief|here — i can|what should we tackle|i can help with|what would you like to do/i.test(
+        opts.directText,
+      )
+    ) {
+      const fb = fallbackWithSuggestions("en");
       return {
-        text: "What would you like to do?",
+        text: fb.text,
         sources: [],
         actionCards: [],
+        clarifyOptions: fb.chips,
       };
     }
     return { text: opts.directText, sources: [], actionCards: [] };
   }
 
   if (results.length === 0) {
+    const fb = fallbackWithSuggestions("en");
     return {
-      text: "What would you like to do?",
+      text: fb.text,
       sources: [],
       actionCards: [],
+      clarifyOptions: fb.chips,
     };
   }
 

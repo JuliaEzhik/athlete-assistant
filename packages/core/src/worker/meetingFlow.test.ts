@@ -81,8 +81,8 @@ describe("guided meeting flow", () => {
     expect(booked.meetingDraft?.date).toBe("2026-12-04");
     expect(booked.meetingDraft?.start).toBe("15:00");
     expect(booked.meetingDraft?.attendees.some((a) => /anna/i.test(a.name))).toBe(true);
-    // Title filled → skip to summary or who already asked
-    expect(["summary", "title", "who"]).toContain(booked.meetingDraft?.step);
+    // Title filled → who / agenda / summary
+    expect(["summary", "title", "who", "agenda"]).toContain(booked.meetingDraft?.step);
     void out;
   });
 
@@ -167,16 +167,15 @@ describe("guided meeting flow", () => {
       ctx(),
     );
     let focus = nextConversationState(undefined, start);
-    // Skip title if asked
     if (focus.meetingDraft?.step === "title") {
-      const skipped = runAssistantTurnSync("skip", ctx(), { focus });
-      focus = nextConversationState(focus, skipped);
+      const titled = runAssistantTurnSync("Sync", ctx(), { focus });
+      focus = nextConversationState(focus, titled);
     }
     if (focus.meetingDraft?.step === "who") {
       const who = runAssistantTurnSync("block for myself", ctx(), { focus });
       focus = nextConversationState(focus, who);
     }
-    if (focus.meetingDraft?.step === "title") {
+    if (focus.meetingDraft?.step === "agenda") {
       const skipped = runAssistantTurnSync("skip", ctx(), { focus });
       focus = nextConversationState(focus, skipped);
     }
@@ -188,6 +187,8 @@ describe("guided meeting flow", () => {
     expect(confirmed.actionCards.every((c) => c.type !== "send_email")).toBe(true);
     expect(confirmed.message.text).toMatch(/Done —|Fertig —/);
     expect(confirmed.meetingDraft?.status).toBe("confirmed");
+    const create = confirmed.actionCards.find((c) => c.type === "create_event");
+    expect(String(create?.payload.title ?? "")).toMatch(/Sync/i);
   });
 
   it("i) German Meeting planen", () => {

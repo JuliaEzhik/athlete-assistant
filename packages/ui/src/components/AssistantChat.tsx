@@ -38,9 +38,9 @@ const STARTERS: Array<{ label: string; hint: string; prompt: string }> = [
     prompt: "What calendar conflicts do I have?",
   },
   {
-    label: "Slot + invite",
-    hint: "Scheduler + Mail in one hop",
-    prompt: "Find a free slot tomorrow afternoon and draft an invite",
+    label: "Write an email",
+    hint: "Compose a new email",
+    prompt: "Write an email",
   },
   {
     label: "Set a meeting",
@@ -443,6 +443,7 @@ export function AssistantChat({
         routeTrace: result.routeTrace,
         viaAgent: result.viaAgent,
         specialists: result.specialists,
+        routeSource: result.routeSource,
       };
 
       if (result.lessonToRecord) {
@@ -691,11 +692,6 @@ export function AssistantChat({
                   ))}
                 </div>
               )}
-            {t.content.role === "assistant" && (
-              <span className="model-badge" data-model="local" title="Hybrid AI routing">
-                LOCAL
-              </span>
-            )}
             {t.content.sources && t.content.sources.length > 0 && (
               <p className="action-card-sources">
                 Sources:{" "}
@@ -806,7 +802,7 @@ export function AssistantChat({
                 }}
                 onApprove={async () => {
                   data.approvalGate.transition(actionId, "approved", "Approve");
-                  await data.approvalGate.execute(actionId);
+                  const { result: execResult } = await data.approvalGate.execute(actionId);
                   const next = data.approvalGate.get(actionId)!;
                   setTurns((prev) =>
                     prev.map((turn) =>
@@ -821,6 +817,44 @@ export function AssistantChat({
                           },
                     ),
                   );
+                  // Persist created/updated event id for post-create follow-ups (“make it 1 hour”).
+                  if (
+                    (card.type === "create_event" || card.type === "update_event") &&
+                    execResult.ok
+                  ) {
+                    const eventId = String(
+                      (execResult.result as { eventId?: string }).eventId ??
+                        next.payload.eventId ??
+                        "",
+                    );
+                    chat.setConversationState((prev) => {
+                      const created = prev?.lastCreatedEvent;
+                      if (!created && card.type !== "create_event") return prev ?? {};
+                      const start = String(card.payload.start ?? created?.start ?? "");
+                      const end = String(card.payload.end ?? created?.end ?? "");
+                      const title = String(card.payload.title ?? created?.title ?? "Meeting");
+                      const durationMinutes = Number(
+                        card.payload.durationMinutes ?? created?.durationMinutes ?? 30,
+                      );
+                      return {
+                        ...prev,
+                        lastCreatedEvent: {
+                          id: eventId || created?.id,
+                          title,
+                          start: start || created?.start || new Date().toISOString(),
+                          end: end || created?.end || new Date().toISOString(),
+                          durationMinutes,
+                          attendees: created?.attendees ?? [],
+                          date:
+                            created?.date ??
+                            (start ? start.slice(0, 10) : new Date().toISOString().slice(0, 10)),
+                          createdAt: created?.createdAt ?? new Date().toISOString(),
+                          approved: true,
+                        },
+                        focusedEventId: eventId || prev?.focusedEventId,
+                      };
+                    });
+                  }
                 }}
                 onReject={() => {
                   setPendingReject({ turnId: t.id, actionId, card });

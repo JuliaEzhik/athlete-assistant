@@ -82,13 +82,16 @@ describe("tool registry", () => {
         "ask_clarification",
         "check_attendee_availability",
         "create_meeting",
+        "compose_email",
         "daily_briefing",
         "draft_reply",
+        "edit_event",
         "find_contact",
         "find_free_slots",
         "general_chat",
         "list_conflicts",
         "move_meeting",
+        "prep_next_meeting",
         "prioritize_emails",
         "read_email",
         "recap",
@@ -156,7 +159,12 @@ describe("intent corpus (phrasings)", () => {
         continue;
       }
       expect(out.toolUsed, row.text).toBe(row.tool);
-      expect(out.routeSource, row.text).toBe("llm");
+      // Conflicts (and track_reply) may pre-route before Gemini by design.
+      if (row.tool === "list_conflicts" || row.tool === "track_reply" || row.tool === "compose_email") {
+        expect(["llm", "orchestrator", "regex"], row.text).toContain(out.routeSource);
+      } else {
+        expect(out.routeSource, row.text).toBe("llm");
+      }
       const agent = specialistForTool(row.tool, row.text);
       if (agent) expect(out.viaAgent, row.text).toBe(agent);
       else expect(out.viaAgent, row.text).toBe("iselle");

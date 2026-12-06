@@ -4,13 +4,16 @@ export const TOOL_NAMES = [
   "find_free_slots",
   "create_meeting",
   "move_meeting",
+  "edit_event",
   "set_reminder",
   "check_attendee_availability",
   "search_email",
   "draft_reply",
+  "compose_email",
   "read_email",
   "daily_briefing",
   "recap",
+  "prep_next_meeting",
   "list_conflicts",
   "track_reply",
   "find_contact",
@@ -152,6 +155,43 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
     },
   },
   {
+    name: "edit_event",
+    description:
+      "Use when: after a created-meeting recap, change that event — make the duration 1 hour, extend to 90 min, move to 3pm, add Anna, rename to X (EN+DE: mach die Dauer 1 Stunde, verlängere, verschieb auf 15 Uhr, füg Anna hinzu, nenn es X). Use eventId from ## Last created event. Never daily_briefing / create_meeting / repeat the recap. Always needs Approve for calendar writes.",
+    requiresApproval: true,
+    parameters: {
+      type: "object",
+      properties: {
+        eventId: {
+          type: "string",
+          description: "sourceEventId from ## Last created event when known.",
+        },
+        change: {
+          type: "string",
+          enum: ["duration", "move", "add_attendee", "rename", "location"],
+          description: "Which field to change.",
+        },
+        durationMinutes: {
+          type: "number",
+          description: "New length in minutes (for change=duration).",
+        },
+        newStart: {
+          type: "string",
+          description: "New start as YYYY-MM-DDTHH:MM Europe/Berlin (for change=move).",
+        },
+        attendee: {
+          type: "string",
+          description: "Person to add (for change=add_attendee).",
+        },
+        newTitle: {
+          type: "string",
+          description: "New calendar title (for change=rename).",
+        },
+      },
+      required: ["change"],
+    },
+  },
+  {
     name: "set_reminder",
     description:
       "Use when: remind / don't forget / erinnere mich (EN+DE). Not for: calendar meetings or email drafts. Always needs Approve. Prefer when as YYYY-MM-DDTHH:MM Europe/Berlin (e.g. 2026-12-03T18:00).",
@@ -204,7 +244,7 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "draft_reply",
     description:
-      "Use when: she asks to write or reply to an email (EN: reply saying yes, draft an email; DE: Antwort schreiben, schreib eine Mail). Also for tone refine (shorter, softer, kürzer). Not for: scheduling a meeting, calendar invite, or Termin anlegen — those are create_meeting / the Scheduler meeting flow. Always needs Approve to send.",
+      "Use when: she asks to reply to an existing email thread (EN: reply saying yes, draft a reply to this email; DE: Antwort schreiben, antworte auf diese Mail). Also for tone refine on that reply (shorter, softer, kürzer). Not for: composing a brand-new email to someone (compose_email), scheduling, or Termin anlegen. Always needs Approve to send.",
     requiresApproval: true,
     requiredSlots: ["message"],
     parameters: {
@@ -229,6 +269,33 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         intent: {
           type: "string",
           description: "User intent for the draft, e.g. accept, decline, ask for later, make shorter.",
+        },
+      },
+    },
+  },
+  {
+    name: "compose_email",
+    description:
+      "Use when: she wants a *new* outgoing email (not a reply) — EN: write an email, send email to my manager; DE: E-Mail schreiben, schreib eine E-Mail an…. Collect recipient + what to say, then propose a send_email card. Not for: reply to this email / draft_reply, meetings, or track_reply. Always needs Approve to send.",
+    requiresApproval: true,
+    parameters: {
+      type: "object",
+      properties: {
+        to: {
+          type: "string",
+          description: "Recipient email or name (e.g. my manager, markus@…).",
+        },
+        intent: {
+          type: "string",
+          description: "What the email should say / ask.",
+        },
+        subject: {
+          type: "string",
+          description: "Optional subject line.",
+        },
+        body: {
+          type: "string",
+          description: "Optional full body if already drafted.",
         },
       },
     },
@@ -293,6 +360,25 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
     },
   },
   {
+    name: "prep_next_meeting",
+    description:
+      "Use when: brief me for my next meeting / brief me für mein nächstes Meeting / prep for my next meeting / nächstes Meeting vorbereiten. Also for a named meeting brief when she says prep/brief for X. Next = earliest non-cancelled non-all-day event with end > now (in-progress counts). Never treat 'my next meeting' as a title. Never prioritize_emails. Sets focused event.",
+    requiresApproval: false,
+    parameters: {
+      type: "object",
+      properties: {
+        titleHint: {
+          type: "string",
+          description: "Optional event title fragment when she named a meeting; omit for next upcoming.",
+        },
+        ordinal: {
+          type: "number",
+          description: "1-based index into ## Last result events (e.g. brief the second one).",
+        },
+      },
+    },
+  },
+  {
     name: "list_conflicts",
     description:
       "Use when: calendar clashes / overlaps / double-booking (EN: any clashes; DE: überschneidet sich was). Not for: free-slot search or day briefing.",
@@ -310,8 +396,8 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
   {
     name: "track_reply",
     description:
-      "Use when: watch a thread for a reply / follow up (EN: track reply; DE: Antwort abwarten). Always needs Approve. Not for: drafting the reply itself.",
-    requiresApproval: true,
+      "Use when: watch a thread for a reply (EN: track reply on the sponsor email; DE: Antwort verfolgen). Ask which thread (or confirm one match with Yes/Other), then brief from the stored summary and arm a watch — Approve is not required. Not for drafting a send.",
+    requiresApproval: false,
     parameters: {
       type: "object",
       properties: {

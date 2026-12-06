@@ -61,7 +61,7 @@ const LABELS: Record<
 };
 
 export function detectReplyLang(text: string): FormatLang {
-  return /\b(der|die|das|und|ich|heute|morgen|gestern|bitte|welche|was|wie|für|nicht|einen|eine|termin|frist|fällig|wichtig)\b/i.test(
+  return /\b(der|die|das|und|ich|heute|morgen|gestern|bitte|welche|was|wie|für|nicht|einen|eine|termin|frist|fällig|wichtig|antwort|verfolgen|verfolge|betreff|gefunden|absender|soll)\b/i.test(
     text,
   )
     ? "de"
@@ -156,9 +156,11 @@ export function formatSections(
           ? `+${extra} weitere`
           : `+${extra} more`
         : null;
-    const lines = shown.map((item, i) =>
-      numbered ? `${i + 1}. ${item}` : `- ${item}`,
-    );
+    const lines = shown.map((item, i) => {
+      // Indent continuation lines so GFM keeps one <li> for stacked items.
+      const body = item.replace(/\n/g, "\n   ");
+      return numbered ? `${i + 1}. ${body}` : `- ${body}`;
+    });
     if (more) lines.push(more);
     // Blank line after label so GFM lists parse as real <ul>/<ol>
     parts.push(`**${title}**\n\n${lines.join("\n")}`);
@@ -184,15 +186,19 @@ export function sanitizeAssistantMarkdown(text: string): string {
     t = wrapped[1]!.trim();
   }
 
-  // Per-line: strip runaway bold that isn't a short section label
+  // Per-line: strip runaway bold only when the line has an odd ** count.
+  // Balanced pairs like `1. **Tue 8 Dec · 09:00–10:00**` stay untouched.
   t = t
     .split("\n")
     .map((line) => {
       const trimmed = line.trim();
       if (SECTION_LABEL.test(trimmed)) return trimmed;
       let L = line;
-      if (/^\*\*/.test(L) && !SECTION_LABEL.test(L.trim())) L = L.replace(/^\*\*\s*/, "");
-      if (/\*\*$/.test(L) && !SECTION_LABEL.test(L.trim())) L = L.replace(/\s*\*\*$/, "");
+      const count = (L.match(/\*\*/g) ?? []).length;
+      if (count % 2 === 1) {
+        if (/^\*\*/.test(L)) L = L.replace(/^\*\*\s*/, "");
+        else if (/\*\*$/.test(L)) L = L.replace(/\s*\*\*$/, "");
+      }
       return L;
     })
     .join("\n");

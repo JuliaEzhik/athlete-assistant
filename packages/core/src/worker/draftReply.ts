@@ -1,6 +1,7 @@
 import type { DraftDoc } from "../model.ts";
 import type { NormalizedMessage } from "../schemas.ts";
 import { DEFAULT_ATHLETE_PROFILE, type AthleteProfile } from "./profile.ts";
+import { looksLikePaymentOrWire, safeDraftBodyForPayment } from "./trackReply.ts";
 
 export type DraftTone =
   | "default"
@@ -242,6 +243,9 @@ export function draftReply(input: DraftReplyInput): DraftDoc {
   let body: string;
   if (input.baseBody?.trim()) {
     body = applyTone(input.baseBody.trim(), tone === "default" ? "natural" : tone, signOff);
+  } else if (looksLikePaymentOrWire(text)) {
+    // Never agree to payment/wire mails or echo bank details.
+    body = safeDraftBodyForPayment(who, profile.managerName, signOff);
   } else if (
     /yes\/no|confirm|which works|available|verfügbar|attendance/i.test(text) ||
     intent.includes("accept")

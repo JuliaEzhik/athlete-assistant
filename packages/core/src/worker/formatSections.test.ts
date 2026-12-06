@@ -66,6 +66,25 @@ describe("formatSections", () => {
     expect(clean.endsWith("**")).toBe(false);
   });
 
+  it("sanitizeAssistantMarkdown keeps balanced bold on numbered conflict lines", () => {
+    const dateOnly = "1. **Tue 8 Dec · 09:00–10:00**";
+    expect(sanitizeAssistantMarkdown(dateOnly)).toBe(dateOnly);
+    const withPair = "1. **Tue 8 Dec · 09:00–10:00** — Training block 16 (Google) ↔ Selection committee 15 (Microsoft)";
+    expect(sanitizeAssistantMarkdown(withPair)).toBe(withPair);
+    const multi = [
+      "Found 2 calendar conflicts across Google + Microsoft.",
+      "",
+      "**Conflicts**",
+      "",
+      "1. **Tue 8 Dec · 09:00–10:00** — A (Google) ↔ B (Microsoft)",
+      "2. **Tue 8 Dec · 14:00–15:00** — C (Google) ↔ D (Microsoft)",
+    ].join("\n");
+    const clean = sanitizeAssistantMarkdown(multi);
+    expect(clean).toContain("1. **Tue 8 Dec · 09:00–10:00** — A (Google) ↔ B (Microsoft)");
+    expect(clean).toContain("2. **Tue 8 Dec · 14:00–15:00** — C (Google) ↔ D (Microsoft)");
+    expect((clean.match(/\*\*/g)?.length ?? 0) % 2).toBe(0);
+  });
+
   it("short answer stays prose — no list, no section labels", () => {
     const text = formatReplyOrProse(
       [{ title: "Calendar", items: ["09:00 Example Physio"] }],

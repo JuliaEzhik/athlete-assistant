@@ -211,7 +211,9 @@ button {
 
 .assistant-stub__bubble {
   margin: 0;
-  max-width: 92%;
+  max-width: min(92%, 100%);
+  min-width: 0;
+  width: auto;
   padding: 0.75rem 0.9rem;
   border-radius: 16px 16px 16px 6px;
   background: var(--primary-muted);
@@ -222,6 +224,7 @@ button {
   line-height: 1.45;
   overflow-wrap: anywhere;
   word-break: break-word;
+  overflow-x: auto;
 }
 
 .assistant-stub__bubble[data-role="user"] {
@@ -237,6 +240,9 @@ button {
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   min-height: 0;
   height: 100%;
   /* Avoid page jump when the mobile keyboard opens */
@@ -303,6 +309,9 @@ button {
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   min-height: 0;
   gap: 0.55rem;
 }
@@ -345,9 +354,23 @@ button {
 .assistant-chat.is-focus .assistant-thread {
   gap: 1.1rem;
   padding: 0.5rem 0 1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.assistant-chat.is-focus .assistant-thread > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.assistant-chat.is-focus .assistant-turn {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .assistant-chat.is-focus .assistant-stub__bubble {
+  min-width: 0;
   max-width: 100%;
   padding: 0;
   border: none;
@@ -370,10 +393,6 @@ button {
   border: none;
   font-size: 0.98rem;
   line-height: 1.5;
-}
-
-.assistant-chat.is-focus .assistant-turn[data-role="assistant"] .model-badge {
-  margin-top: 0.35rem;
 }
 
 .assistant-chat.is-focus .iselle-suggestions {
@@ -778,17 +797,29 @@ body.iselle-focus-open {
   flex-direction: column;
   gap: 0.65rem;
   flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   min-height: 0;
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 0.15rem 0.1rem 0.45rem;
   overscroll-behavior: contain;
 }
 
+.assistant-thread > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .assistant-turn {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.35rem;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
 }
 
 .assistant-turn[data-role="user"] {
@@ -863,15 +894,23 @@ body.iselle-focus-open {
   display: flex;
   flex-direction: column;
   gap: 0;
+  min-width: 0;
+  max-width: 100%;
   font-weight: var(--weight-regular, 400);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .assistant-md__p {
   margin: 0 0 0.35rem;
+  max-width: 100%;
+  min-width: 0;
   font-size: 0.875rem;
   line-height: 1.45;
   font-weight: var(--weight-regular, 400);
   color: var(--text-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .assistant-md__p:first-child {
@@ -888,17 +927,24 @@ body.iselle-focus-open {
 }
 
 .assistant-md__strong {
+  min-width: 0;
   font-weight: var(--weight-semibold);
   color: var(--text-primary);
   font-size: inherit;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .assistant-md__ul,
 .assistant-md__ol {
   margin: 0.25rem 0 0.6rem;
   padding: 0 0 0 1.15rem;
+  max-width: 100%;
+  min-width: 0;
   list-style: disc;
   display: block;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .assistant-md__ol {
@@ -908,11 +954,22 @@ body.iselle-focus-open {
 .assistant-md__li {
   margin: 0.15rem 0;
   padding: 0;
+  max-width: 100%;
+  min-width: 0;
   font-size: 0.875rem;
   line-height: 1.45;
   font-weight: var(--weight-regular, 400);
   color: var(--text-primary);
   display: list-item;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.assistant-md__li > p,
+.assistant-md li p {
+  margin: 0;
+  display: inline;
 }
 
 .assistant-md__ul > .assistant-md__li::before,
@@ -925,6 +982,8 @@ body.iselle-focus-open {
   flex-direction: column;
   gap: 0.5rem;
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
   padding: 0.6rem 0.7rem 0.7rem;
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
@@ -3163,6 +3222,8 @@ body.iselle-focus-open {
 
 .action-card {
   margin-top: 0.65rem;
+  min-width: 0;
+  max-width: 100%;
   padding: 0.75rem 0.8rem;
   border-radius: var(--radius-md);
   border: 1px solid rgba(81, 118, 249, 0.22);
@@ -3235,6 +3296,39 @@ body.iselle-focus-open {
   font-weight: 600;
   line-height: 1.4;
   color: var(--text-secondary);
+}
+
+.action-card-meta {
+  margin: 0 0 0.35rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.action-card-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
+}
+
+.action-card-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.action-card-field input {
+  font: inherit;
+  font-weight: 500;
+  color: var(--text-primary);
+  padding: 0.4rem 0.5rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: #fff;
 }
 
 .action-card-sources {

@@ -39,6 +39,7 @@ export interface ChatTurn {
   }>;
   viaAgent?: string;
   specialists?: string[];
+  routeSource?: string;
 }
 
 export interface ChatSession {

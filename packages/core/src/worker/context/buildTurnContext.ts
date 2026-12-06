@@ -33,6 +33,7 @@ import {
   buildLastResultPromptLines,
   type LastResult,
 } from "./lastResult.ts";
+import { formatLastCreatedEventPromptLine } from "../editEvent.ts";
 
 export type { PendingClarification, ClarifyOption } from "./clarifyTypes.ts";
 export type { LastResult, LastResultEmail, LastResultEvent } from "./lastResult.ts";
@@ -53,6 +54,14 @@ export interface ConversationFocus {
   lastResult?: LastResult;
   /** Guided Scheduler meeting-booking draft (one question per turn). */
   meetingDraft?: import("../meetingFlow.ts").MeetingDraft | null;
+  /** Meeting she just created — follow-ups like “make it 1 hour” refer to this. */
+  lastCreatedEvent?: import("../editEvent.ts").LastCreatedEvent | null;
+  /** Track-reply choose/confirm step (which email to watch). */
+  pendingTrackReply?: import("../trackReply.ts").PendingTrackReply | null;
+  /** Armed reply watches (no Approve card). */
+  replyWatches?: import("../trackReply.ts").ReplyWatch[];
+  /** Pending new-email compose draft. */
+  composeDraft?: import("../composeEmail.ts").ComposeDraft | null;
 }
 
 export interface TurnContextContact {
@@ -408,6 +417,12 @@ export function buildTurnContext(input: BuildTurnContextInput): TurnContext {
     ),
     styleLines: styleProfileToPromptLines(getStyleProfile(input.agentMemory)),
     toPrompt() {
+      const created = input.focus?.lastCreatedEvent;
+      const createdLines = created
+        ? [
+            formatLastCreatedEventPromptLine(created, input.timeZone ?? DEFAULT_TZ),
+          ]
+        : ["(none — no meeting just created this chat)"];
       return [
         `## Now`,
         `Current time: ${this.nowLocal} (${this.weekday}), time zone ${this.timeZone}.`,
@@ -425,6 +440,9 @@ export function buildTurnContext(input: BuildTurnContextInput): TurnContext {
         ``,
         `## Last result (from the previous assistant turn — use this for follow-ups)`,
         ...this.lastResultLines,
+        ``,
+        `## Last created event (the meeting we just set up — follow-ups like "make it 1 hour", "move to 3pm", "add Anna", "rename to X" refer to this)`,
+        ...createdLines,
         ``,
         `## Focus in this conversation`,
         ...this.focusLines,

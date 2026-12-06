@@ -41,6 +41,11 @@ export function nextConversationState(
     | "pendingClarification"
     | "lastResult"
     | "meetingDraft"
+    | "lastCreatedEvent"
+    | "focusedEventId"
+    | "pendingTrackReply"
+    | "replyWatches"
+    | "composeDraft"
   >,
   opts?: {
     pinnedMessageId?: string;
@@ -62,6 +67,9 @@ export function nextConversationState(
     "recap",
     "search_email",
     "prioritize_emails",
+    "find_free_slots",
+    "list_conflicts",
+    "prep_next_meeting",
   ];
   const tool = result.toolUsed ?? undefined;
   const fromMailTool =
@@ -78,7 +86,23 @@ export function nextConversationState(
     prev?.focusedMessageId;
 
   const fromEventSource = sources.find((s) => /(?:^|_)evt|_event/i.test(s));
-  const focusedEventId = opts?.focusedEventId || fromEventSource || prev?.focusedEventId;
+  const fromResultFocus =
+    result.focusedEventId === null
+      ? undefined
+      : result.focusedEventId !== undefined
+        ? result.focusedEventId
+        : undefined;
+  const fromLastEvent =
+    result.lastResult?.events[0]?.id &&
+    (tool === "prep_next_meeting" || tool === "daily_briefing" || tool === "recap")
+      ? result.lastResult.events[0]!.id
+      : undefined;
+  const focusedEventId =
+    opts?.focusedEventId ||
+    fromResultFocus ||
+    fromLastEvent ||
+    fromEventSource ||
+    prev?.focusedEventId;
 
   let pendingClarification: PendingClarification | string | undefined;
   let clarifyCount = prev?.clarifyCount ?? 0;
@@ -117,6 +141,34 @@ export function nextConversationState(
         ? result.meetingDraft
         : prev?.meetingDraft;
 
+  const lastCreatedEvent =
+    result.lastCreatedEvent === null
+      ? undefined
+      : result.lastCreatedEvent !== undefined
+        ? result.lastCreatedEvent
+        : prev?.lastCreatedEvent;
+
+  const pendingTrackReply =
+    result.pendingTrackReply === null
+      ? undefined
+      : result.pendingTrackReply !== undefined
+        ? result.pendingTrackReply
+        : tool === "track_reply"
+          ? undefined
+          : prev?.pendingTrackReply;
+
+  const replyWatches =
+    result.replyWatches !== undefined ? result.replyWatches : prev?.replyWatches;
+
+  const composeDraft =
+    result.composeDraft === null
+      ? undefined
+      : result.composeDraft !== undefined
+        ? result.composeDraft
+        : tool === "compose_email"
+          ? prev?.composeDraft
+          : prev?.composeDraft;
+
   return {
     focusedMessageId,
     focusedEventId,
@@ -127,5 +179,13 @@ export function nextConversationState(
     lastClarifyQuestion,
     lastResult: result.lastResult ?? prev?.lastResult,
     ...(meetingDraft !== undefined ? { meetingDraft } : { meetingDraft: undefined }),
+    ...(lastCreatedEvent !== undefined
+      ? { lastCreatedEvent }
+      : { lastCreatedEvent: undefined }),
+    ...(pendingTrackReply !== undefined
+      ? { pendingTrackReply }
+      : { pendingTrackReply: undefined }),
+    ...(replyWatches !== undefined ? { replyWatches } : {}),
+    ...(composeDraft !== undefined ? { composeDraft } : { composeDraft: undefined }),
   };
 }

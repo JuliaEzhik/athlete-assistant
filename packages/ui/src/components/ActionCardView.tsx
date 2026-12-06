@@ -23,14 +23,27 @@ export function ActionCardView({
   /** Dismiss the draft/task form without sending. */
   onClose?: () => void;
 }) {
+  const isEmail = card.type === "send_email";
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(String(card.payload.body ?? card.summary));
+  const [to, setTo] = useState(String(card.payload.to ?? ""));
+  const [subject, setSubject] = useState(String(card.payload.subject ?? ""));
   const status = action?.status ?? card.status;
   const locked = status === "executed" || status === "rejected" || status === "failed";
   const via =
     card.viaAgent ??
-    (typeof card.payload.viaAgent === "string" ? (card.payload.viaAgent as ActionCard["viaAgent"]) : undefined);
+    (typeof card.payload.viaAgent === "string" ? (card.payload.viaAgent as ActionCard["viaAgent"] ) : undefined);
   const badge = via ? AGENT_BADGE[via] : null;
+
+  const commitEdit = () => {
+    if (!onEdit) return;
+    onEdit(
+      isEmail
+        ? { ...card.payload, to, subject, body }
+        : { ...card.payload, body },
+    );
+    setEditing(false);
+  };
 
   return (
     <div className="action-card" data-status={status} data-via-agent={via ?? undefined}>
@@ -47,14 +60,49 @@ export function ActionCardView({
         </div>
       </header>
       {editing && onEdit ? (
-        <textarea
-          className="brief-goal"
-          rows={5}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-        />
+        <div className="action-card-edit">
+          {isEmail && (
+            <>
+              <label className="action-card-field">
+                <span>To</span>
+                <input
+                  type="text"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  autoComplete="email"
+                />
+              </label>
+              <label className="action-card-field">
+                <span>Subject</span>
+                <input
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <label className="action-card-field">
+            <span>Body</span>
+            <textarea
+              className="brief-goal"
+              rows={5}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </label>
+        </div>
       ) : (
-        <p className="action-card-summary">{String(card.payload.body ?? card.summary)}</p>
+        <div className="action-card-summary-block">
+          {isEmail && (to || subject) && (
+            <p className="action-card-meta">
+              {to ? <><strong>To:</strong> {to}</> : null}
+              {to && subject ? <br /> : null}
+              {subject ? <><strong>Subject:</strong> {subject}</> : null}
+            </p>
+          )}
+          <p className="action-card-summary">{String(card.payload.body ?? card.summary)}</p>
+        </div>
       )}
       {card.sources && card.sources.length > 0 && (
         <p className="action-card-sources">
@@ -72,10 +120,7 @@ export function ActionCardView({
             type="button"
             className="action-btn action-btn--approve"
             onClick={async () => {
-              if (editing && onEdit) {
-                onEdit({ ...card.payload, body });
-                setEditing(false);
-              }
+              if (editing && onEdit) commitEdit();
               await onApprove();
             }}
           >
@@ -88,10 +133,8 @@ export function ActionCardView({
               type="button"
               className="action-btn"
               onClick={() => {
-                if (editing) {
-                  onEdit({ ...card.payload, body });
-                  setEditing(false);
-                } else setEditing(true);
+                if (editing) commitEdit();
+                else setEditing(true);
               }}
             >
               {editing ? "Save edit" : "Edit"}

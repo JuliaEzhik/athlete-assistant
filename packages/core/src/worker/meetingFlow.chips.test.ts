@@ -56,12 +56,13 @@ describe("meeting flow chips + change + afternoon refine", () => {
           date: "2026-12-04",
           start: "15:30",
           durationMinutes: 30,
+          title: "Sync",
           attendees: [],
-          askedSteps: ["date", "time"],
+          askedSteps: ["date", "time", "title"],
         },
       },
     });
-    expect(en.meetingDraft?.step).toBe("title");
+    expect(en.meetingDraft?.step).toBe("agenda");
     expect(en.message.clarifyOptions?.map((o) => o.value)).toEqual(["skip"]);
     expect(en.message.clarifyOptions?.map((o) => o.label)).toEqual(["Skip"]);
     expect(en.message.text).toMatch(/agenda|notes|skip/i);
@@ -74,26 +75,28 @@ describe("meeting flow chips + change + afternoon refine", () => {
           date: "2026-12-04",
           start: "15:30",
           durationMinutes: 30,
+          title: "Sync",
           attendees: [],
-          askedSteps: ["date", "time"],
+          askedSteps: ["date", "time", "title"],
         },
       },
     });
+    expect(de.meetingDraft?.step).toBe("agenda");
     expect(de.message.clarifyOptions?.map((o) => o.value)).toEqual(["skip"]);
     expect(de.message.clarifyOptions?.[0]?.label).toMatch(/Überspringen/i);
   });
 
   it("t2) who step: contacts + Just me, no Cancel", () => {
-    const out = runAssistantTurnSync("15:30", ctx(AFTERNOON_NOW), {
+    const out = runAssistantTurnSync("Focus time", ctx(AFTERNOON_NOW), {
       focus: {
         meetingDraft: {
           status: "collecting",
-          step: "time",
+          step: "title",
           date: "2026-12-04",
-          offeredSlots: ["15:30", "16:00"],
+          start: "15:30",
           durationMinutes: 30,
           attendees: [],
-          askedSteps: ["date", "time"],
+          askedSteps: ["date", "time", "title"],
         },
       },
     });
@@ -299,5 +302,148 @@ describe("meeting flow chips + change + afternoon refine", () => {
         expect(hh!).toBeGreaterThanOrEqual(12);
       }
     }
+  });
+
+  it("other time chip value returns a disjoint slot list", () => {
+    const first = runAssistantTurnSync("today", ctx(AFTERNOON_NOW), {
+      focus: {
+        meetingDraft: {
+          status: "collecting",
+          step: "date",
+          attendees: [],
+          askedSteps: [],
+        },
+      },
+    });
+    expect(first.meetingDraft?.step).toBe("time");
+    const prevSlots = [...(first.meetingDraft?.offeredSlots ?? [])];
+    expect(prevSlots.length).toBeGreaterThan(0);
+    const prevText = first.message.text;
+
+    let focus = nextConversationState(undefined, first);
+    const second = runAssistantTurnSync("other time", ctx(AFTERNOON_NOW), { focus });
+    const nextSlots = second.meetingDraft?.offeredSlots ?? [];
+    expect(second.message.text).not.toBe(prevText);
+    if (nextSlots.length > 0) {
+      for (const s of nextSlots) {
+        expect(prevSlots).not.toContain(s);
+      }
+    } else {
+      expect(second.message.text.toLowerCase()).toMatch(
+        /nothing left|nicht|nächste|nearest|window|anderer tag|another day|frei/,
+      );
+    }
+
+    // German typist label
+    focus = nextConversationState(focus, second);
+    if (focus.meetingDraft?.step === "time" && (focus.meetingDraft.offeredSlots?.length ?? 0) > 0) {
+      const prevDe = [...(focus.meetingDraft.offeredSlots ?? [])];
+      const prevDeText = second.message.text;
+      const de = runAssistantTurnSync("Andere Zeit", ctx(AFTERNOON_NOW), { focus });
+      expect(de.message.text).not.toBe(prevDeText);
+      for (const s of de.meetingDraft?.offeredSlots ?? []) {
+        expect(prevDe).not.toContain(s);
+      }
+    }
+  });
+
+  it("s1) after a time is picked → subject question, no Skip", () => {
+    const out = runAssistantTurnSync("15:30", ctx(AFTERNOON_NOW), {
+      focus: {
+        meetingDraft: {
+          status: "collecting",
+          step: "time",
+          date: "2026-12-04",
+          offeredSlots: ["15:30", "16:00"],
+          durationMinutes: 30,
+          attendees: [],
+          askedSteps: ["date", "time"],
+        },
+      },
+    });
+    expect(out.meetingDraft?.step).toBe("title");
+    expect(out.message.text).toMatch(/what'?s the meeting about|worum geht/i);
+    const vals = out.message.clarifyOptions?.map((o) => o.value) ?? [];
+    expect(vals).not.toContain("skip");
+    expect(
+      vals.some((v) => /focus time|fokuszeit|call with|call mit/i.test(v)),
+    ).toBe(true);
+  });
+
+  it("s2) typing a subject continues to who", () => {
+    const out = runAssistantTurnSync("Sprint planning", ctx(AFTERNOON_NOW), {
+      focus: {
+        meetingDraft: {
+          status: "collecting",
+          step: "title",
+          date: "2026-12-04",
+          start: "15:30",
+          durationMinutes: 30,
+          attendees: [],
+          askedSteps: ["date", "time", "title"],
+        },
+      },
+    });
+    expect(out.meetingDraft?.title).toBe("Sprint planning");
+    expect(out.meetingDraft?.step).toBe("who");
+  });
+
+  it("s3) skip agenda → confirm uses subject as calendar title", () => {
+    let focus = nextConversationState(undefined, {
+      message: { role: "assistant", text: "who?" },
+      actionCards: [],
+      toolUsed: "ask_clarification",
+      meetingDraft: {
+        status: "collecting",
+        step: "who",
+        date: "2026-12-04",
+        start: "15:30",
+        durationMinutes: 30,
+        title: "Sprint planning",
+        attendees: [],
+        askedSteps: ["date", "time", "title"],
+      },
+    });
+    const who = runAssistantTurnSync("block for myself", ctx(AFTERNOON_NOW), { focus });
+    focus = nextConversationState(focus, who);
+    expect(focus.meetingDraft?.step).toBe("agenda");
+    const agenda = runAssistantTurnSync("skip", ctx(AFTERNOON_NOW), { focus });
+    focus = nextConversationState(focus, agenda);
+    expect(focus.meetingDraft?.step).toBe("summary");
+    const confirmed = runAssistantTurnSync("confirm", ctx(AFTERNOON_NOW), { focus });
+    const create = confirmed.actionCards.find((c) => c.type === "create_event");
+    expect(create?.payload.title).toBe("Sprint planning");
+    expect(create?.payload.description).toBeUndefined();
+  });
+
+  it("s4) Change → Title re-asks subject only and returns to summary", () => {
+    let focus = nextConversationState(undefined, {
+      message: { role: "assistant", text: "summary" },
+      actionCards: [],
+      toolUsed: "create_meeting",
+      meetingDraft: {
+        status: "summary",
+        step: "summary",
+        date: "2026-12-04",
+        start: "15:30",
+        durationMinutes: 30,
+        title: "Sync",
+        attendees: [{ name: "Anna", email: "anna@example.com" }],
+        blockForSelf: false,
+        askedSteps: ["date", "time", "title", "who", "agenda"],
+      },
+    });
+    const menu = runAssistantTurnSync("change", ctx(AFTERNOON_NOW), { focus });
+    focus = nextConversationState(focus, menu);
+    const subject = runAssistantTurnSync("change_title", ctx(AFTERNOON_NOW), { focus });
+    focus = nextConversationState(focus, subject);
+    expect(focus.meetingDraft?.step).toBe("title");
+    expect(subject.message.text).toMatch(/what'?s the meeting about|worum geht/i);
+    const done = runAssistantTurnSync("Board prep", ctx(AFTERNOON_NOW), { focus });
+    expect(done.meetingDraft?.step).toBe("summary");
+    expect(done.meetingDraft?.title).toBe("Board prep");
+    expect(done.meetingDraft?.date).toBe("2026-12-04");
+    expect(done.meetingDraft?.start).toBe("15:30");
+    expect(done.meetingDraft?.attendees?.map((a) => a.name)).toEqual(["Anna"]);
   });
 });

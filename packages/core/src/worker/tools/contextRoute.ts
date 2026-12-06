@@ -1,4 +1,5 @@
 import type { AssistantContext } from "../assistantTypes.ts";
+import { wantsTrackReply } from "../trackReply.ts";
 import {
   findMessageBySubject,
   looksLikePersonName,
@@ -25,7 +26,7 @@ export function lastAssistantText(recentTurns?: RecentTurn[]): string | undefine
 export function isAwaitingDraftDetails(recentTurns?: RecentTurn[]): boolean {
   const last = lastAssistantText(recentTurns);
   if (!last) return false;
-  return /who is the email from|what.?s the topic|which (one|email)|couldn.?t find|couldn.?t lock|once i know|happy to draft|i can draft that|paste the subject|most likely matches/i.test(
+  return /who is the email from|what.?s the topic|which (one|email)|couldn.?t find|couldn.?t lock|once i know|happy to draft|i can draft that|paste the subject|most likely matches|von wem ist die mail|welches thema|welche mail|welche meinst du/i.test(
     last,
   );
 }
@@ -154,6 +155,9 @@ export function resolveContextRoute(
 ): RegexRoute | null {
   const text = userText.trim();
   if (!text) return null;
+
+  // Never turn “track reply …” into draft_reply
+  if (wantsTrackReply(text)) return null;
 
   const focus = focusedMessageId(ctx, recentTurns);
   if (isAskingAboutEmailContent(text, { hasFocusedEmail: Boolean(focus) })) {

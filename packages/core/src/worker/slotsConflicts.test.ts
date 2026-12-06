@@ -145,8 +145,16 @@ describe("slots after now + conflicts", () => {
     expect(focus.meetingDraft?.step).toBe("conflict");
     const kept = runAssistantTurnSync("keep_both", ctx(), { focus });
     focus = nextConversationState(focus, kept);
-    // May be on title/summary — drive to confirm
+    // May be on subject / who / agenda / summary — drive to confirm
     if (focus.meetingDraft?.step === "title") {
+      const titled = runAssistantTurnSync("Sync", ctx(), { focus });
+      focus = nextConversationState(focus, titled);
+    }
+    if (focus.meetingDraft?.step === "who") {
+      const who = runAssistantTurnSync("block for myself", ctx(), { focus });
+      focus = nextConversationState(focus, who);
+    }
+    if (focus.meetingDraft?.step === "agenda") {
       const skipped = runAssistantTurnSync("skip", ctx(), { focus });
       focus = nextConversationState(focus, skipped);
     }

@@ -88,4 +88,12 @@ export interface AssistantTurnResult {
   };
   /** Guided meeting-booking draft to persist on conversation state. */
   meetingDraft?: import("./meetingFlow.ts").MeetingDraft | null;
+  /** Meeting she just created — follow-ups like “make it 1 hour” refer to this. */
+  lastCreatedEvent?: import("./editEvent.ts").LastCreatedEvent | null;
+  /** Event she just referred to / briefed — persist via nextConversationState. */
+  focusedEventId?: string | null;
+  pendingTrackReply?: import("./trackReply.ts").PendingTrackReply | null;
+  replyWatches?: import("./trackReply.ts").ReplyWatch[];
+  /** Pending new-email compose (not a thread reply). */
+  composeDraft?: import("./composeEmail.ts").ComposeDraft | null;
 }

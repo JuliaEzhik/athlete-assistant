@@ -7,11 +7,17 @@ import type { ClarifyOption, NormalizedEvent } from "../schemas.ts";
 import type { AssistantContext } from "./assistantTypes.ts";
 import type { AssistantTurnResult } from "./assistantTypes.ts";
 import {
+  formatDurationLabel,
   isScheduleMeetingIntent,
+  isSlotDurationAsk,
   meetingDateFromText,
   normalizeIntentText,
+  parseDurationMinutes,
   resolveMeetingDateIso,
 } from "./tools/regexFallback.ts";
+import { lastCreatedFromDraft } from "./editEvent.ts";
+
+export { parseDurationMinutes, formatDurationLabel } from "./tools/regexFallback.ts";
 import { logIntentRoute } from "./tools/intentLog.ts";
 import {
   findFreeSlots,
@@ -33,8 +39,9 @@ import type { ActionCard } from "../schemas.ts";
 export type MeetingDraftStep =
   | "date"
   | "time"
+  | "title" // calendar subject (required)
   | "who"
-  | "title"
+  | "agenda" // optional notes
   | "summary"
   | "conflict"
   | "change";
@@ -79,6 +86,8 @@ export interface MeetingDraft {
   returnToSummary?: boolean;
   /** Which field the change menu is editing. */
   changeField?: MeetingChangeField;
+  /** Values before a summary-step edit (for "keep previous"). */
+  editBackup?: { durationMinutes?: number; start?: string; date?: string };
 }
 
 export type MeetingFlowResult = AssistantTurnResult & {
@@ -108,6 +117,7 @@ export function isMeetingBookingIntent(text: string): boolean {
   }
   return (
     isScheduleMeetingIntent(t) ||
+    isSlotDurationAsk(t) ||
     /\b(can you schedule a meeting|kannst du (ein )?meeting planen|meeting buchen)\b/i.test(t)
   );
 }
@@ -119,7 +129,7 @@ export function isMeetingFlowCancel(text: string): boolean {
 }
 
 function de(text: string): boolean {
-  return /\b(der|die|das|und|für|heute|morgen|termin|planen|anlegen|mit|bitte|kannst)\b/i.test(
+  return /\b(der|die|das|und|für|heute|morgen|termin|planen|anlegen|mit|bitte|kannst|ich|brauche|mach|stunde|stunden|minuten|uhr|statt|änder|ändere|nenn|nenne|füge?)\b/i.test(
     text,
   );
 }
@@ -347,8 +357,8 @@ function extractFromUtterance(
   const resolvedClock = resolveClockFromText(lower, now, tz, out.date);
   if (resolvedClock) out.start = resolvedClock;
 
-  const dur = lower.match(/(\d{1,3})\s*(min|minutes|mins)/);
-  if (dur) out.durationMinutes = Number(dur[1]);
+  const durMins = parseDurationMinutes(lower);
+  if (durMins != null) out.durationMinutes = durMins;
 
   if (
     /\b(block for (my)?self|just (me|myself)|nur für mich|für mich blockieren|alleine|block the slot)\b/i.test(
@@ -541,21 +551,38 @@ function askTime(
     dateIso = localDateInTz(now, tz);
   }
 
+  const prevOffered = (draft.offeredSlots ?? []).map((s) => s.trim()).filter(Boolean);
+  const banned = new Set(
+    (constraint?.exclude ?? []).map((s) => s.trim()).filter(Boolean),
+  );
+  // Bare "Other time" must always drop every start already shown.
+  if (constraint?.exclude) {
+    for (const s of prevOffered) banned.add(s);
+  }
+  const searchConstraint: SlotSearchConstraint | undefined = constraint
+    ? { ...constraint, exclude: banned.size ? [...banned] : constraint.exclude }
+    : undefined;
+
   let searchDate = dateIso;
   let effectiveSlots = freeStartsForDay(
     ctx,
     dateIso,
     draft.durationMinutes ?? DEFAULT_DURATION,
     now,
-    constraint,
-  );
+    searchConstraint,
+  ).filter((s) => !banned.has(s));
   let rolled = false;
 
-  // Constrained window empty → nearest later same day, else next day same window
-  if (effectiveSlots.length === 0 && constraint) {
+  const overlapsPrevious =
+    banned.size > 0 &&
+    effectiveSlots.length > 0 &&
+    effectiveSlots.every((s) => banned.has(s) || prevOffered.includes(s));
+
+  // Constrained / other-time empty or still the same list → later same day, else next day
+  if ((effectiveSlots.length === 0 || overlapsPrevious) && searchConstraint) {
     const loosened: SlotSearchConstraint = {
-      earliest: constraint.earliest,
-      exclude: constraint.exclude,
+      earliest: searchConstraint.earliest,
+      exclude: [...banned],
       // drop latest so we can spill past the window
     };
     effectiveSlots = freeStartsForDay(
@@ -564,7 +591,7 @@ function askTime(
       draft.durationMinutes ?? DEFAULT_DURATION,
       now,
       loosened,
-    );
+    ).filter((s) => !banned.has(s));
     if (effectiveSlots.length === 0) {
       searchDate = addDaysToIsoDate(dateIso, 1);
       effectiveSlots = freeStartsForDay(
@@ -572,8 +599,13 @@ function askTime(
         searchDate,
         draft.durationMinutes ?? DEFAULT_DURATION,
         now,
-        { partOfDay: constraint.partOfDay, earliest: constraint.earliest, latest: constraint.latest },
-      );
+        {
+          partOfDay: searchConstraint.partOfDay,
+          earliest: searchConstraint.earliest,
+          latest: searchConstraint.latest,
+          exclude: [...banned],
+        },
+      ).filter((s) => !banned.has(s));
       rolled = true;
       pastNote =
         (pastNote ? `${pastNote} ` : "") +
@@ -812,12 +844,65 @@ function askWho(draft: MeetingDraft, ctx: AssistantContext, langDe: boolean): Me
   };
 }
 
-function askTitle(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+function subjectSuggestions(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+  langDe: boolean,
+): ClarifyOption[] {
+  const out: ClarifyOption[] = [];
+  const known =
+    draft.attendees[0]?.name?.trim() ||
+    ctx.people?.find((p) => p.names[0])?.names[0]?.trim();
+  if (known) {
+    out.push({
+      label: langDe ? `Call mit ${known}` : `Call with ${known}`,
+      value: langDe ? `Call mit ${known}` : `Call with ${known}`,
+    });
+  }
+  out.push({
+    label: langDe ? "Fokuszeit" : "Focus time",
+    value: langDe ? "Fokuszeit" : "Focus time",
+  });
+  return out.slice(0, 3);
+}
+
+/** Required calendar subject — no Skip. */
+function askSubject(
+  draft: MeetingDraft,
+  ctx: AssistantContext,
+  langDe: boolean,
+): MeetingFlowResult {
   const next: MeetingDraft = {
     ...draft,
     status: "collecting",
     step: "title",
-    askedSteps: [...draft.askedSteps, "title"],
+    askedSteps: draft.askedSteps.includes("title")
+      ? draft.askedSteps
+      : [...draft.askedSteps, "title"],
+  };
+  return {
+    message: {
+      role: "assistant",
+      text: langDe ? "Worum geht’s in dem Meeting?" : "What's the meeting about?",
+      clarifyOptions: subjectSuggestions(draft, ctx, langDe),
+    },
+    actionCards: [],
+    toolUsed: "ask_clarification",
+    viaAgent: "scheduler",
+    routeSource: "orchestrator",
+    meetingDraft: next,
+  };
+}
+
+/** Optional agenda / notes — Skip only. */
+function askAgenda(draft: MeetingDraft, langDe: boolean): MeetingFlowResult {
+  const next: MeetingDraft = {
+    ...draft,
+    status: "collecting",
+    step: "agenda",
+    askedSteps: draft.askedSteps.includes("agenda")
+      ? draft.askedSteps
+      : [...draft.askedSteps, "agenda"],
   };
   return {
     message: {
@@ -932,11 +1017,20 @@ function buildSummary(draft: MeetingDraft, langDe: boolean, now: Date, tz: strin
       : langDe
         ? "Keine Gäste"
         : "No guests";
+  const endLabel = formatTimeInTz(
+    slotRangeIso(
+      filled.date!,
+      filled.start!,
+      filled.durationMinutes ?? DEFAULT_DURATION,
+      tz,
+    ).end,
+    tz,
+  );
   const lines = [
     langDe ? "Kurz zusammengefasst:" : "Here's the plan:",
     "",
     `- ${title}${titleDefaulted ? (langDe ? " (Standardtitel)" : " (default title)") : ""}`,
-    `- ${day} · ${filled.start} · ${filled.durationMinutes} min`,
+    `- ${day} · ${filled.start}–${endLabel} · ${formatDurationLabel(filled.durationMinutes ?? DEFAULT_DURATION)}`,
     `- ${who}`,
   ];
   if (filled.agenda) lines.push(`- ${langDe ? "Agenda" : "Agenda"}: ${filled.agenda}`);
@@ -1005,6 +1099,16 @@ function confirmCreate(
         ? ` mit ${draft.attendees.map((a) => a.name).join(", ")}`
         : ` with ${draft.attendees.map((a) => a.name).join(", ")}`;
 
+  const lastCreatedEvent = lastCreatedFromDraft({
+    title,
+    date: dateIso,
+    startHhmm: draft.start ?? "12:00",
+    durationMinutes: dur,
+    attendees: draft.blockForSelf ? [] : draft.attendees,
+    tz,
+    approved: false,
+  });
+
   return {
     message: {
       role: "assistant",
@@ -1017,6 +1121,7 @@ function confirmCreate(
     viaAgent: "scheduler",
     routeSource: "orchestrator",
     meetingDraft: { ...draft, status: "confirmed", step: "summary" },
+    lastCreatedEvent,
   };
 }
 
@@ -1026,10 +1131,12 @@ function nextMissingStep(draft: MeetingDraft): MeetingDraftStep {
   if (draft.step === "conflict" && draft.conflictEventId && !draft.keepBoth) {
     return "conflict";
   }
+  // Subject is required — never skip without a title.
+  if (!draft.title?.trim()) return "title";
   if (draft.blockForSelf !== true && draft.attendees.length === 0 && !draft.askedSteps.includes("who")) {
     return "who";
   }
-  if (!draft.title && !draft.askedSteps.includes("title")) return "title";
+  if (!draft.askedSteps.includes("agenda")) return "agenda";
   return "summary";
 }
 
@@ -1094,8 +1201,9 @@ function advance(
     if (ev) return askConflict(draft, ev, langDe, now, ctx.timeZone ?? DEFAULT_TZ, ctx);
     return askTime({ ...draft, start: undefined, conflictEventId: undefined }, ctx, now, langDe);
   }
+  if (step === "title") return askSubject(draft, ctx, langDe);
   if (step === "who") return askWho(draft, ctx, langDe);
-  if (step === "title") return askTitle(draft, langDe);
+  if (step === "agenda") return askAgenda(draft, langDe);
   return buildSummary(draft, langDe, now, ctx.timeZone ?? DEFAULT_TZ);
 }
 
@@ -1111,6 +1219,181 @@ function stampLog(text: string, result: MeetingFlowResult, draft: MeetingDraft |
     },
     source: "clarify",
   });
+}
+
+export interface ConfirmStepEdit {
+  durationMinutes?: number;
+  start?: string;
+  date?: string;
+  title?: string;
+  agenda?: string;
+  attendees?: MeetingDraftAttendee[];
+  blockForSelf?: boolean;
+}
+
+/** Single-field edits typed at the summary step. Returns null when nothing was recognised. */
+export function parseConfirmStepEdit(
+  text: string,
+  draft: MeetingDraft,
+  now: Date,
+  tz: string,
+  ctx: AssistantContext,
+): ConfirmStepEdit | null {
+  const lower = normalizeIntentText(text);
+  const edit: ConfirmStepEdit = {};
+  const dur = parseDurationMinutes(lower);
+  if (dur !== undefined && dur !== draft.durationMinutes) edit.durationMinutes = dur;
+  const clock = resolveClockFromText(lower, now, tz, draft.date);
+  if (clock && clock !== draft.start) edit.start = clock;
+  const title = text
+    .trim()
+    .match(
+      /^(?:rename(?: it)?(?: to)?|call it|title:?|titel:?|nenn(?:e)? (?:es|das)|umbenennen (?:in|zu))\s+(.{2,120})$/i,
+    );
+  if (title) edit.title = title[1]!.trim();
+  const agenda = text.trim().match(/^(?:agenda:?|notes?:?)\s*(.{1,200})$/i);
+  if (agenda) edit.agenda = agenda[1]!.trim();
+  if (
+    /\b(today|tomorrow|heute|morgen|übermorgen|monday|tuesday|wednesday|thursday|friday|montag|dienstag|mittwoch|donnerstag|freitag|\d{4}-\d{2}-\d{2})\b/.test(
+      lower,
+    ) ||
+    /\b(next week|nächste woche)\b/.test(lower)
+  ) {
+    const x = extractFromUtterance(text, now, tz, ctx);
+    if (x.date && x.date !== draft.date) edit.date = x.date;
+  }
+  if (/\b(add|füg|füge|with|mit)\b/.test(lower) && !title) {
+    const x = extractFromUtterance(
+      /\b(with|mit)\b/.test(lower)
+        ? text
+        : `with ${text.replace(/^(add|füge?)\s+/i, "")}`,
+      now,
+      tz,
+      ctx,
+    );
+    if (x.attendees?.length) {
+      edit.attendees = x.attendees;
+      edit.blockForSelf = false;
+    }
+  }
+  return Object.keys(edit).length ? edit : null;
+}
+
+/**
+ * Patch the draft in place (never clear start/date unless she changed them),
+ * re-run the clash check on the NEW range, and re-render the summary.
+ * Never calls askTime for a duration-only edit.
+ */
+export function applyConfirmStepEdit(
+  draft: MeetingDraft,
+  edit: ConfirmStepEdit,
+  ctx: AssistantContext,
+  now: Date,
+  langDe: boolean,
+): MeetingFlowResult {
+  const tz = ctx.timeZone ?? DEFAULT_TZ;
+  const before = {
+    durationMinutes: draft.durationMinutes,
+    start: draft.start,
+    date: draft.date,
+  };
+  const next: MeetingDraft = {
+    ...draft,
+    ...(edit.durationMinutes !== undefined ? { durationMinutes: edit.durationMinutes } : {}),
+    ...(edit.start ? { start: edit.start } : {}),
+    ...(edit.date ? { date: edit.date } : {}),
+    ...(edit.title ? { title: edit.title } : {}),
+    ...(edit.agenda ? { agenda: edit.agenda } : {}),
+    ...(edit.attendees ? { attendees: edit.attendees, blockForSelf: false } : {}),
+    ...(edit.blockForSelf === true ? { blockForSelf: true, attendees: [] } : {}),
+    status: "summary",
+    step: "summary",
+    returnToSummary: true,
+    editBackup: before,
+    keepBoth: false,
+  };
+  const timeChanged =
+    edit.durationMinutes !== undefined || edit.start !== undefined || edit.date !== undefined;
+  if (timeChanged && next.date && next.start) {
+    const clash = checkStartClash(next, ctx, now, langDe);
+    if (clash) {
+      if (clash.meetingDraft?.step === "conflict") {
+        return relabelEditClash(clash, next, langDe, tz);
+      }
+      return clash;
+    }
+  }
+  const range = slotRangeIso(
+    next.date!,
+    next.start!,
+    next.durationMinutes ?? DEFAULT_DURATION,
+    tz,
+  );
+  const endLabel = formatTimeInTz(range.end, tz);
+  const note = timeChanged
+    ? langDe
+      ? `Aktualisiert — ${next.start}–${endLabel} ist frei.`
+      : `Updated — ${next.start}–${endLabel} is free.`
+    : langDe
+      ? "Aktualisiert."
+      : "Updated.";
+  const summary = buildSummary(
+    { ...next, returnToSummary: false, editBackup: undefined },
+    langDe,
+    now,
+    tz,
+  );
+  return {
+    ...summary,
+    message: { ...summary.message, text: `${note}\n\n${summary.message.text}` },
+    meetingDraft: { ...summary.meetingDraft!, editBackup: undefined },
+  };
+}
+
+function relabelEditClash(
+  clash: MeetingFlowResult,
+  draft: MeetingDraft,
+  langDe: boolean,
+  tz: string,
+): MeetingFlowResult {
+  const d = clash.meetingDraft!;
+  const dur = draft.durationMinutes ?? DEFAULT_DURATION;
+  const prev = draft.editBackup?.durationMinutes;
+  const durChanged = prev !== undefined && prev !== dur;
+  const options: ClarifyOption[] = [
+    { label: langDe ? "Beide behalten" : "Keep both", value: "keep_both" },
+    { label: langDe ? "Andere Zeit" : "Pick another time", value: "choose_another_time" },
+    ...(durChanged
+      ? [
+          {
+            label: langDe
+              ? `Bei ${formatDurationLabel(prev!)} bleiben`
+              : `Keep ${formatDurationLabel(prev!)}`,
+            value: "keep_previous",
+          },
+        ]
+      : []),
+  ];
+  const free = (d.offeredSlots ?? []).join(", ");
+  const endLabel = formatTimeInTz(
+    slotRangeIso(draft.date!, draft.start!, dur, tz).end,
+    tz,
+  );
+  const text = langDe
+    ? `„${d.conflictTitle}“ überschneidet sich mit ${draft.start}–${endLabel}.${free ? ` Freie ${formatDurationLabel(dur)}-Zeiten: ${free}.` : ""}\n\nWas soll ich tun?`
+    : `“${d.conflictTitle}” overlaps ${draft.start}–${endLabel}.${free ? ` Free ${formatDurationLabel(dur)} slots: ${free}.` : ""}\n\nWhat should I do?`;
+  return {
+    ...clash,
+    message: { ...clash.message, text, clarifyOptions: options },
+    meetingDraft: {
+      ...d,
+      returnToSummary: true,
+      editBackup: draft.editBackup,
+      durationMinutes: dur,
+      start: draft.start,
+      date: draft.date,
+    },
+  };
 }
 
 /** Start or continue the guided meeting flow. */
@@ -1149,8 +1432,19 @@ export function runMeetingFlow(
   // Fresh booking utterance — merge extracted slots
   if (!existing || existing.status === "cancelled" || existing.status === "confirmed") {
     const extracted = extractFromUtterance(text, now, tz, ctx);
+    let date = extracted.date;
+    // After a plan/briefing, “need a slot for 1 hour” defaults to lastDate or today.
+    if (!date && isSlotDurationAsk(text)) {
+      const lastDate = ctx.focus?.lastDate;
+      if (lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate) && !isPastCalendarDay(lastDate, now, tz)) {
+        date = lastDate;
+      } else {
+        date = localDateInTz(now, tz);
+      }
+    }
     draft = emptyDraft({
       ...extracted,
+      date,
       attendees: extracted.attendees ?? [],
       durationMinutes: extracted.durationMinutes ?? DEFAULT_DURATION,
     });
@@ -1164,11 +1458,25 @@ export function runMeetingFlow(
         stampLog(text, result, result.meetingDraft);
         return result;
       }
-      if (/^(change|ändern|edit|bearbeiten)/i.test(lower) || lower === "change") {
+      if (
+        /^(change|ändern|edit|bearbeiten)[.!?]*$/i.test(lower) ||
+        lower === "change" ||
+        /^(change it|change that|änder das|aendere das|ändere das)[.!?]*$/i.test(lower)
+      ) {
         const result = askChangeMenu(draft, langDe);
         stampLog(text, result, result.meetingDraft);
         return result;
       }
+      // Single-field edit at confirm — keep start/date unless she changed them; never askTime for duration-only.
+      const edit = parseConfirmStepEdit(text, draft, now, tz, ctx);
+      if (edit) {
+        const result = applyConfirmStepEdit(draft, edit, ctx, now, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      const result = askChangeMenu(draft, langDe);
+      stampLog(text, result, result.meetingDraft);
+      return result;
     }
 
     if (step === "change") {
@@ -1192,24 +1500,13 @@ export function runMeetingFlow(
       }
       if (/change_title|titel|^title$/i.test(lower)) {
         draft = { ...draft, returnToSummary: true, changeField: "title", step: "title" };
-        const result: MeetingFlowResult = {
-          message: {
-            role: "assistant",
-            text: langDe ? "Neuer Titel?" : "What's the new title?",
-            clarifyOptions: [{ label: langDe ? "Überspringen" : "Skip", value: "skip" }],
-          },
-          actionCards: [],
-          toolUsed: "ask_clarification",
-          viaAgent: "scheduler",
-          routeSource: "orchestrator",
-          meetingDraft: draft,
-        };
-        stampLog(text, result, draft);
+        const result = askSubject(draft, ctx, langDe);
+        stampLog(text, result, result.meetingDraft);
         return result;
       }
       if (/change_agenda|agenda/i.test(lower)) {
-        draft = { ...draft, returnToSummary: true, changeField: "agenda", step: "title" };
-        const result = askTitle(draft, langDe);
+        draft = { ...draft, returnToSummary: true, changeField: "agenda", step: "agenda" };
+        const result = askAgenda(draft, langDe);
         stampLog(text, result, result.meetingDraft);
         return result;
       }
@@ -1237,23 +1534,36 @@ export function runMeetingFlow(
       }
       // Editing a field while on change step (duration chips / title text)
       if (draft.changeField === "duration") {
-        const dur = lower.match(/duration\s*(\d{1,3})/) || lower.match(/(\d{1,3})\s*min/);
-        if (dur) {
-          draft.durationMinutes = Number(dur[1]);
+        const durMins = parseDurationMinutes(text);
+        if (durMins != null) {
+          draft.durationMinutes = durMins;
           const result = buildSummary(draft, langDe, now, tz);
           stampLog(text, result, result.meetingDraft);
           return result;
         }
       }
-      if (draft.changeField === "title" || draft.changeField === "agenda") {
+      if (draft.changeField === "title") {
         if (/^(skip|überspringen)/i.test(lower)) {
-          if (draft.changeField === "agenda") draft.agenda = draft.agenda;
+          // Keep existing subject when changing from summary.
           const result = buildSummary(draft, langDe, now, tz);
           stampLog(text, result, result.meetingDraft);
           return result;
         }
-        if (draft.changeField === "title") draft.title = text.trim().slice(0, 120);
-        else draft.agenda = text.trim().slice(0, 200);
+        const nextTitle = text.trim().slice(0, 120);
+        if (!nextTitle) {
+          const result = askSubject(draft, ctx, langDe);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+        draft.title = nextTitle;
+        const result = buildSummary(draft, langDe, now, tz);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (draft.changeField === "agenda") {
+        if (!/^(skip|überspringen)/i.test(lower)) {
+          draft.agenda = text.trim().slice(0, 200);
+        }
         const result = buildSummary(draft, langDe, now, tz);
         stampLog(text, result, result.meetingDraft);
         return result;
@@ -1314,7 +1624,22 @@ export function runMeetingFlow(
         stampLog(text, result, result.meetingDraft);
         return result;
       }
-      if (/choose_another|andere zeit|another time/i.test(lower)) {
+      if (/keep_previous|bei \d+.*bleiben|keep \d+/i.test(lower) && draft.editBackup) {
+        draft = {
+          ...draft,
+          ...draft.editBackup,
+          conflictEventId: undefined,
+          conflictTitle: undefined,
+          keepBoth: false,
+          editBackup: undefined,
+          status: "summary",
+          step: "summary",
+        };
+        const result = buildSummary(draft, langDe, now, tz);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      if (/choose_another|andere zeit|another time|pick another time/i.test(lower)) {
         draft = {
           ...draft,
           start: undefined,
@@ -1322,6 +1647,7 @@ export function runMeetingFlow(
           conflictTitle: undefined,
           keepBoth: false,
           step: "time",
+          returnToSummary: draft.returnToSummary || Boolean(draft.editBackup),
         };
         const result = askTime(draft, ctx, now, langDe);
         stampLog(text, result, result.meetingDraft);
@@ -1332,8 +1658,17 @@ export function runMeetingFlow(
           ...draft,
           keepBoth: true,
           conflictEventId: undefined,
-          step: "who",
+          conflictTitle: undefined,
         };
+        if (draft.returnToSummary || draft.editBackup) {
+          draft.status = "summary";
+          draft.step = "summary";
+          draft.editBackup = undefined;
+          const result = buildSummary(draft, langDe, now, tz);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+        draft.step = "who";
         const result = advance(draft, ctx, now, langDe);
         stampLog(text, result, result.meetingDraft);
         return result;
@@ -1344,6 +1679,12 @@ export function runMeetingFlow(
         draft.start = picked ?? text.trim();
         draft.conflictEventId = undefined;
         draft.keepBoth = false;
+        if (draft.returnToSummary || draft.editBackup) {
+          draft.editBackup = undefined;
+          const result = advance({ ...draft, returnToSummary: true }, ctx, now, langDe);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
         const result = advance(draft, ctx, now, langDe);
         stampLog(text, result, result.meetingDraft);
         return result;
@@ -1381,15 +1722,31 @@ export function runMeetingFlow(
       }
     } else if (step === "time") {
       const constraint = parseSlotConstraint(text, draft.offeredSlots);
+      const isOtherTimeChip = /^(other time|andere zeit)$/i.test(lower.trim());
       const wantsRefine =
         Boolean(constraint.partOfDay) ||
         Boolean(constraint.earliest) ||
         Boolean(constraint.exclude?.length) ||
-        /^(other time|andere zeit)$/i.test(lower.trim());
+        isOtherTimeChip;
       // Prefer daypart / after-N / other-time refine over treating “ab 15 Uhr” as a clock pick.
       if (wantsRefine) {
-        if (!constraint.exclude?.length && /other time|andere zeit/i.test(lower)) {
-          constraint.exclude = [...(draft.offeredSlots ?? [])];
+        const prev = [...(draft.offeredSlots ?? [])];
+        if (isOtherTimeChip || /other time|andere zeit|another time|sonst wann/i.test(lower)) {
+          // Chip value must always exclude every start already shown — even if the list was empty.
+          constraint.exclude = [...new Set([...(constraint.exclude ?? []), ...prev])];
+          if (!constraint.earliest && prev.length) {
+            const last = prev[prev.length - 1]!;
+            const [hh, mm] = last.split(":").map(Number);
+            let m = (mm ?? 0) + 15;
+            let h = hh ?? 0;
+            if (m >= 60) {
+              m -= 60;
+              h += 1;
+            }
+            if (h < 21) {
+              constraint.earliest = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+            }
+          }
         }
         const result = askTime(draft, ctx, now, langDe, constraint);
         stampLog(text, result, result.meetingDraft);
@@ -1470,14 +1827,34 @@ export function runMeetingFlow(
       }
     } else if (step === "title") {
       if (/^(skip|überspringen|no|nein)[.!?]*$/i.test(lower)) {
-        // leave title/agenda empty → default at summary
-      } else if (draft.changeField === "agenda") {
-        draft.agenda = text.trim().slice(0, 200);
-      } else {
-        draft.title = text.trim().slice(0, 120);
-        draft.agenda = draft.agenda || draft.title;
+        if (draft.returnToSummary && draft.title?.trim()) {
+          const result = buildSummary(draft, langDe, now, tz);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+        // Subject is required — ask again.
+        const result = askSubject(draft, ctx, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
       }
+      const nextTitle = text.trim().slice(0, 120);
+      if (!nextTitle) {
+        const result = askSubject(draft, ctx, langDe);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+      draft.title = nextTitle;
       if (!draft.askedSteps.includes("title")) draft.askedSteps = [...draft.askedSteps, "title"];
+      if (draft.returnToSummary) {
+        const result = buildSummary(draft, langDe, now, tz);
+        stampLog(text, result, result.meetingDraft);
+        return result;
+      }
+    } else if (step === "agenda") {
+      if (!/^(skip|überspringen|no|nein)[.!?]*$/i.test(lower)) {
+        draft.agenda = text.trim().slice(0, 200);
+      }
+      if (!draft.askedSteps.includes("agenda")) draft.askedSteps = [...draft.askedSteps, "agenda"];
       if (draft.returnToSummary) {
         const result = buildSummary(draft, langDe, now, tz);
         stampLog(text, result, result.meetingDraft);
@@ -1505,8 +1882,11 @@ export function runMeetingFlow(
   if (draft.blockForSelf || draft.attendees.length) {
     if (!draft.askedSteps.includes("who")) draft.askedSteps = [...draft.askedSteps, "who"];
   }
-  if (draft.title && !draft.askedSteps.includes("title")) {
+  if (draft.title?.trim() && !draft.askedSteps.includes("title")) {
     draft.askedSteps = [...draft.askedSteps, "title"];
+  }
+  if (draft.agenda?.trim() && !draft.askedSteps.includes("agenda")) {
+    draft.askedSteps = [...draft.askedSteps, "agenda"];
   }
 
   const result = advance(draft, ctx, now, langDe);

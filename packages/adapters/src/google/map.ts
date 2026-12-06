@@ -34,6 +34,7 @@ export interface GoogleCalendarEventResource {
   id: string;
   iCalUID?: string;
   summary?: string;
+  description?: string;
   status?: string;
   start?: { dateTime?: string; date?: string; timeZone?: string };
   end?: { dateTime?: string; date?: string; timeZone?: string };
@@ -165,6 +166,7 @@ export function mapGoogleCalendarEvent(
     isAllDay,
     location: ev.location,
     onlineMeetingUrl: ev.hangoutLink,
+    description: ev.description,
     organizer: ev.organizer?.email,
     attendees: (ev.attendees ?? []).map((a) => a.email).filter((e): e is string => Boolean(e)),
     status: cancelled ? "cancelled" : "confirmed",
@@ -181,6 +183,7 @@ export function toGoogleEventBody(e: {
   isAllDay: boolean;
   location?: string;
   onlineMeetingUrl?: string;
+  description?: string;
   organizer?: string;
   attendees: string[];
   iCalUID: string;
@@ -194,6 +197,7 @@ export function toGoogleEventBody(e: {
   const end = e.isAllDay ? { date: e.end.slice(0, 10) } : { dateTime: e.end, timeZone: e.timeZone };
   return {
     summary: e.title,
+    description: e.description,
     start,
     end,
     location: e.location,

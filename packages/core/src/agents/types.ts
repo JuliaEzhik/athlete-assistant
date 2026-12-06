@@ -30,6 +30,9 @@ export interface SpecialistResult {
   lastResult?: AssistantTurnResult["lastResult"];
   pendingClarification?: AssistantTurnResult["pendingClarification"];
   clarifyOptions?: AssistantTurnResult["message"]["clarifyOptions"];
+  pendingTrackReply?: AssistantTurnResult["pendingTrackReply"];
+  replyWatches?: AssistantTurnResult["replyWatches"];
+  composeDraft?: AssistantTurnResult["composeDraft"];
   /** Extra structured bits for Iselle to compose. */
   meta?: Record<string, unknown>;
 }

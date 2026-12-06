@@ -46,7 +46,7 @@ export const MANAGER_TOOL_REGISTRY: ManagerToolDefinition[] = [
         goal: { type: "string", description: "What mail should do." },
         toolHint: {
           type: "string",
-          enum: ["search_email", "draft_reply", "read_email", "track_reply"],
+          enum: ["search_email", "draft_reply", "compose_email", "read_email", "track_reply"],
           description: "Preferred mail tool if clear.",
         },
       },

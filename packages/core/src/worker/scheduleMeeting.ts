@@ -10,6 +10,7 @@ import {
   weekdayInTz,
   zonedLocalToUtc,
 } from "./time.ts";
+import { parseDurationMinutes } from "./tools/regexFallback.ts";
 
 /** Minutes after now before the first suggested slot may start. */
 export const SLOT_BUFFER_MINUTES = 15;
@@ -91,13 +92,9 @@ export function parseMeetingRequest(input: ParseMeetingInput): MeetingProposal {
   const text = input.text.trim();
   const lower = text.toLowerCase();
 
-  const durationMatch = lower.match(/(\d{1,3})\s*(min|minutes|mins|h|hr|hours)\b/);
-  let durationMinutes = 30;
-  const durationStated = Boolean(durationMatch);
-  if (durationMatch) {
-    const n = Number(durationMatch[1]);
-    durationMinutes = /h/.test(durationMatch[2]!) ? n * 60 : n;
-  }
+  const parsedDur = parseDurationMinutes(lower);
+  let durationMinutes = parsedDur ?? 30;
+  const durationStated = parsedDur != null;
 
   let targetDateIso =
     input.targetDateIso && /^\d{4}-\d{2}-\d{2}/.test(input.targetDateIso)

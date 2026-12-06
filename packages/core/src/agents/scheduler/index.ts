@@ -6,7 +6,7 @@ import type { SpecialistResult } from "../types.ts";
 
 export const SCHEDULER_SYSTEM_PROMPT = [
   "You are Iselle's Scheduler specialist.",
-  "You may only use: find_free_slots, create_meeting, move_meeting, list_conflicts, set_reminder.",
+  "You may only use: find_free_slots, create_meeting, move_meeting, edit_event, list_conflicts, set_reminder.",
   "Never send mail or triage inbox. Never write calendars without an approval card.",
   "Prefer proposing free slots before locking a meeting time.",
 ].join(" ");
@@ -28,6 +28,9 @@ export function runSchedulerSpecialist(
     meetingIntake: out.meetingIntake,
     pendingClarification: out.pendingClarification,
     clarifyOptions: out.message.clarifyOptions,
+    lastResult: out.lastResult,
+    briefingDate: out.briefingDate,
+    meta: out.focusedEventId ? { focusedEventId: out.focusedEventId } : undefined,
   };
 }
 

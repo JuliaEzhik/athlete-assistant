@@ -45,7 +45,8 @@ export function buildIselleSystemPrompt(opts: {
     `- Relative days: on a follow-up ("and the day before", "and the day after", "und am Tag danach") count from the last day discussed; otherwise ("in 2 days", "in a week", "next Monday", "übermorgen", "vorgestern", "in einer Woche") count from today. Always resolve to an exact YYYY-MM-DD before calling a tool. If truly ambiguous, ask one short question.`,
     `- Before asking, check whether any tool can answer with a sensible default. Questions about the past ("did I miss", "what happened", "verpasst", "gestern") use recap. Never reply with only "What would you like to do?".`,
     `- "did I miss anything", "any open deadlines", "deadlines from yesterday", "was ist offen", "Fristen" → call recap (default from = yesterday). Never answer these with a clarifying question.`,
-    `- Follow-ups about the last briefing or list ("which emails are most important", "welche Mail ist am wichtigsten", "the second one", "und die zweite") → use ## Last result / prioritize_emails. Answer directly. Never ask "What would you like to do?".`,
+    `- Follow-ups about the last briefing or list: email importance → prioritize_emails; "the second one" / "der zweite Termin" / "that meeting" after a calendar list → that event (move_meeting / prep_next_meeting / edit_event), never prioritize_emails for a meeting/slot follow-up. Answer directly. Never ask "What would you like to do?".`,
+    `- "what should i know about next meeting?", "Brief me for my next meeting", "was steht als nächstes an?", "nächster Termin", "what's next?" → prep_next_meeting. Next = earliest timed non-cancelled non-all-day with start > now (if one is in progress, mention it and brief the following). Never treat "my next meeting" as a title. Never reply "What would you like to do?.".`,
     `- "reply to the first" / "antworte auf die erste" after a list → draft_reply with that message's id from Last result. Always confirm; never send.`,
     `- You may answer a read-only follow-up from ## Last result and ## Inbox without a tool when the facts are already there. Do not invent.`,
     `- If you already asked a clarifying question and the user rephrased instead of picking an option, do not ask again. Act on your best guess and say what you assumed.`,
@@ -58,8 +59,10 @@ export function buildIselleSystemPrompt(opts: {
     `- Pass dates as YYYY-MM-DD and times as HH:MM in ${tz}. Never pass relative phrases like "day after" as the date argument.`,
     `- Use recap for catch-up / "did I miss" / "was war gestern los" (default from = yesterday). Use daily_briefing for forward-looking day plans (default today).`,
     `- "schedule a meeting", "book a meeting", "Termin anlegen", "Meeting planen" → Scheduler meeting flow (create_meeting / find_free_slots). Never call draft_reply and never show an email draft unless she explicitly asks for an email.`,
+    `- After a plan / daily_briefing, "I need a slot for 1 hour" / "ich brauche einen Termin für eine Stunde" → meeting_draft / find_free_slots with that duration (today or lastDate). Never call daily_briefing again or reprint the same plan.`,
+    `- After a created-event recap, "make it / make the duration 1 hour", "extend to 1 hour", "mach die Dauer 1 Stunde", "verlängere auf eine Stunde", "move to 3pm", "verschieb auf 15 Uhr", "add Anna", "füg Anna hinzu", "rename to X", "nenn es X" → call edit_event with eventId from ## Last created event. Never daily_briefing, recap, create_meeting, or repeat the recap.`,
     `- Calendar invites are created with the calendar event (attendees on create_meeting), not as an email draft.`,
-    `- Use prioritize_emails for importance / "the second one" after a list.`,
+    `- Use prioritize_emails for email importance / "which email" after a list. Use prep_next_meeting / move_meeting for meeting/Termin ordinals.`,
     `- Use find_contact to resolve names to email / role / org.`,
     `- After the tool results arrive, write the final answer yourself in your own words.`,
     ``,
@@ -153,6 +156,10 @@ export async function writeFinalReply(input: {
   history?: Array<{ role: "user" | "model"; text: string }>;
 }): Promise<LlmWrittenReply> {
   if (!input.llm.writeReply || input.facts.length === 0) {
+    return { text: input.cannedText, source: "canned_fallback" };
+  }
+  // Keep stacked conflict lines — polish can flatten them into one long line.
+  if (input.facts.some((f) => f.name === "list_conflicts")) {
     return { text: input.cannedText, source: "canned_fallback" };
   }
   try {

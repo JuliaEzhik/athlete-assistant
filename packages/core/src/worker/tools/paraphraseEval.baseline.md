@@ -1,6 +1,6 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-04T13:10:33.751Z
+Generated: 2026-12-06T13:38:14.254Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 
@@ -110,17 +110,17 @@ Group 4 pass = not `daily_briefing`. Group 6 pass = not greeting/help. Group 16 
 | "am I double-booked?" | list_conflicts | list_conflicts | — |  |  | ✓ | ok |
 | "überschneidet sich was?" | list_conflicts | list_conflicts | — |  |  | ✓ | ok |
 
-### Group 14 — 1/1 pass
+### Group 14 — 0/1 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "prep me for the MjamJam interview" | general_chat | general_chat | — |  |  | ✓ | ok |
+| "prep me for the MjamJam interview" | general_chat | prep_next_meeting | — |  |  | ✗ | tool want general_chat got prep_next_meeting |
 
-### Group 15 — 0/1 pass
+### Group 15 — 1/1 pass
 
 | Utterance | Expected | Actual tool | Date | Help? | Greeting? | Pass | Note |
 |---|---|---|---|---|---|---|---|
-| "find a slot with Anna tomorrow and draft her an invite" | find_free_slots|draft_reply | draft_reply | — |  |  | ✗ | multi want scheduler+mail got mail |
+| "find a slot with Anna tomorrow and draft her an invite" | find_free_slots|draft_reply | find_free_slots | — |  |  | ✓ | ok |
 
 ### Group 16 — 3/3 pass
 

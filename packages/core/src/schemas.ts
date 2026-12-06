@@ -78,6 +78,8 @@ export interface NormalizedEvent {
   isAllDay: boolean;
   location?: string;
   onlineMeetingUrl?: string;
+  /** Calendar description / notes (incl. agenda from meeting flow). */
+  description?: string;
   organizer?: string;
   attendees: string[];
   status: EventStatus;

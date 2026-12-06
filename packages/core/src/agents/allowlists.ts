@@ -7,6 +7,7 @@ export const SPECIALIST_ALLOWLIST: Record<SpecialistId, readonly ToolName[]> = {
     "find_free_slots",
     "create_meeting",
     "move_meeting",
+    "edit_event",
     "list_conflicts",
     "set_reminder",
     "check_attendee_availability",
@@ -14,12 +15,13 @@ export const SPECIALIST_ALLOWLIST: Record<SpecialistId, readonly ToolName[]> = {
   mail: [
     "search_email",
     "draft_reply",
+    "compose_email",
     "read_email",
     "track_reply",
     "find_contact",
     "prioritize_emails",
   ],
-  briefing: ["daily_briefing", "recap", "general_chat"],
+  briefing: ["daily_briefing", "recap", "prep_next_meeting", "general_chat"],
 } as const;
 
 /**
@@ -28,7 +30,7 @@ export const SPECIALIST_ALLOWLIST: Record<SpecialistId, readonly ToolName[]> = {
  */
 export function specialistForTool(tool: ToolName, userText?: string): SpecialistId | null {
   if (tool === "general_chat") {
-    if (userText && /meeting brief|prep for|brief me for|who is/i.test(userText)) {
+    if (userText && /meeting brief|prep for|brief me for|who is|nächstes meeting/i.test(userText)) {
       return "briefing";
     }
     return null;

@@ -8,6 +8,7 @@ import {
 import { lastAssistantText, type RecentTurn } from "./contextRoute.ts";
 import {
   isScheduleMeetingIntent,
+  isSlotDurationAsk,
   normalizeIntentText,
   type RegexRoute,
   wantsDailyBriefing,
@@ -22,12 +23,31 @@ export function lastUserText(recentTurns?: RecentTurn[]): string | undefined {
   return undefined;
 }
 
-/** Prior turn was a day briefing (or user asked for one). */
-export function wasBriefingContext(recentTurns?: RecentTurn[]): boolean {
+/** Prior turn was a day briefing / recap (or user asked for one). */
+export function wasBriefingContext(
+  recentTurns?: RecentTurn[],
+  opts?: { lastTool?: string | null; lastResultKind?: string | null },
+): boolean {
+  if (
+    opts?.lastResultKind === "briefing" ||
+    opts?.lastResultKind === "recap" ||
+    opts?.lastTool === "daily_briefing" ||
+    opts?.lastTool === "recap"
+  ) {
+    return true;
+  }
   const lastAsst = lastAssistantText(recentTurns);
   if (lastAsst) {
     const first = lastAsst.split("\n")[0]?.trim() ?? "";
     if (/^(Today|Tomorrow)\s·/i.test(first)) return true;
+    // Markdown / prose plan leads (“here is your plan”, “Here's the plan:”)
+    if (
+      /\b(here is your plan|here's your plan|here's the plan|here is the plan|hier (ist|kommt) (dein|ihr|der) plan|kurz zusammengefasst)\b/i.test(
+        lastAsst,
+      )
+    ) {
+      return true;
+    }
     // Weekday headings like "Fri 5 Dec" from absolute dates
     if (/^[A-Z][a-z]{2}\s+\d{1,2}\s+[A-Z][a-z]{2}/.test(first) && /^Schedule$/m.test(lastAsst)) {
       return true;
@@ -149,8 +169,17 @@ function formatYmd(year: number, month: number, day: number): string {
 
 function isBriefingExcludedFollowUp(text: string): boolean {
   if (isScheduleMeetingIntent(text)) return true;
-  return /\b(remind|draft|reply|free slot|meeting with|track|move|reschedule|verschieb)\b/.test(
+  if (isSlotDurationAsk(text)) return true;
+  return /\b(remind|draft|reply|free slot|need a slot|slot for|termin für|meeting with|track|move|reschedule|verschieb|change it|änder das)\b/.test(
     text,
+  );
+}
+
+/** Vague “change it” after a plan — clarify, don’t reprint the briefing. */
+export function isAmbiguousPlanChangeAsk(text: string): boolean {
+  const t = normalizeIntentText(text);
+  return /^(change it|change that|change this|änder das|aendere das|ändere das|ändern|edit it)[.!?]*$/i.test(
+    t,
   );
 }
 

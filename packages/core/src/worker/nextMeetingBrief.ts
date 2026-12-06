@@ -1,0 +1,527 @@
+/**
+ * Next-meeting brief: resolve the next upcoming calendar event and
+ * compose a deterministic EN/DE briefing (Gemini can polish the same facts).
+ *
+ * Source of facts — never invent a topic, never fetch full email bodies:
+ *   (a) the Google Calendar event itself: description/notes (incl. agenda
+ *       saved by meetingFlow as payload.description), title, attendees,
+ *       location, Meet/hangout link;
+ *   (b) stored email *briefings* already in the app, matched by attendee
+ *       address or title keywords — BriefingInboxItem.summary, not bodies.
+ *
+ * Where those briefings live (repo paths on 754ad0e7 / local extracts):
+ *   - Type: packages/core/src/worker/dailyBriefing.ts  (BriefingInboxItem:
+ *     messageId, bucket, summary, deadlines, subject, from, receivedAt)
+ *   - Built: packages/core/src/worker/triageLocal.ts  buildSummary() ~L290
+ *     (short text from snippet / first useful line; used by triageMessageSync)
+ *   - On each turn: handlers.ts  triagedInbox() ~L76 prefers ctx.inbox, else
+ *     maps ctx.messages through triage (still using summary, not a body dump)
+ *   - UI hands them in: AssistantChat.tsx ~L396  data.inbox → ctx.inbox
+ *     (LocalInboxStore / users/{uid}/messages stand-in, MockInboxItem.summary)
+ *   - lastResult: lastResult.ts  LastResultEmail.summary; filled by
+ *     lastResultEmailsFromInbox() in handlers.ts ~L109
+ *   - Gemini context lines: buildTurnContext.ts  resolveInbox() ~L225 uses
+ *     inbox.summary (fallback: message.snippet, never ctx.bodies)
+ *
+ * Calendar description gap to close when wiring: NormalizedEvent and
+ * mapGoogleCalendarEvent / toGoogleEventBody (packages/adapters/.../google/map.ts)
+ * currently omit `description`. meetingFlow confirmCreate already sets
+ * card.payload.description = draft.agenda. Add description? to NormalizedEvent
+ * and map it both ways so agenda/notes survive a sync and show up here.
+ */
+import {
+  addDaysToIsoDate,
+  DEFAULT_TZ,
+  formatInTz,
+  formatTimeInTz,
+  localDateInTz,
+} from "./time.ts";
+
+export type BriefEvent = {
+  sourceEventId: string;
+  title: string;
+  start: string;
+  end: string;
+  isAllDay?: boolean;
+  status?: string;
+  attendees?: string[];
+  organizer?: string;
+  location?: string;
+  /** Meet / hangout link (NormalizedEvent.onlineMeetingUrl). */
+  onlineMeetingUrl?: string;
+  /**
+   * Calendar description / notes, including agenda saved by the meeting
+   * flow. Optional until NormalizedEvent + the Google mapper gain the field.
+   */
+  description?: string;
+};
+
+/** Stored Mail-agent briefing / inbox summary — never a full email body. */
+export type StoredEmailBriefing = {
+  messageId: string;
+  from: string;
+  to?: string[];
+  cc?: string[];
+  subject: string;
+  /** BriefingInboxItem.summary / LastResultEmail.summary / snippet fallback. */
+  summary: string;
+  receivedAt: string;
+};
+
+/** @deprecated Use StoredEmailBriefing. Kept so older tests can pass messages. */
+export type BriefMessage = {
+  sourceMessageId: string;
+  from: string;
+  to?: string[];
+  cc?: string[];
+  subject: string;
+  snippet?: string;
+  receivedAt: string;
+};
+
+export function briefingsFromMessages(messages: BriefMessage[]): StoredEmailBriefing[] {
+  return messages.map((m) => ({
+    messageId: m.sourceMessageId,
+    from: m.from,
+    to: m.to,
+    cc: m.cc,
+    subject: m.subject,
+    summary: (m.snippet ?? "").trim(),
+    receivedAt: m.receivedAt,
+  }));
+}
+
+export const NO_EVENT_NOTES_EN = "No notes saved in the event.";
+export const NO_EVENT_NOTES_DE = "Keine Notizen im Termin gespeichert.";
+
+export type NextMeetingResolution =
+  | { kind: "none"; horizonDays: number }
+  | {
+      kind: "found";
+      event: BriefEvent;
+      /** Timed event currently in progress, mentioned then skipped. */
+      ongoing?: BriefEvent;
+      /** True when the next event is not on the same local day as `now`. */
+      noneLeftToday: boolean;
+      nextDayIsTomorrow: boolean;
+    };
+
+const HOLIDAY_TITLE =
+  /\b(holiday|feiertag|public holiday|bank holiday|national holiday|geschlossen)\b/i;
+
+export function wantsNextMeetingBrief(text: string): boolean {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[’']/g, "'");
+  if (!t) return false;
+
+  // "brief me for my next meeting", "prep me for the next call"
+  if (
+    /\b(brief(?:ing)?(?: me)?(?: for)?|prep(?:are)?(?: me)?(?: for)?)\b/.test(t) &&
+    /\b(next|upcoming|folgenden?|nächste[rsn]?)\b/.test(t) &&
+    /\b(meeting|call|event|termin)\b/.test(t)
+  ) {
+    return true;
+  }
+
+  // "what should i know about next meeting?", "what do I need to know about the upcoming call"
+  if (
+    (/\b(what should i know|what do i (need to |have to )?know|what do i need to prep|what should i prep)\b/.test(t) ||
+      /\b(worüber sollte ich|was sollte ich|was muss ich wissen)\b/.test(t)) &&
+    /\b(next|upcoming|folgenden?|nächste[rsn]?)\b/.test(t)
+  ) {
+    return true;
+  }
+
+  // "what's next?", "was steht als nächstes an?", "was kommt als nächstes?"
+  if (
+    /\b(what'?s next|whats next|what is next|was steht als nächstes|was steht nächstes|was kommt als nächstes|als nächstes an)\b/.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+
+  // Bare "next meeting" / "nächster Termin" / "upcoming meeting"
+  if (
+    /^(the |my |der |die |das |mein[e]? )?(next|upcoming|nächste[rsn]?) (meeting|call|event|termin)[?.!]*$/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function isTimedMeeting(e: BriefEvent): boolean {
+  if (e.status === "cancelled") return false;
+  if (e.isAllDay) return false;
+  if (HOLIDAY_TITLE.test(e.title)) return false;
+  return true;
+}
+
+function attendeeLabel(raw: string): string {
+  const v = raw.trim();
+  if (!v) return v;
+  if (v.includes("@")) {
+    const local = v.split("@")[0] ?? v;
+    return local.replace(/[._]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  return v;
+}
+
+export function formatAttendees(event: BriefEvent): string {
+  const names = [...(event.attendees ?? []), event.organizer]
+    .filter((x): x is string => Boolean(x))
+    .map(attendeeLabel);
+  const uniq = [...new Set(names)];
+  return uniq.join(", ");
+}
+
+/** Event description/notes only. Undefined when empty — never inferred from mail. */
+export function eventDescription(event: BriefEvent): string | undefined {
+  const d = event.description?.trim();
+  if (!d) return undefined;
+  return d.replace(/\s+/g, " ").slice(0, 180);
+}
+
+/**
+ * Topic for the About section: description when present, otherwise the title
+ * only. Never invent a topic from related email subjects or summaries.
+ */
+export function eventTopic(event: BriefEvent): string {
+  return eventDescription(event) ?? event.title;
+}
+
+/** Next timed event in (now, now+horizon], skipping an in-progress one (exposed separately). */
+export function resolveNextMeeting(
+  events: BriefEvent[],
+  now: Date,
+  tz = DEFAULT_TZ,
+  horizonDays = 7,
+): NextMeetingResolution {
+  const nowMs = now.getTime();
+  const today = localDateInTz(now, tz);
+  // Filter by local date <= today+horizon
+  const horizonDate = addDaysToIsoDate(today, horizonDays);
+
+  const timed = events.filter(isTimedMeeting).sort((a, b) => a.start.localeCompare(b.start));
+
+  const ongoing = timed.find((e) => {
+    const s = new Date(e.start).getTime();
+    const en = new Date(e.end).getTime();
+    return s <= nowMs && nowMs < en;
+  });
+
+  const upcoming = timed.filter((e) => {
+    const s = new Date(e.start).getTime();
+    if (s <= nowMs) return false; // past or the ongoing event (start already passed)
+    const day = localDateInTz(new Date(e.start), tz);
+    return day <= horizonDate;
+  });
+
+  const event = upcoming[0];
+  if (!event) return { kind: "none", horizonDays };
+
+  const eventDay = localDateInTz(new Date(event.start), tz);
+  const tomorrow = addDaysToIsoDate(today, 1);
+  return {
+    kind: "found",
+    event,
+    ongoing,
+    noneLeftToday: eventDay !== today,
+    nextDayIsTomorrow: eventDay === tomorrow,
+  };
+}
+
+export type RelatedEmail = {
+  id: string;
+  from: string;
+  subject: string;
+  receivedAt: string;
+  /** Stored briefing text (not a body). */
+  summary?: string;
+};
+
+/**
+ * Match stored inbox/lastResult briefings by attendee address or title
+ * keywords in subject+summary. Do not pass or search full email bodies.
+ */
+export function relatedEmailsForEvent(
+  event: BriefEvent,
+  briefings: StoredEmailBriefing[],
+  limit = 5,
+): RelatedEmail[] {
+  const keys = [...(event.attendees ?? []), event.organizer]
+    .filter((x): x is string => Boolean(x))
+    .map((e) => e.toLowerCase());
+  const titleBits = event.title.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+  const hits = briefings
+    .filter((m) => {
+      const hay = [m.from, ...(m.to ?? []), ...(m.cc ?? [])].map((e) => e.toLowerCase());
+      const byPerson =
+        keys.length > 0 &&
+        keys.some((k) =>
+          hay.some((h) => h === k || h.includes(k.split("@")[0]!) || k.includes(h.split("@")[0]!)),
+        );
+      const blob = `${m.subject} ${m.summary ?? ""}`.toLowerCase();
+      const byTitle = titleBits.length > 0 && titleBits.some((b) => blob.includes(b));
+      return byPerson || byTitle;
+    })
+    .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+    .slice(0, limit);
+  return hits.map((m) => ({
+    id: m.messageId,
+    from: m.from,
+    subject: m.subject,
+    receivedAt: m.receivedAt,
+    summary: m.summary || undefined,
+  }));
+}
+
+export type NextMeetingLastResult = {
+  kind: "calendar";
+  date: string;
+  emails: Array<{ ordinal: number; id: string; from: string; subject: string; summary?: string }>;
+  events: Array<{
+    ordinal: number;
+    id: string;
+    title: string;
+    start: string;
+    end: string;
+    attendees?: string[];
+  }>;
+};
+
+export function lastResultFromNextMeeting(
+  event: BriefEvent,
+  emails: RelatedEmail[],
+  tz = DEFAULT_TZ,
+): NextMeetingLastResult {
+  return {
+    kind: "calendar",
+    date: localDateInTz(new Date(event.start), tz),
+    emails: emails.map((e, i) => ({
+      ordinal: i + 1,
+      id: e.id,
+      from: e.from,
+      subject: e.subject,
+      ...(e.summary ? { summary: e.summary } : {}),
+    })),
+    events: [
+      {
+        ordinal: 1,
+        id: event.sourceEventId,
+        title: event.title,
+        start: event.start,
+        end: event.end,
+        attendees: event.attendees,
+      },
+    ],
+  };
+}
+
+function dayLabel(iso: string, langDe: boolean, now: Date, tz: string): string {
+  const today = localDateInTz(now, tz);
+  if (iso === today) return langDe ? "heute" : "today";
+  if (iso === addDaysToIsoDate(today, 1)) return langDe ? "morgen" : "tomorrow";
+  return formatInTz(`${iso}T12:00:00.000Z`, { weekday: "short", day: "numeric", month: "short" }, tz);
+}
+
+export function detectBriefLang(text: string): "de" | "en" {
+  return /\b(der|die|das|und|ich|heute|morgen|gestern|bitte|welche|was|wie|für|nicht|einen|eine|termin|frist|nächstes|nächster|steht|an)\b/i.test(
+    text,
+  )
+    ? "de"
+    : "en";
+}
+
+/** Generic-menu fallback (including Gemini's "What would you like to do?."). */
+export function isGenericFallbackText(text: string): boolean {
+  return /^\s*what would you like to do\??\.?\s*$/i.test(text.trim()) ||
+    /^\s*was möchtest du tun\??\.?\s*$/i.test(text.trim());
+}
+
+export function fallbackWithSuggestions(lang: "de" | "en"): {
+  text: string;
+  chips: Array<{ label: string; value: string }>;
+} {
+  if (lang === "de") {
+    return {
+      text: "Was möchtest du tun? Zum Beispiel kann ich dich für den nächsten Termin briefen, den heutigen Plan zeigen oder einen Termin anlegen.",
+      chips: [
+        { label: "Nächstes Meeting briefen", value: "Was sollte ich über den nächsten Termin wissen?" },
+        { label: "Was ist heute wichtig?", value: "Was ist heute wichtig?" },
+        { label: "Termin anlegen", value: "Termin anlegen" },
+      ],
+    };
+  }
+  return {
+    text: "What would you like to do? For example I can brief you on your next meeting, show today's plan, or set up a meeting.",
+    chips: [
+      { label: "Next meeting brief", value: "what should i know about next meeting?" },
+      { label: "What's urgent today?", value: "What's urgent today?" },
+      { label: "Set a meeting", value: "Set a meeting" },
+    ],
+  };
+}
+
+export function formatNextMeetingBrief(input: {
+  resolution: NextMeetingResolution;
+  emails: RelatedEmail[];
+  lang: "de" | "en";
+  now: Date;
+  tz?: string;
+}): string {
+  const tz = input.tz ?? DEFAULT_TZ;
+  const de = input.lang === "de";
+  if (input.resolution.kind === "none") {
+    return de
+      ? `Du hast in den nächsten ${input.resolution.horizonDays} Tagen keine Meetings.`
+      : `You have no meetings in the next ${input.resolution.horizonDays} days.`;
+  }
+  const { event, ongoing, noneLeftToday, nextDayIsTomorrow } = input.resolution;
+  const dayIso = localDateInTz(new Date(event.start), tz);
+  const day = dayLabel(dayIso, de, input.now, tz);
+  const time = formatTimeInTz(event.start, tz);
+  const end = formatTimeInTz(event.end, tz);
+  const who = formatAttendees(event);
+  const notes = eventDescription(event);
+  // Lead "about …" only when the calendar description has notes. Never invent
+  // a topic from a related email; if no description, the title in the lead is enough.
+  const whoBit = who
+    ? de
+      ? ` mit ${who}`
+      : ` with ${who}`
+    : "";
+  const aboutBit = notes ? (de ? `, es geht um ${notes}` : `, about ${notes}`) : "";
+
+  const lines: string[] = [];
+  if (ongoing) {
+    const until = formatTimeInTz(ongoing.end, tz);
+    lines.push(
+      de
+        ? `Du bist gerade in „${ongoing.title}“ (bis ${until}).`
+        : `You're in “${ongoing.title}” until ${until}.`,
+    );
+    lines.push("");
+  }
+  if (noneLeftToday && nextDayIsTomorrow) {
+    lines.push(
+      de
+        ? `Heute stehen keine weiteren Meetings an. Dein erstes Meeting morgen ist „${event.title}“ um ${time}${whoBit}${aboutBit}.`
+        : `No more meetings today. Your first meeting tomorrow is “${event.title}” at ${time}${whoBit}${aboutBit}.`,
+    );
+  } else if (noneLeftToday) {
+    lines.push(
+      de
+        ? `Heute stehen keine weiteren Meetings an. Als Nächstes: „${event.title}“ ${day} um ${time}${whoBit}${aboutBit}.`
+        : `No more meetings today. Next up: “${event.title}” ${day} at ${time}${whoBit}${aboutBit}.`,
+    );
+  } else {
+    lines.push(
+      de
+        ? `Als Nächstes: „${event.title}“ heute um ${time}–${end}${whoBit}${aboutBit}.`
+        : `Next up: “${event.title}” today at ${time}–${end}${whoBit}${aboutBit}.`,
+    );
+  }
+
+  lines.push("");
+  lines.push(de ? "**Wer**" : "**Who**");
+  lines.push("");
+  lines.push(`- ${who || (de ? "Keine Gäste eingetragen" : "No attendees listed")}`);
+  lines.push("");
+  lines.push(de ? "**Worum geht's**" : "**About**");
+  lines.push("");
+  if (notes) {
+    lines.push(`- ${notes}`);
+  } else if (input.emails.length === 0) {
+    lines.push(`- ${de ? NO_EVENT_NOTES_DE : NO_EVENT_NOTES_EN}`);
+  } else {
+    // Description empty, but a stored briefing exists: title only — do not
+    // invent a topic from the email, and do not claim "no notes" when briefings exist.
+    lines.push(`- ${event.title}`);
+  }
+  if (event.location) {
+    lines.push("");
+    lines.push(de ? "**Ort**" : "**Location**");
+    lines.push("");
+    lines.push(`- ${event.location}`);
+  }
+  if (event.onlineMeetingUrl) {
+    lines.push("");
+    lines.push(de ? "**Meeting-Link**" : "**Meeting link**");
+    lines.push("");
+    lines.push(`- ${event.onlineMeetingUrl}`);
+  }
+  lines.push("");
+  lines.push(de ? "**E-Mails**" : "**Emails**");
+  lines.push("");
+  if (input.emails.length) {
+    for (const e of input.emails) {
+      const brief = e.summary?.trim();
+      lines.push(
+        brief
+          ? `- ${attendeeLabel(e.from)} — ${e.subject}: ${brief}`
+          : `- ${attendeeLabel(e.from)} — ${e.subject}`,
+      );
+    }
+  } else {
+    lines.push(
+      de
+        ? "- Keine passenden gespeicherten E-Mail-Briefings gefunden."
+        : "- No matching stored email briefings found.",
+    );
+  }
+  if (notes || input.emails.length) {
+    lines.push("");
+    lines.push(de ? "**Zum Vorbereiten**" : "**Prep**");
+    lines.push("");
+    lines.push(
+      notes
+        ? de
+          ? "- Die Notizen im Termin und, falls vorhanden, die gespeicherten Briefings überfliegen und eine klare nächste Aktion festlegen."
+          : "- Review the event notes and any stored briefings, and walk out with one clear next step."
+        : de
+          ? "- Die gespeicherten Briefings überfliegen und eine klare nächste Aktion festlegen."
+          : "- Skim the stored briefings and walk out with one clear next step.",
+    );
+  }
+  return lines.join("\n");
+}
+
+/** One-shot handler used by tests and as the tool implementation sketch. */
+export function runNextMeetingBrief(input: {
+  userText: string;
+  events: BriefEvent[];
+  /** Preferred: BriefingInboxItem / lastResult email summaries (no bodies). */
+  briefings?: StoredEmailBriefing[];
+  /** Fallback only: mapped via briefingsFromMessages (snippet → summary). */
+  messages?: BriefMessage[];
+  now: Date;
+  tz?: string;
+}): {
+  text: string;
+  lastResult?: NextMeetingLastResult;
+  focusedEventId?: string;
+  toolUsed: "prep_next_meeting";
+} {
+  const tz = input.tz ?? DEFAULT_TZ;
+  const lang = detectBriefLang(input.userText);
+  const resolution = resolveNextMeeting(input.events, input.now, tz, 7);
+  const stored = input.briefings ?? briefingsFromMessages(input.messages ?? []);
+  const emails =
+    resolution.kind === "found" ? relatedEmailsForEvent(resolution.event, stored) : [];
+  const text = formatNextMeetingBrief({ resolution, emails, lang, now: input.now, tz });
+  if (resolution.kind === "none") {
+    return { text, toolUsed: "prep_next_meeting" };
+  }
+  return {
+    text,
+    lastResult: lastResultFromNextMeeting(resolution.event, emails, tz),
+    focusedEventId: resolution.event.sourceEventId,
+    toolUsed: "prep_next_meeting",
+  };
+}
