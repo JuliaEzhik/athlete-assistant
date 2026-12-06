@@ -7,106 +7,13 @@ import { setGlobalOptions } from "firebase-functions/v2";
 initializeApp();
 setGlobalOptions({ region: "europe-west3", maxInstances: 10 });
 
+export { startOAuth, oauthCallback, disconnectAccount, setAccountPaused } from "./oauthHandlers.ts";
+export { syncAccounts } from "./syncAccounts.ts";
+export { executeAction } from "./executeAction.ts";
+
 /** Health check */
 export const health = onRequest({ cors: true }, (_req, res) => {
-  res.json({ ok: true, service: "chief-functions", milestone: "m16-demo" });
-});
-
-/**
- * Start OAuth for a mailbox/calendar provider.
- * Returns an authorize URL; tokens are written only to Secret Manager by oauthCallback.
- */
-export const startOAuth = onCall({ cors: true }, async (req) => {
-  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
-  const provider = String(req.data?.provider ?? "");
-  if (provider !== "google" && provider !== "microsoft") {
-    throw new HttpsError("invalid-argument", "provider must be google|microsoft");
-  }
-  const state = Buffer.from(
-    JSON.stringify({ uid: req.auth.uid, provider, nonce: Date.now() }),
-  ).toString("base64url");
-  // Placeholder authorize URL — real client ids live in Secret Manager / env
-  const url =
-    provider === "google"
-      ? `https://accounts.google.com/o/oauth2/v2/auth?state=${state}&scope=gmail.readonly%20calendar.events`
-      : `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=${state}`;
-  return { authorizeUrl: url, state };
-});
-
-/**
- * OAuth callback stub — would exchange code, store refresh token in Secret Manager,
- * and write users/{uid}/accounts/{id} with secretRef only (never the token).
- */
-export const oauthCallback = onRequest({ cors: true }, async (req, res) => {
-  const state = String(req.query.state ?? "");
-  let parsed: { uid?: string; provider?: string } = {};
-  try {
-    parsed = JSON.parse(Buffer.from(state, "base64url").toString("utf8"));
-  } catch {
-    res.status(400).send("bad state");
-    return;
-  }
-  if (!parsed.uid || !parsed.provider) {
-    res.status(400).send("invalid state");
-    return;
-  }
-  const accountId = `acc_${parsed.provider}_${Date.now().toString(36)}`;
-  const secretRef = `projects/_/secrets/chief-${parsed.uid}-${accountId}/versions/latest`;
-  // Token exchange + Secret Manager write omitted in stub
-  const db = getFirestore();
-  await db.doc(`users/${parsed.uid}/accounts/${accountId}`).set({
-    provider: parsed.provider,
-    email: "pending@oauth.example",
-    scopes: [],
-    permissionsPlain:
-      parsed.provider === "google"
-        ? ["Read your Gmail messages", "Read and write your Google Calendar"]
-        : ["Read your Outlook mail", "Read and write your Outlook calendar"],
-    status: "connected",
-    connectedAt: new Date().toISOString(),
-    secretRef,
-  });
-  await db.collection(`users/${parsed.uid}/securityLog`).add({
-    type: "account_connected",
-    at: new Date().toISOString(),
-    summary: `Connected ${parsed.provider} (server)`,
-    accountId,
-  });
-  res.redirect(302, "/?connected=1");
-});
-
-/** Disconnect: revoke at provider (stub), delete Secret Manager version, wipe account-scoped docs. */
-export const disconnectAccount = onCall({ cors: true }, async (req) => {
-  if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
-  const accountId = String(req.data?.accountId ?? "");
-  if (!accountId) throw new HttpsError("invalid-argument", "accountId required");
-  const db = getFirestore();
-  const ref = db.doc(`users/${req.auth.uid}/accounts/${accountId}`);
-  const snap = await ref.get();
-  if (!snap.exists) throw new HttpsError("not-found", "Account not found");
-  const data = snap.data() ?? {};
-  // Provider revoke + Secret Manager destroy omitted in stub
-  await ref.delete();
-  const receipt = {
-    accountId,
-    email: String(data.email ?? ""),
-    provider: String(data.provider ?? ""),
-    deletedAt: new Date().toISOString(),
-    summary: `Disconnected ${data.provider} account ${data.email}; tokens revoked.`,
-  };
-  await db.collection(`users/${req.auth.uid}/securityLog`).add({
-    type: "account_disconnected",
-    at: receipt.deletedAt,
-    summary: receipt.summary,
-    accountId,
-  });
-  await db.collection(`users/${req.auth.uid}/securityLog`).add({
-    type: "data_deleted",
-    at: receipt.deletedAt,
-    summary: `Deletion receipt for ${receipt.email}`,
-    accountId,
-  });
-  return receipt;
+  res.json({ ok: true, service: "chief-functions", milestone: "dual-account-oauth" });
 });
 
 /** Sign out of all devices — revoke refresh tokens. */
@@ -123,7 +30,6 @@ export const signOutAllDevices = onCall({ cors: true }, async (req) => {
 
 /**
  * Nightly cleanup stub — loads retention settings + expired message ids.
- * Wire Cloud Scheduler → Admin deletes. Planning logic lives in @chief/core planNightlyCleanup.
  */
 export const nightlyCleanup = onCall({ cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
@@ -153,11 +59,6 @@ export const nightlyCleanup = onCall({ cors: true }, async (req) => {
   };
 });
 
-/**
- * Specialist runner (server-side). Tokens never leave Secret Manager / Admin SDK.
- * Client calls with { agent, tool, args, userText }; data is scoped to req.auth.uid.
- * Demo keeps in-process specialists in @chief/core; this is the production entry.
- */
 const SPECIALIST_ALLOWLIST: Record<string, readonly string[]> = {
   scheduler: ["find_free_slots", "create_meeting", "list_conflicts", "set_reminder"],
   mail: ["search_email", "draft_reply", "read_email", "track_reply", "prioritize_emails"],
@@ -176,14 +77,10 @@ export const runSpecialistTurn = onCall({ cors: true }, async (req) => {
   }
   const allow = SPECIALIST_ALLOWLIST[agent]!;
   if (!allow.includes(tool)) {
-    throw new HttpsError(
-      "permission-denied",
-      `Specialist ${agent} may not call ${tool}`,
-    );
+    throw new HttpsError("permission-denied", `Specialist ${agent} may not call ${tool}`);
   }
   const db = getFirestore();
   const started = Date.now();
-  // Production: load users/{uid}/events|messages, run @chief/core specialist, never return tokens.
   const eventsSnap = await db.collection(`users/${uid}/events`).limit(50).get();
   const messagesSnap = await db.collection(`users/${uid}/messages`).limit(50).get();
   const latencyMs = Date.now() - started;
@@ -206,18 +103,21 @@ export const runSpecialistTurn = onCall({ cors: true }, async (req) => {
     args,
     logId: logRef.id,
     latencyMs,
-    text: `Specialist ${agent} accepted ${tool} for uid ${uid} (server). Wire @chief/core handlers for full execution.`,
+    text: `Specialist ${agent} accepted ${tool} for uid ${uid} (server).`,
     actionCards: [],
   };
 });
 
-/** Teacher digest — absorb feedback into users/{uid}/agentMemory/{agent}. */
 export const digestAgentFeedback = onCall({ cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
   const uid = req.auth.uid;
   const db = getFirestore();
   const force = req.data?.force === true;
-  const snap = await db.collection(`users/${uid}/feedback`).where("processedByTeacher", "==", false).limit(40).get();
+  const snap = await db
+    .collection(`users/${uid}/feedback`)
+    .where("processedByTeacher", "==", false)
+    .limit(40)
+    .get();
   if (!force && snap.size < 5) {
     return { ok: true, processed: 0, note: "Waiting for ≥5 feedback items (or force:true)" };
   }
@@ -252,13 +152,9 @@ export const digestAgentFeedback = onCall({ cors: true }, async (req) => {
   return { ok: true, processed, byAgent: Object.fromEntries(byAgent) };
 });
 
-/** Reminder planning stub — lists upcoming events for FCM/Telegram later. */
 export const scheduleReminders = onCall({ cors: true }, async (req) => {
   if (!req.auth?.uid) throw new HttpsError("unauthenticated", "Sign in required");
-  const eventsSnap = await getFirestore()
-    .collection(`users/${req.auth.uid}/events`)
-    .limit(200)
-    .get();
+  const eventsSnap = await getFirestore().collection(`users/${req.auth.uid}/events`).limit(200).get();
   const now = Date.now();
   const upcoming = eventsSnap.docs
     .map((d) => ({ id: d.id, ...(d.data() as { start?: string }) }))
@@ -273,11 +169,6 @@ export const scheduleReminders = onCall({ cors: true }, async (req) => {
   };
 });
 
-/**
- * Optional Telegram bot webhook (stretch).
- * Set TELEGRAM_OWNER_ID to the athlete's numeric user id — everyone else is ignored.
- * Wire BotFather webhook → this URL. Inline Approve/Edit/Snooze need Bot API replies later.
- */
 export const telegramWebhook = onRequest({ cors: true }, async (req, res) => {
   const ownerId = process.env.TELEGRAM_OWNER_ID ?? "";
   const update = req.body as {
@@ -300,6 +191,5 @@ export const telegramWebhook = onRequest({ cors: true }, async (req, res) => {
   } else if (update.callback_query?.data) {
     reply = `Got “${update.callback_query.data}” — map to actions/{id} transitions in production.`;
   }
-  // Real deploy: call Telegram sendMessage with bot token from Secret Manager
   res.status(200).json({ ok: true, reply, chatId: update.message?.chat?.id ?? null });
 });

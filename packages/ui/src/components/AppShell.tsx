@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useAccounts } from "../state/AccountsProvider.tsx";
 import { useAsk } from "../state/AskContext.tsx";
 import { useChief } from "../state/ChiefProvider.tsx";
-import { TEMP_MOCK_SOURCE } from "../mock/TEMP_mockSource.ts";
+import { useMockData } from "../state/MockDataProvider.tsx";
 import { OnboardingView } from "./accounts/OnboardingView.tsx";
 import {
   AssistantView,
@@ -25,6 +25,7 @@ const TAB_ICONS: Record<TabId, string> = {
 export function AppShell() {
   const chief = useChief();
   const accountsApi = useAccounts();
+  const data = useMockData();
   const { screen, setScreen, contextRef, seedPrompt, askEmail, clearAsk } = useAsk();
   const [forceOnboarding, setForceOnboarding] = useState(false);
 
@@ -75,7 +76,11 @@ export function AppShell() {
           <span>AI chief of staff</span>
         </div>
         <div className="chief-top-actions">
-          {TEMP_MOCK_SOURCE && (
+          {data.live ? (
+            <span className="demo-badge" title="Live Google / Microsoft data">
+              Live
+            </span>
+          ) : (
             <span className="demo-badge" title="Temporary seed data">
               Demo data
             </span>

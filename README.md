@@ -66,12 +66,22 @@ On phone PWAs, on-device models may be unavailable → cloud fallback with an ex
 
 ## Setup (real accounts)
 
-1. **Firebase** — Auth (Google + Microsoft + email), Firestore, Hosting, Functions (Blaze if calling external APIs), App Check, Remote Config, Secret Manager.
-2. **Google Cloud OAuth** — Testing mode; add test users. Scopes: `gmail.readonly`, `gmail.send` (after approval), `calendar.events`, `calendar.readonly` (+ optional `tasks`).
-3. **Microsoft Entra** — App with `Calendars.ReadWrite`, `Mail.Read`; redirect URIs for Functions callback. outlook.com test account; admin consent may be required for some tenants.
-4. **Seed** — `npm run seed` / Vitest fixtures in `packages/core/src/seed` (synthetic athlete Ava Lindgren).
-5. **PWA** — Hosting deploy; install to home screen. Optional: set `TELEGRAM_OWNER_ID` and point BotFather webhook at `telegramWebhook`.
-6. **Simulators** — `npm run simulate:invite` · `simulate:reschedule` · `simulate:reply`.
+1. **Firebase** — Auth (Google + Microsoft + email), Firestore, Hosting, Functions (**Blaze**), App Check, Remote Config, Secret Manager API enabled.
+2. **Google Cloud OAuth** (Web client) — Testing mode; add test users. Redirect URI = Functions `oauthCallback`. Scopes: Gmail read/send/compose, Calendar events/readonly, `openid`, `email`.
+3. **Microsoft Entra** — App with `Mail.Read`, `Mail.Send`, `Calendars.ReadWrite`, `offline_access`, `openid`, `email`, `profile`; same Functions redirect. Admin consent may be required.
+4. **Functions secrets** (never put these in Vite):
+   ```bash
+   firebase functions:secrets:set GOOGLE_OAUTH_CLIENT_ID
+   firebase functions:secrets:set GOOGLE_OAUTH_CLIENT_SECRET
+   firebase functions:secrets:set MICROSOFT_OAUTH_CLIENT_ID
+   firebase functions:secrets:set MICROSOFT_OAUTH_CLIENT_SECRET
+   firebase functions:secrets:set OAUTH_REDIRECT_URI   # https://europe-west3-<project>.cloudfunctions.net/oauthCallback
+   firebase functions:secrets:set APP_ORIGIN           # http://localhost:5173 or hosted URL
+   npm run build:functions && npm run deploy:functions
+   ```
+   Emulator: set the same vars in `functions/.env` and `OAUTH_DEV_STORE=1` (tokens under `users/{uid}/_private`, rules deny client).
+5. **Connect in the app** — Sign in with Firebase → Connect Google + Microsoft → Functions exchange code → Secret Manager → `syncAccounts` fills `messages` / `events`. UI shows **Live** (not Demo data). Approve send/create runs `executeAction` server-side.
+6. **Seed / offline demo** — With zero live accounts the PWA still uses TEMP Ava seed. `npm run seed` / simulators unchanged.
 
 ## Structure
 
@@ -95,11 +105,11 @@ docs/                  # architecture, design, privacy
 
 ## Known limitations
 
-- Adapters / Functions OAuth exchange are stubs — demo uses TEMP mock seed in the UI.
-- Telegram replies are JSON stubs (no Bot API send yet). Google Tasks is approve-gated in-app (simulated execute). Voice uses Web Speech API where available. Vector search / Semvec not shipped.
+- Live dual-account OAuth/sync/execute is implemented in Functions; configure client secrets + deploy to leave TEMP mock. Offline / zero accounts still uses TEMP Ava seed.
+- Telegram replies are JSON stubs (no Bot API send yet). Google Tasks approve path is still simulated. Voice uses Web Speech API where available.
 - On-device Gemini Nano availability varies; badge reflects actual path used.
 - Microsoft admin-consent / Testing-mode OAuth constraints apply for live jury accounts.
-- Calendar write-back and FCM push need production wiring.
+- FCM push needs production wiring.
 
 ## What’s next
 

@@ -30,12 +30,23 @@ service cloud.firestore {
         'account_disconnected',
         'data_deleted',
         'sign_out_all',
-        'session_lock'
+        'session_lock',
+        'sync_error'
       ];
+    }
+
+    // OAuth PKCE state — Admin SDK (Functions) only
+    match /oauthStates/{id} {
+      allow read, write: if false;
     }
 
     match /users/{uid} {
       allow read, write: if isUser(uid);
+
+      // Refresh tokens / OAuth secrets — never client-readable
+      match /_private/{document=**} {
+        allow read, write: if false;
+      }
 
       match /accounts/{id} {
         allow read: if isUser(uid);

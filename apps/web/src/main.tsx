@@ -52,8 +52,8 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ChiefProvider services={services} requireAuth={hasRealFirebaseConfig}>
       <AuthGate hasRealFirebase={hasRealFirebaseConfig}>
-        <MockDataProvider>
-          <AccountsProvider>
+        <AccountsProvider>
+          <MockDataProvider>
             <AskProvider>
               <IntentLlmProvider enabled={hasRealFirebaseConfig}>
                 <ChatProvider>
@@ -61,8 +61,8 @@ createRoot(document.getElementById("root")!).render(
                 </ChatProvider>
               </IntentLlmProvider>
             </AskProvider>
-          </AccountsProvider>
-        </MockDataProvider>
+          </MockDataProvider>
+        </AccountsProvider>
       </AuthGate>
     </ChiefProvider>
   </StrictMode>,

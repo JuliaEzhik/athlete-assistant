@@ -18,7 +18,7 @@ export type ExecuteResult =
   | { ok: false; error: string };
 
 /** Pluggable executors — real adapters later; demo stubs never hit the network. */
-export type ActionExecutor = (action: ActionDoc) => Promise<ExecuteResult>;
+export type ActionExecutor = (action: ActionDoc, actionId: string) => Promise<ExecuteResult>;
 
 const defaultExecutors: Partial<Record<ActionDoc["type"], ActionExecutor>> = {
   async send_email(action) {
@@ -248,7 +248,7 @@ export class ApprovalGate {
       this.actions.set(id, failed);
       return { action: failed, result: { ok: false, error: `No executor for ${doc.type}` } };
     }
-    const result = await exec(doc);
+    const result = await exec(doc, id);
     const next: ActionDoc = {
       ...doc,
       status: result.ok ? "executed" : "failed",
@@ -258,7 +258,11 @@ export class ApprovalGate {
         {
           at,
           by: "system",
-          note: result.ok ? "Executed (simulated)" : `Failed: ${result.error}`,
+          note: result.ok
+            ? result.result?.simulated === false
+              ? "Executed (live)"
+              : "Executed (simulated)"
+            : `Failed: ${result.error}`,
         },
       ],
     };

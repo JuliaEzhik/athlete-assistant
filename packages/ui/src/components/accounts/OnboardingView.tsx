@@ -10,6 +10,7 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
   const chief = useChief();
   const [step, setStep] = useState(0);
   const [receipt, setReceipt] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const google = accounts.accounts.filter((a) => a.provider === "google");
   const microsoft = accounts.accounts.filter((a) => a.provider === "microsoft");
@@ -40,15 +41,24 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
             <AccountCard
               key={a.id}
               account={a}
-              onReconnect={() => accounts.reconnect(a.id)}
-              onPause={() => accounts.setPaused(a.id, !a.paused)}
+              onReconnect={() => void accounts.reconnect(a.id)}
+              onPause={() => void accounts.setPaused(a.id, !a.paused)}
               onDisconnect={() => {
-                const r = accounts.disconnect(a.id);
-                if (r) setReceipt(r.summary);
+                void accounts.disconnect(a.id).then((r) => {
+                  if (r) setReceipt(r.summary);
+                });
               }}
             />
           ))}
-          <button type="button" className="auth-btn auth-btn--primary" onClick={() => accounts.addAnother("google")}>
+          <button
+            type="button"
+            className="auth-btn auth-btn--primary"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void accounts.addAnother("google").finally(() => setBusy(false));
+            }}
+          >
             {google.length ? "Add another Google account" : "Connect Google"}
           </button>
         </div>
@@ -61,15 +71,24 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
             <AccountCard
               key={a.id}
               account={a}
-              onReconnect={() => accounts.reconnect(a.id)}
-              onPause={() => accounts.setPaused(a.id, !a.paused)}
+              onReconnect={() => void accounts.reconnect(a.id)}
+              onPause={() => void accounts.setPaused(a.id, !a.paused)}
               onDisconnect={() => {
-                const r = accounts.disconnect(a.id);
-                if (r) setReceipt(r.summary);
+                void accounts.disconnect(a.id).then((r) => {
+                  if (r) setReceipt(r.summary);
+                });
               }}
             />
           ))}
-          <button type="button" className="auth-btn auth-btn--primary" onClick={() => accounts.addAnother("microsoft")}>
+          <button
+            type="button"
+            className="auth-btn auth-btn--primary"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void accounts.addAnother("microsoft").finally(() => setBusy(false));
+            }}
+          >
             {microsoft.length ? "Add another Microsoft account" : "Connect Microsoft"}
           </button>
         </div>
@@ -84,11 +103,12 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
             <AccountCard
               key={a.id}
               account={a}
-              onReconnect={() => accounts.reconnect(a.id)}
-              onPause={() => accounts.setPaused(a.id, !a.paused)}
+              onReconnect={() => void accounts.reconnect(a.id)}
+              onPause={() => void accounts.setPaused(a.id, !a.paused)}
               onDisconnect={() => {
-                const r = accounts.disconnect(a.id);
-                if (r) setReceipt(r.summary);
+                void accounts.disconnect(a.id).then((r) => {
+                  if (r) setReceipt(r.summary);
+                });
               }}
             />
           ))}
@@ -122,9 +142,9 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
         </div>
       )}
 
-      {receipt && (
+      {(receipt || accounts.lastSyncError) && (
         <p className="auth-error" role="status">
-          {receipt}
+          {receipt ?? accounts.lastSyncError}
         </p>
       )}
 

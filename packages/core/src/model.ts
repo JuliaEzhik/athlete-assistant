@@ -43,8 +43,10 @@ export interface AccountDoc {
   lastError?: string;
   /** ISO — when the account was connected. */
   connectedAt: string;
-  /** historyId / syncToken / deltaLink */
+  /** historyId / syncToken / deltaLink (legacy single cursor) */
   syncCursor?: string;
+  /** Per-channel cursors for mail + calendar sync. */
+  syncCursors?: { mail?: string; calendar?: string };
   /** Pointer to Secret Manager — never store tokens here */
   secretRef?: string;
   lastSyncAt?: string;

@@ -15,7 +15,7 @@ function readProcessEnv(): EnvMap {
 }
 
 export function isUnderstandV2Enabled(
-  env: NodeJS.ProcessEnv | EnvMap = readProcessEnv(),
+  env: EnvMap = readProcessEnv(),
 ): boolean {
   const raw = String(env.ISELLE_UNDERSTAND_V2 ?? "1").trim().toLowerCase();
   if (raw === "0" || raw === "false" || raw === "off" || raw === "no") return false;

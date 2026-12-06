@@ -28,7 +28,8 @@ export {
 } from "./services/localStore.ts";
 export type { AuthMode } from "./state/ChiefProvider.tsx";
 export { ChiefProvider, useChief, type ChiefContext } from "./state/ChiefProvider.tsx";
-export { MockDataProvider, useMockData } from "./state/MockDataProvider.tsx";
+export { MockDataProvider, useMockData, type MockDataApi } from "./state/MockDataProvider.tsx";
+export { LiveDataProvider } from "./state/LiveDataProvider.tsx";
 export { AskProvider, useAsk } from "./state/AskContext.tsx";
 export { ChatProvider, useChat, type ChatSession, type ChatTurn } from "./state/ChatProvider.tsx";
 export { IntentLlmProvider, useIntentLlm } from "./state/IntentLlmContext.tsx";
@@ -39,3 +40,9 @@ export { AccountCard } from "./components/accounts/AccountCard.tsx";
 export { AssistantChat } from "./components/AssistantChat.tsx";
 export { IselleMascot, ISELLE_MASCOT_INPUTS, ISELLE_MASCOT_SRC } from "./components/IselleMascot.tsx";
 export { TEMP_MOCK_SOURCE, getTempMockDataset } from "./mock/TEMP_mockSource.ts";
+export {
+  callStartOAuth,
+  callSyncAccounts,
+  callDisconnectAccount,
+  callExecuteAction,
+} from "./services/callables.ts";

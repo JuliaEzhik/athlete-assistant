@@ -1674,25 +1674,38 @@ export function SettingsView({ onOpenOnboarding }: { onOpenOnboarding?: () => vo
             <AccountCard
               key={a.id}
               account={a}
-              onReconnect={() => accountsApi.reconnect(a.id)}
-              onPause={() => accountsApi.setPaused(a.id, !a.paused)}
+              onReconnect={() => void accountsApi.reconnect(a.id)}
+              onPause={() => void accountsApi.setPaused(a.id, !a.paused)}
               onDisconnect={() => {
                 if (!window.confirm(`Disconnect ${a.email}? This deletes that account's stored data.`)) return;
-                const r = accountsApi.disconnect(a.id);
-                if (r) setReceipt(r.summary);
+                void accountsApi.disconnect(a.id).then((r) => {
+                  if (r) setReceipt(r.summary);
+                });
               }}
             />
           ))}
-          <button type="button" className="auth-btn" onClick={() => accountsApi.addAnother("google")}>
+          <button type="button" className="auth-btn" onClick={() => void accountsApi.addAnother("google")}>
             Add Google account
           </button>
-          <button type="button" className="auth-btn" onClick={() => accountsApi.addAnother("microsoft")}>
+          <button type="button" className="auth-btn" onClick={() => void accountsApi.addAnother("microsoft")}>
             Add Microsoft account
           </button>
+          {accountsApi.hasLiveAccounts && (
+            <button
+              type="button"
+              className="auth-btn auth-btn--primary"
+              disabled={accountsApi.syncing}
+              onClick={() => void accountsApi.syncNow()}
+            >
+              {accountsApi.syncing ? "Syncing…" : "Sync now"}
+            </button>
+          )}
           <button type="button" className="auth-btn" onClick={() => onOpenOnboarding?.()}>
             Open onboarding wizard
           </button>
-          {receipt && <p className="empty-hint">{receipt}</p>}
+          {(receipt || accountsApi.lastSyncError) && (
+            <p className="empty-hint">{receipt ?? accountsApi.lastSyncError}</p>
+          )}
         </div>
       </section>
     );
