@@ -103,6 +103,7 @@ async function persistMessages(
   provider: "google" | "microsoft",
   messages: NormalizedMessage[],
   deleted: string[],
+  bodies: Map<string, string>,
 ): Promise<void> {
   const db = getFirestore();
   let batch = db.batch();
@@ -115,7 +116,7 @@ async function persistMessages(
   };
 
   for (const msg of messages) {
-    const triage = triageMessageSync({ message: msg, body: msg.snippet });
+    const triage = triageMessageSync({ message: msg, body: bodies.get(msg.sourceMessageId) ?? msg.snippet });
     const id = messageDocId(accountId, msg.sourceMessageId);
     batch.set(
       db.doc(`users/${uid}/messages/${id}`),
@@ -126,10 +127,13 @@ async function persistMessages(
         threadId: msg.threadId,
         subject: msg.subject,
         from: msg.from,
+        fromName: msg.fromName,
         to: msg.to,
         cc: msg.cc,
         receivedAt: msg.receivedAt,
         snippet: msg.snippet,
+        /** 2–3 sentence preview from triage (bodyPreview/snippet) for About / inbox. */
+        preview: triage.summary,
         hasAttachments: msg.hasAttachments,
         labels: msg.labels,
         isDeletedAtSource: msg.isDeletedAtSource,
@@ -234,8 +238,30 @@ async function syncOneAccount(
   const calAdapter = adapters.calendar[provider];
   if (!mailAdapter || !calAdapter) throw new Error(`No adapters for ${provider}`);
 
-  const mailPage = await mailAdapter.listChanges(adapterAccount, cursors.mail);
-  await persistMessages(uid, accountId, provider, mailPage.messages, mailPage.deleted);
+  // Rebuild previously synced messages once after adding provider sender names,
+  // so existing rows are repaired instead of waiting for a new message.
+  const mailCursor =
+    (provider === "google" && data.gmailHeaderVersion !== 1) ||
+    (provider === "microsoft" && data.microsoftSenderNameVersion !== 1) ||
+    data.fullBodySummaryVersion !== 4
+      ? undefined
+      : cursors.mail;
+  const mailPage = await mailAdapter.listChanges(adapterAccount, mailCursor);
+  const bodies = new Map<string, string>();
+  for (let i = 0; i < mailPage.messages.length; i += 5) {
+    const group = mailPage.messages.slice(i, i + 5);
+    const fetched = await Promise.all(
+      group.map(async (msg) => {
+        try {
+          return [msg.sourceMessageId, await mailAdapter.fetchBody(adapterAccount, msg.sourceMessageId)] as const;
+        } catch {
+          return [msg.sourceMessageId, msg.snippet] as const;
+        }
+      }),
+    );
+    for (const [id, body] of fetched) bodies.set(id, body);
+  }
+  await persistMessages(uid, accountId, provider, mailPage.messages, mailPage.deleted, bodies);
 
   const calPage = await calAdapter.listChanges(adapterAccount, cursors.calendar);
   await persistEvents(uid, accountId, provider, calPage.events, calPage.deleted);
@@ -265,6 +291,9 @@ async function syncOneAccount(
     .set(
       {
         syncCursors: { mail: mailPage.nextCursor, calendar: calPage.nextCursor },
+        ...(provider === "google" ? { gmailHeaderVersion: 1 } : {}),
+        ...(provider === "microsoft" ? { microsoftSenderNameVersion: 1 } : {}),
+        fullBodySummaryVersion: 4,
         lastSyncAt: new Date().toISOString(),
         status: "connected",
         lastError: null,

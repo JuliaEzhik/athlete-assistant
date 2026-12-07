@@ -74,6 +74,7 @@ export function mapGraphMailMessage(accountId: string, msg: GraphMailMessage): N
     sourceMessageId: msg.id,
     threadId: msg.conversationId ?? msg.id,
     from: addr(msg.from) || "unknown",
+    fromName: msg.from?.emailAddress?.name?.trim() || undefined,
     to: addrs(msg.toRecipients),
     cc: addrs(msg.ccRecipients),
     subject: msg.subject || "(no subject)",

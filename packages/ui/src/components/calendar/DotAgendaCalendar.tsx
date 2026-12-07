@@ -84,7 +84,7 @@ export function isActiveCalendarEvent(event: {
 }
 
 function formatSelectedLabel(day: Date): string {
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en-GB", {
     weekday: "long",
     month: "short",
     day: "numeric",
@@ -243,7 +243,7 @@ export function shiftAnchor(mode: DotCalMode, anchor: Date, direction: -1 | 1): 
 
 export function rangeTitleFor(mode: DotCalMode | "day", anchor: Date, selectedDay: Date): string {
   if (mode === "day") {
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat("en-GB", {
       weekday: "short",
       month: "short",
       day: "numeric",
@@ -254,18 +254,18 @@ export function rangeTitleFor(mode: DotCalMode | "day", anchor: Date, selectedDa
     const start = startOfWeek(anchor);
     const end = addDays(start, 6);
     const sameMonth = start.getMonth() === end.getMonth();
-    const left = new Intl.DateTimeFormat(undefined, {
+    const left = new Intl.DateTimeFormat("en-GB", {
       month: "short",
       day: "numeric",
     }).format(start);
-    const right = new Intl.DateTimeFormat(undefined, {
+    const right = new Intl.DateTimeFormat("en-GB", {
       month: sameMonth ? undefined : "short",
       day: "numeric",
       year: "numeric",
     }).format(end);
     return `${left} – ${right}`;
   }
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en-GB", {
     month: "long",
     year: "numeric",
   }).format(anchor);

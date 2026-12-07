@@ -245,29 +245,48 @@ export interface MeetingIntakeAnswer {
   conferenceLink?: string;
 }
 
+/** Google Calendar rejects non-email attendees — keep names out of the API payload. */
+export function googleCalendarAttendees(raw: string[] | string | undefined): string[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : String(raw ?? "")
+        .split(/[,;]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+  return [
+    ...new Set(
+      list
+        .map((s) => s.trim())
+        .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(s)),
+    ),
+  ];
+}
+
 /** Turn filled intake answers into an approval-gated create_event card. */
 export function meetingIntakeToActionCard(answer: MeetingIntakeAnswer): ActionCard {
-  const attendeeList = (answer.attendees ?? "")
-    .split(/[,;]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const attendeeList = googleCalendarAttendees(answer.attendees);
   const when =
     answer.start && !Number.isNaN(new Date(answer.start).getTime())
       ? `${formatTimeInTz(answer.start)}–${formatTimeInTz(answer.end)} Europe/Berlin`
       : "";
+  const location = answer.location?.trim();
+  const conferenceLink = answer.conferenceLink?.trim();
   return {
     type: "create_event",
     title: answer.title.trim() || "Meeting",
-    summary: `${answer.durationMinutes} min${when ? ` · ${when}` : ""}`,
+    summary: `${answer.durationMinutes} min${when ? ` · ${when}` : ""} · Google Calendar`,
     payload: {
       title: answer.title.trim() || "Meeting",
       durationMinutes: answer.durationMinutes,
       start: answer.start,
       end: answer.end,
+      timeZone: "Europe/Berlin",
+      /** Iselle always books on the connected Gmail calendar — never Outlook. */
+      provider: "google",
       calendar: "google",
       attendees: attendeeList,
-      location: answer.location?.trim() || undefined,
-      conferenceLink: answer.conferenceLink?.trim() || undefined,
+      ...(location ? { location } : {}),
+      ...(conferenceLink ? { conferenceLink } : {}),
     },
     status: "proposed",
     sources: [],

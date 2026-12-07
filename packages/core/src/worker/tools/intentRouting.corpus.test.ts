@@ -9,6 +9,7 @@ import type { ToolName } from "./registry.ts";
 import { TOOL_REGISTRY, validateToolArgs } from "./index.ts";
 import { specialistForTool } from "../../agents/allowlists.ts";
 import { isMeetingBookingIntent } from "../meetingFlow.ts";
+import { matchStarterPrompt } from "../starterPrompts.ts";
 
 const ANCHOR = new Date("2026-12-02T12:00:00.000Z");
 
@@ -162,8 +163,14 @@ describe("intent corpus (phrasings)", () => {
       }
       expect(out.toolUsed, row.text).toBe(row.tool);
       // Conflicts (and track_reply) may pre-route before Gemini by design.
-      if (row.tool === "list_conflicts" || row.tool === "track_reply" || row.tool === "compose_email") {
-        expect(["llm", "orchestrator", "regex"], row.text).toContain(out.routeSource);
+      // Suggestion-chip prompts route deterministically, before Gemini.
+      if (
+        row.tool === "list_conflicts" ||
+        row.tool === "track_reply" ||
+        row.tool === "compose_email" ||
+        matchStarterPrompt(row.text)
+      ) {
+        expect(["llm", "orchestrator", "regex", "clarify"], row.text).toContain(out.routeSource);
       } else {
         expect(out.routeSource, row.text).toBe("llm");
       }

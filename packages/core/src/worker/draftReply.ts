@@ -45,6 +45,13 @@ function replyGreetingName(message: NormalizedMessage, body?: string): string | 
   if (sig && !/^(hi|hello|dear|hallo|liebe|best|thanks)$/i.test(sig)) {
     return sig;
   }
+  const providerName = message.fromName?.trim();
+  if (providerName) {
+    const first = providerName.replace(/["']/g, "").trim().split(/\s+/)[0];
+    if (first && /^[\p{L}][\p{L}'’-]*$/u.test(first)) {
+      return first.charAt(0).toLocaleUpperCase() + first.slice(1);
+    }
+  }
   const local = (message.from.split("@")[0] ?? "").toLowerCase();
   // Role / mailbox locals — never greet as “Hi Selection,”
   if (
@@ -61,6 +68,8 @@ function replyGreetingName(message: NormalizedMessage, body?: string): string | 
     if (first.length > 1) return first.charAt(0).toUpperCase() + first.slice(1);
   }
   const part = local.split(/[._-]/)[0] ?? local;
+  // Avoid greeting a person with a numeric or account-handle local part.
+  if (/\d/.test(part) || !/^[a-zäöüß-]+$/i.test(part)) return null;
   if (part.length <= 1) return null; // "t" from t.berger
   return part.charAt(0).toUpperCase() + part.slice(1);
 }
@@ -69,6 +78,10 @@ function replyGreetingName(message: NormalizedMessage, body?: string): string | 
 export function isDraftRefineRequest(text?: string): boolean {
   const t = (text ?? "").toLowerCase().trim();
   if (!t) return false;
+  // "Brief me for my next meeting" / "daily briefing" are not "make it brief".
+  if (/\bbrief(?:ing)?\b.{0,30}\b(meeting|call|termin|day|today|morning|week)\b|\bbriefing\b|\bbrief me\b/i.test(t)) {
+    return false;
+  }
   if (detectDraftTone(t) !== "default") return true;
   // New-compose chip / typist must not look like a draft refine.
   if (

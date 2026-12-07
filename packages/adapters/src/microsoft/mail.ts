@@ -46,6 +46,7 @@ export class MicrosoftMailAdapter implements MailAdapter {
     const msg = await this.api.request<GraphMailMessage>({
       path: `/me/messages/${encodeURIComponent(messageId)}`,
       query: { $select: "body" },
+      headers: { Prefer: 'outlook.body-content-type="text"' },
     });
     return msg.body?.content ?? "";
   }

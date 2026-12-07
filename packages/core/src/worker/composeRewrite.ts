@@ -262,8 +262,10 @@ export function stripComposeCommand(
   }
   s = s
     .replace(/\b(?:my|mein(?:en|e|em)?)\s+manager\b/gi, " ")
-    .replace(/^(?:and|und|,|:)\s*/i, "")
     .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:and|und|,|:|—|–|-)\s*/i, "")
+    .replace(/^(?:and\s+)?(?:ask(?:ing)?|tell(?:ing)?)\s+(?:(?:him|her|them)\s+)?/i, "")
     .trim();
 
   return s.replace(/^[,\s:]+|[,\s]+$/g, "").trim();
@@ -791,6 +793,54 @@ function refineQuestionSubject(subject: string, langDe: boolean): string {
   return s;
 }
 
+const EN_DIRECT_Q =
+  /^(?:do|does|did|are|is|was|were|have|has|had|shall|should|any|anything|when|what|where|who|how|why|which)\b/i;
+const DE_DIRECT_Q =
+  /^(?:gibt|gab|hast|habt|haben|bist|seid|sind|ist|war|kannst|könnt|können|könntest|könnten|weißt|wisst|wissen|wann|was|wo|wie|warum|wer|welche[rsnm]?)\b/i;
+
+/** A question typed straight at the recipient ("are we still on for Friday?"). */
+function isDirectQuestion(clause: string, utterance: string, langDe: boolean): boolean {
+  if (/^(?:if|whether|ob)\b/i.test(clause)) return false;
+  if (/^(?:ask|asking|frag)/i.test(utterance.trim())) return false;
+  if (!langDe && /^(?:can|could|will|would)\s+(?:you|he|she|they)\b/i.test(clause)) return true;
+  return (langDe ? DE_DIRECT_Q : EN_DIRECT_Q).test(clause) || /\?\s*$/.test(utterance);
+}
+
+function rewriteEnDirectQuestion(clause: string): string {
+  let q = clause
+    .replace(/[?.!]+$/, "")
+    .replace(/^(?:does|do)\s+there\s+(?:be\s+)?(any|some)\b/i, "are there $1")
+    .replace(/^(?:does|do)\s+there\b/i, "is there")
+    .trim();
+  if (/\b(he|she|him|his|her|they|them|their)\b/i.test(q)) q = swapEnPronouns(q);
+  const ask = q.match(/^(?:can|could|will|would)\s+you\s+(.+)$/i);
+  if (ask?.[1]) return `Could you please ${fixProperNouns(ask[1])}?`;
+  return `Quick question: ${fixProperNouns(q.charAt(0).toLowerCase() + q.slice(1))}?`;
+}
+
+function rewriteDeDirectQuestion(clause: string, formality: "du" | "sie"): string {
+  let q = clause.replace(/[?.!]+$/, "").trim();
+  if (/\b(er|ihn|ihm|sein(?:e|en|em|er)?)\b/i.test(q)) q = swapDePronouns(q, formality);
+  return `Kurze Frage: ${fixProperNouns(capitalizeFirst(q))}?`;
+}
+
+function subjectFromDirectQuestion(clause: string, langDe: boolean): string {
+  const s = clause
+    .replace(/[?.!]+$/, "")
+    .replace(/^(?:does|do)\s+there\s+(?:be\s+)?/i, "")
+    .replace(
+      /^(?:do|does|did|are|is|was|were|have|has|had|shall|should|can|could|will|would|gibt|gab|hast|habt|haben|bist|seid|sind|ist|war|kannst|könnt|können|könntest|könnten)\s+/i,
+      "",
+    )
+    .replace(/^(?:there|es|we|you|he|she|they|i|wir|du|sie|er|ich)\s+/i, "")
+    .replace(/^(?:send|give|forward|share)\s+(?:me\s+)?/i, "")
+    .replace(/^(?:still|already|noch|schon|any|some|irgendwelche)\s+/i, "")
+    .replace(/^(?:the|a|an|der|die|das|den|dem)\s+/i, "")
+    .trim();
+  const cut = cutSubjectWords(s.split(/\s+/).filter(Boolean), 7);
+  return cut ? capitalizeFirst(fixProperNouns(cut)) : langDe ? "Kurze Frage" : "Quick question";
+}
+
 function assembleBody(
   content: string,
   input: ComposeRewriteInput,
@@ -831,6 +881,17 @@ export function rewriteComposeEmail(input: ComposeRewriteInput): ComposeRewriteR
       ? `Was soll in der Mail an ${input.recipientFirst} stehen?`
       : `What should the email to ${input.recipientFirst} say?`;
     return { subject: "", body: "", ok: false, clarifyAsk: ask };
+  }
+
+  if (isDirectQuestion(clause, input.utterance, input.langDe)) {
+    const content = input.langDe
+      ? rewriteDeDirectQuestion(clause, input.formality)
+      : rewriteEnDirectQuestion(clause);
+    return {
+      subject: subjectFromDirectQuestion(clause, input.langDe),
+      body: assembleBody(content, input),
+      ok: true,
+    };
   }
 
   let kind = classifyClause(clause, input.langDe);

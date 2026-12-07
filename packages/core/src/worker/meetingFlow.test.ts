@@ -185,7 +185,9 @@ describe("guided meeting flow", () => {
     const confirmed = runAssistantTurnSync("confirm", ctx(), { focus });
     expect(confirmed.actionCards.some((c) => c.type === "create_event")).toBe(true);
     expect(confirmed.actionCards.every((c) => c.type !== "send_email")).toBe(true);
-    expect(confirmed.message.text).toMatch(/approve to add it to your calendar|freigeben, um ihn einzutragen/i);
+    expect(confirmed.message.text).toMatch(
+      /approve to add it to your Google Calendar|freigeben, um ihn in Google Kalender einzutragen/i,
+    );
     expect(confirmed.message.text).not.toMatch(/Done —|is in your calendar|steht in deinem Kalender/i);
     expect(confirmed.meetingDraft?.status).toBe("confirmed");
     const create = confirmed.actionCards.find((c) => c.type === "create_event");

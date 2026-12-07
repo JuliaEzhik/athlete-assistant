@@ -1,3 +1,4 @@
+import { emailBodyToText } from "../emailText.ts";
 import type { MemoryDoc } from "../model.ts";
 import type { MessageBucket, NormalizedMessage, TriageResult } from "../schemas.ts";
 import { parseTriageResult } from "../validate.ts";
@@ -161,7 +162,8 @@ function scoreBucket(
 export function triageLocal(input: TriageInput): TriageResult & { meta: LocalTriageMeta } {
   const profile = input.profile ?? DEFAULT_ATHLETE_PROFILE;
   const message = input.message;
-  const text = `${message.subject}\n${message.snippet}\n${input.body ?? ""}`;
+  const body = emailBodyToText(input.body ?? "");
+  const text = `${message.subject}\n${message.snippet}\n${body}`;
   const from = message.from.toLowerCase();
   const managerLocal = profile.managerEmail.split("@")[0]!.toLowerCase();
 
@@ -264,7 +266,7 @@ export function triageLocal(input: TriageInput): TriageResult & { meta: LocalTri
   }
 
   const deadlines = extractDeadlines(text);
-  const summary = buildSummary(message, input.body ?? message.snippet, bucket, deadlines);
+  const summary = buildSummary(message, body || message.snippet, bucket, deadlines);
 
   const raw = parseTriageResult({
     bucket,
@@ -286,18 +288,75 @@ export function triageLocal(input: TriageInput): TriageResult & { meta: LocalTri
   };
 }
 
+/** 2–3 sentences from body/snippet — stored on sync for About / inbox preview. */
+const GREETING_LINE =
+  /^(?:hi|hello|hey|dear|hallo|liebe[rs]?|guten\s+(?:tag|morgen|abend)|sehr\s+geehrte[rs]?)\b[^.!?\n]{0,40}[,!:]?$/i;
+const SIGNOFF_LINE =
+  /^(?:thanks|thank\s+you|many\s+thanks|best|best\s+regards|kind\s+regards|warm\s+regards|regards|cheers|talk\s+soon|speak\s+soon|all\s+the\s+best|viele\s+grüße|liebe\s+grüße|beste\s+grüße|herzliche\s+grüße|mit\s+freundlichen\s+grüßen|lg|vg|danke)\b[^.?\n]{0,25}[,!.]?$/i;
+
+const META_INTRO =
+  /^(?:i\s+(?:just\s+)?wanted\s+to|just\s+(?:a\s+quick|wanted)|quick\s+note|i\s+hope|hope\s+you|writing\s+to|ich\s+wollte|kurz\s+zur\s+info)\b/i;
+const CLOSING =
+  /^(?:if\s+any\s+of\s+this|let\s+me\s+know|otherwise|happy\s+to|feel\s+free|looking\s+forward|we\s+can\s+pick|melde\s+dich|sag\s+bescheid)\b/i;
+const SECTION_LEAD =
+  /^(?:first(?:ly)?|second(?:ly)?|third(?:ly)?|finally|lastly|zuerst|zweitens|drittens)\s*,?\s*(?:on\s+|zu\s+)?/i;
+
+function sentencesOf(paragraph: string): string[] {
+  return paragraph
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Long emails (3+ paragraphs): the opening point of each section, not just the intro. */
+function briefFromSections(paragraphs: string[], max: number): string | null {
+  if (paragraphs.length < 3) return null;
+  let body = paragraphs;
+  if (body.length > 3 && META_INTRO.test(body[0]!)) body = body.slice(1);
+  if (body.length > 2 && CLOSING.test(body[body.length - 1]!)) body = body.slice(0, -1);
+  const points = body.slice(0, max).map((p) => {
+    const sentences = sentencesOf(p);
+    let point = sentences[0] ?? p;
+    if (point.length < 40 && sentences[1]) point = `${point} ${sentences[1]}`;
+    point = point.replace(SECTION_LEAD, "");
+    return point.charAt(0).toUpperCase() + point.slice(1);
+  });
+  return points.join(" ").slice(0, 600);
+}
+
+/** 2–3 sentences from body/snippet — stored on sync for About / inbox preview. */
+export function previewBlurbFromBody(body: string, snippet = "", maxSentences = 3): string {
+  const clean = emailBodyToText(body || snippet || "");
+  if (!clean) return "";
+  const paragraphs = clean.split(/\n{2,}/).map((p) => p.split("\n").map((l) => l.trim()).filter(Boolean));
+  const firstLine = paragraphs[0]?.[0] ?? "";
+  if (GREETING_LINE.test(firstLine)) {
+    paragraphs[0]!.shift();
+    if (!paragraphs[0]!.length && paragraphs.length > 1) paragraphs.shift();
+  }
+  const signoff = paragraphs.findIndex((p, i) => i > 0 && SIGNOFF_LINE.test(p[0] ?? ""));
+  if (signoff > 0) paragraphs.length = signoff;
+  const lines = paragraphs.map((p) => p.join(" ")).filter(Boolean);
+  const sections = briefFromSections(lines, maxSentences);
+  if (sections) return sections;
+  const joined = lines.join(" ").replace(/\s+/g, " ").trim();
+  const text =
+    joined.replace(/^(?:hi|hello|hey|dear|liebe[rs]?|hallo)\b[^.,!?]{0,40}[,!.]\s*/i, "").trim() || joined;
+  const parts = text
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 12);
+  if (parts.length === 0) return text.slice(0, 420);
+  return parts.slice(0, maxSentences).join(" ").slice(0, 600);
+}
+
 function buildSummary(
   message: NormalizedMessage,
   body: string,
   bucket: MessageBucket,
   deadlines: string[],
 ): string {
-  const lines = body
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !/^(hi|hello|liebe|hallo|dear|best|cheers|danke)\b/i.test(l));
-  const useful = lines.find((l) => l.length > 25) ?? message.snippet;
-  let summary = useful.length > 140 ? `${useful.slice(0, 137)}…` : useful;
+  let summary = previewBlurbFromBody(body, message.snippet) || message.snippet || message.subject;
 
   if (bucket === "needs_you" && deadlines[0] && !summary.toLowerCase().includes(deadlines[0].toLowerCase().slice(0, 8))) {
     summary = `${summary} Deadline: ${deadlines[0]}.`;

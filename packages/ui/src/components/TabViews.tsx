@@ -3,12 +3,11 @@ import {
   MESSAGE_BUCKETS,
   onAgentLogs,
   overdueFollowupDraft,
-  planReminders,
   teacherStatusLabel,
   type CalendarConflict,
   type MessageBucket,
 } from "@chief/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccounts } from "../state/AccountsProvider.tsx";
 import { useChief } from "../state/ChiefProvider.tsx";
 import { useMockData } from "../state/MockDataProvider.tsx";
@@ -211,6 +210,8 @@ export function TodayView() {
   const [deleteItem, setDeleteItem] = useState<DeadlineItem | null>(null);
   const [resolvedConflictKeys, setResolvedConflictKeys] = useState<string[]>(() => loadResolvedConflicts(uid));
   const [justResolvedIds, setJustResolvedIds] = useState<Set<string>>(() => new Set());
+  const [alignedToast, setAlignedToast] = useState(false);
+  const alignedToastTimer = useRef<number | null>(null);
   const [todayPane, setTodayPane] = useState<"deadlines" | "meetings" | "emails">("deadlines");
   const [deadlineOrder, setDeadlineOrder] = useState<"earliest" | "latest">("earliest");
   const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(null);
@@ -224,7 +225,18 @@ export function TodayView() {
     setPinnedDeadlines(loadDeadlineMap(uid, "pinned"));
     setResolvedConflictKeys(loadResolvedConflicts(uid));
     setJustResolvedIds(new Set());
+    setAlignedToast(false);
+    if (alignedToastTimer.current != null) {
+      window.clearTimeout(alignedToastTimer.current);
+      alignedToastTimer.current = null;
+    }
   }, [uid]);
+
+  useEffect(() => {
+    return () => {
+      if (alignedToastTimer.current != null) window.clearTimeout(alignedToastTimer.current);
+    };
+  }, []);
 
   const resolvedSet = useMemo(() => new Set(resolvedConflictKeys), [resolvedConflictKeys]);
   const activeConflicts = useMemo(
@@ -237,46 +249,6 @@ export function TodayView() {
         (b) => !b.eventIds.some((_, i) => i > 0 && resolvedSet.has(conflictPairKey(b.eventIds[0]!, b.eventIds[i]!))),
       ),
     [briefing.conflicts, resolvedSet],
-  );
-
-  const markConflictFlash = useCallback((conflict: CalendarConflict) => {
-    const key = conflictPairKey(conflict.eventIdA, conflict.eventIdB);
-    setResolvedConflictKeys((prev) => {
-      if (prev.includes(key)) return prev;
-      const next = [...prev, key];
-      saveResolvedConflicts(uid, next);
-      return next;
-    });
-    const flashIds = [conflict.eventIdA, conflict.eventIdB];
-    setJustResolvedIds((prev) => {
-      const next = new Set(prev);
-      for (const id of flashIds) next.add(id);
-      return next;
-    });
-    window.setTimeout(() => {
-      setJustResolvedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of flashIds) next.delete(id);
-        return next;
-      });
-    }, 2800);
-  }, [uid]);
-
-  const saveConflictReschedule = useCallback(
-    async (save: ConflictRescheduleSave) => {
-      const result = await applyConflictReschedule(
-        {
-          eventsById: data.eventsById,
-          events: data.events,
-          rescheduleEvent: data.rescheduleEvent,
-          approvalGate: data.approvalGate,
-        },
-        save,
-      );
-      if (result.ok) markConflictFlash(save.conflict);
-      setToast(result.message);
-    },
-    [data, markConflictFlash],
   );
 
   const topItems = briefing.topEmails
@@ -437,6 +409,61 @@ export function TodayView() {
   const emailItems = topItems.length ? topItems : data.topInbox;
   const emailCount = emailItems.length;
 
+  const markConflictFlash = useCallback(
+    (conflict: CalendarConflict) => {
+      const key = conflictPairKey(conflict.eventIdA, conflict.eventIdB);
+      setResolvedConflictKeys((prev) => {
+        if (prev.includes(key)) return prev;
+        const next = [...prev, key];
+        saveResolvedConflicts(uid, next);
+        return next;
+      });
+      const flashIds = [conflict.eventIdA, conflict.eventIdB];
+      setJustResolvedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of flashIds) next.add(id);
+        return next;
+      });
+      window.setTimeout(() => {
+        setJustResolvedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of flashIds) next.delete(id);
+          return next;
+        });
+      }, 2800);
+
+      const remainingToday = todayMeetingConflicts.filter(
+        (c) => conflictPairKey(c.eventIdA, c.eventIdB) !== key,
+      );
+      if (remainingToday.length === 0) {
+        setAlignedToast(true);
+        if (alignedToastTimer.current != null) window.clearTimeout(alignedToastTimer.current);
+        alignedToastTimer.current = window.setTimeout(() => {
+          setAlignedToast(false);
+          alignedToastTimer.current = null;
+        }, 3200);
+      }
+    },
+    [uid, todayMeetingConflicts],
+  );
+
+  const saveConflictReschedule = useCallback(
+    async (save: ConflictRescheduleSave) => {
+      const result = await applyConflictReschedule(
+        {
+          eventsById: data.eventsById,
+          events: data.events,
+          rescheduleEvent: data.rescheduleEvent,
+          approvalGate: data.approvalGate,
+        },
+        save,
+      );
+      if (result.ok) markConflictFlash(save.conflict);
+      setToast(result.message);
+    },
+    [data, markConflictFlash],
+  );
+
   return (
     <section className="screen" aria-label="Today">
       <header className="today-brief-card" aria-labelledby="today-brief-title">
@@ -566,14 +593,7 @@ export function TodayView() {
               </div>
             </>
           ) : (
-            <div className="today-clear-air" role="status">
-              <div className="today-clear-air__fog" aria-hidden="true">
-                <span className="today-clear-air__blot today-clear-air__blot--purple" />
-                <span className="today-clear-air__blot today-clear-air__blot--pink" />
-                <span className="today-clear-air__blot today-clear-air__blot--blue" />
-              </div>
-              <p className="today-clear-air__copy">No deadlines pressing today — clear air.</p>
-            </div>
+            <p className="today-pane__empty">No deadlines pressing today — clear air.</p>
           )}
         </div>
       )}
@@ -592,11 +612,11 @@ export function TodayView() {
                 : `${todayMeetingConflicts.length} overlaps today — tap a meeting to focus it.`}
               {overlapNote ? ` (${overlapNote})` : ""}
             </div>
-          ) : (
+          ) : alignedToast ? (
             <div className="banner-aligned" role="status">
               Your schedule is aligned — nothing overlapping. Nice work.
             </div>
-          )}
+          ) : null}
 
           {meetingCount > 0 ? (
             <>
@@ -766,11 +786,11 @@ export function TodayView() {
 type InboxPeriodPreset = "today" | "days7" | "days30" | "lastMonth" | "custom";
 
 function formatInboxRange(from: string, to: string): { short: string; full: string } {
-  const shortFmt = new Intl.DateTimeFormat(undefined, {
+  const shortFmt = new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "short",
   });
-  const fullFmt = new Intl.DateTimeFormat(undefined, {
+  const fullFmt = new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -1070,6 +1090,7 @@ export function InboxView() {
           <MessageCard
             key={item.message.sourceMessageId}
             item={item}
+            onMarkRead={() => data.markMessageRead(item.message.sourceMessageId)}
             onMove={(to) => {
               const lesson = data.moveBucket(item.message.sourceMessageId, to);
               if (lesson) {
@@ -1521,26 +1542,6 @@ function RoutingTraceSettingsRow() {
   );
 }
 
-function RemindersPreviewRow() {
-  const data = useMockData();
-  const chief = useChief();
-  const planned = useMemo(
-    () =>
-      planReminders({
-        events: data.events,
-        settings: chief.settings.reminders,
-        todos: [{ id: "todo_photos", title: "Send photos" }],
-      }),
-    [data.events, chief.settings.reminders],
-  );
-  return (
-    <div className="settings-row">
-      <strong>Upcoming reminders</strong>
-      <span>{planned.length}</span>
-    </div>
-  );
-}
-
 export function SettingsView({ onOpenOnboarding }: { onOpenOnboarding?: () => void } = {}) {
   const data = useMockData();
   const chief = useChief();
@@ -1744,7 +1745,14 @@ export function SettingsView({ onOpenOnboarding }: { onOpenOnboarding?: () => vo
             <div key={`${e.at}-${i}`} className="settings-row settings-row--stack">
               <strong>{e.type.replace(/_/g, " ")}</strong>
               <span>{e.summary}</span>
-              <span className="account-meta">{new Date(e.at).toLocaleString()}</span>
+              <span className="account-meta">
+                {new Date(e.at).toLocaleString("en-GB", {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </span>
             </div>
           ))}
         </div>
@@ -1936,19 +1944,6 @@ export function SettingsView({ onOpenOnboarding }: { onOpenOnboarding?: () => vo
             ))}
           </ul>
         )}
-        <RemindersPreviewRow />
-        <div className="settings-row">
-          <strong>Briefing channel</strong>
-          <span>{chief.settings.briefingChannel}</span>
-        </div>
-        <div className="settings-row">
-          <strong>Seed uid</strong>
-          <span>{data.seed.meta.uid}</span>
-        </div>
-        <div className="settings-row">
-          <strong>Messages in mock</strong>
-          <span>{data.inbox.length}</span>
-        </div>
         <button type="button" className="auth-btn" onClick={() => chief.lockNow()}>
           Lock now
         </button>

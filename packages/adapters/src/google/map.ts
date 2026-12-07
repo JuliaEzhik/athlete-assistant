@@ -58,6 +58,26 @@ function header(msg: GmailMessageResource, name: string): string {
   return h?.value?.trim() ?? "";
 }
 
+function decodeMimeHeader(value: string): string {
+  return value.replace(/=\?([^?]+)\?([bq])\?([^?]*)\?=/gi, (_word, charset: string, encoding: string, data: string) => {
+    try {
+      let bytes: Uint8Array;
+      if (encoding.toLowerCase() === "b") {
+        const binary = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
+        bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      } else {
+        const binary = data.replace(/_/g, " ").replace(/=([\da-f]{2})/gi, (_match, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        );
+        bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      }
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      return data;
+    }
+  }).replace(/\?=\s+=\?/g, "");
+}
+
 function splitAddresses(raw: string): string[] {
   if (!raw) return [];
   return raw
@@ -70,7 +90,11 @@ function decodeBodyData(data?: string): string {
   if (!data) return "";
   const normalized = data.replace(/-/g, "+").replace(/_/g, "/");
   try {
-    if (typeof atob === "function") return atob(normalized);
+    if (typeof atob === "function") {
+      const binary = atob(normalized);
+      const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      return new TextDecoder("utf-8").decode(bytes);
+    }
     // Node without DOM atob
     const { Buffer: NodeBuffer } = globalThis as unknown as { Buffer?: { from(s: string, enc: string): { toString(enc: string): string } } };
     if (NodeBuffer) return NodeBuffer.from(normalized, "base64").toString("utf8");
@@ -129,10 +153,10 @@ export function mapGmailMessage(accountId: string, msg: GmailMessageResource): N
     accountId,
     sourceMessageId: msg.id,
     threadId: msg.threadId,
-    from: header(msg, "From") || "unknown",
+    from: decodeMimeHeader(header(msg, "From")) || "unknown",
     to: splitAddresses(header(msg, "To")),
     cc: splitAddresses(header(msg, "Cc")),
-    subject: header(msg, "Subject") || "(no subject)",
+    subject: decodeMimeHeader(header(msg, "Subject")) || "(no subject)",
     receivedAt: new Date(internalMs).toISOString(),
     snippet: msg.snippet ?? "",
     hasAttachments: Boolean(

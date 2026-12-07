@@ -14,7 +14,6 @@ import {
 import { zonedLocalToUtc } from "./time.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const UI_ROOT = join(HERE, "../../../ui/src");
 /** Sat 5 Dec 2026 evening Berlin — next Tuesday is 8 Dec. */
 const NOW = new Date("2026-12-05T19:00:00.000Z");
 
@@ -34,7 +33,7 @@ function slotHour(hhmm: string): number {
 
 describe("meeting flow fresh start", () => {
   it("#1 chip / bare Set a meeting asks who or day — not morning slot dump", () => {
-    const chatSrc = readFileSync(join(UI_ROOT, "components/AssistantChat.tsx"), "utf8");
+    const chatSrc = readFileSync(join(HERE, "starterPrompts.ts"), "utf8");
     expect(chatSrc).toMatch(/label:\s*"Set a meeting"/);
     expect(chatSrc).toMatch(/prompt:\s*"Set a meeting"/);
     expect(chatSrc).not.toMatch(

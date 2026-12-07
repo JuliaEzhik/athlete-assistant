@@ -224,6 +224,10 @@ export interface ActionDoc {
   chatMessageId?: string;
   approvedAt?: string;
   executedAt?: string;
+  /** Provider result after a successful execute. */
+  result?: Record<string, unknown>;
+  /** Last execute failure message (status === failed). */
+  lastError?: string;
   auditLog: ActionAuditEntry[];
 }
 

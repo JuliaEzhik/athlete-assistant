@@ -170,6 +170,16 @@ function isMeetingMultiIntentYield(text: string): boolean {
   return false;
 }
 
+/** "can we make it 1 hour?" / "could you move it to 11?" — edits the open draft. */
+function isDraftEditCue(t: string): boolean {
+  return (
+    parseDurationMinutes(t) != null ||
+    /\b(make it|move it|push it|shift it|rename|change the|longer|shorter|earlier|later|instead|statt|länger|kürzer|früher|später|verschieb)\b/i.test(
+      t,
+    )
+  );
+}
+
 /** Clear non-meeting intents — do not steal into pending booking. */
 export function isMeetingTopicSwitch(text: string): boolean {
   const t = text.trim().toLowerCase();
@@ -227,7 +237,8 @@ export function isMeetingTopicSwitch(text: string): boolean {
     t.split(/\s+/).length >= 4 &&
     !/\b(sonst wann|other time|another time|andere zeit|nachmittags?|vormittags?|afternoon|morning|evening|after\s+\d|ab\s+\d)\b/i.test(
       t,
-    )
+    ) &&
+    !isDraftEditCue(t)
   ) {
     return true;
   }
@@ -1355,8 +1366,8 @@ function confirmCreate(
     message: {
       role: "assistant",
       text: langDe
-        ? "Hier ist der Termin — freigeben, um ihn einzutragen."
-        : "Here's the invite — approve to add it to your calendar.",
+        ? "Hier ist der Termin — freigeben, um ihn in Google Kalender einzutragen."
+        : "Here's the invite — approve to add it to your Google Calendar.",
     },
     actionCards: [card],
     toolUsed: "create_meeting",
@@ -1501,7 +1512,10 @@ function mergeExtracted(draft: MeetingDraft, extracted: Partial<MeetingDraft>): 
     next.attendees = extracted.attendees;
     next.blockForSelf = false;
   }
-  if (extracted.title) next.title = extracted.title;
+  // An agenda answer ("goals for the season") must not overwrite the chosen title.
+  if (extracted.title && !(draft.step === "agenda" && draft.title?.trim())) {
+    next.title = extracted.title;
+  }
   if (extracted.agenda) next.agenda = extracted.agenda;
   return next;
 }
@@ -1824,7 +1838,7 @@ export function parseConfirmStepEdit(
   const title = text
     .trim()
     .match(
-      /^(?:rename(?: it)?(?: to)?|call it|title:?|titel:?|nenn(?:e)? (?:es|das)|umbenennen (?:in|zu))\s+(.{2,120})$/i,
+      /^(?:rename(?: it)?(?: to)?|call it|title:?|titel:?|(?:change|set) (?:the )?(?:title|name|subject) to|nenn(?:e)? (?:es|das)|umbenennen (?:in|zu))\s+(.{2,120})$/i,
     );
   if (title) edit.title = title[1]!.trim();
   const agenda = text.trim().match(/^(?:agenda:?|notes?:?)\s*(.{1,200})$/i);
@@ -2147,6 +2161,15 @@ export function runMeetingFlow(
     }
 
     if (step === "change") {
+      // A full edit typed on the menu ("make it 1 hour") — apply it, don't re-ask.
+      if (!draft.changeField && !/^change_\w+$/i.test(lower) && draft.date && draft.start) {
+        const edit = parseConfirmStepEdit(text, draft, now, tz, ctx);
+        if (edit) {
+          const result = applyConfirmStepEdit(draft, edit, ctx, now, langDe);
+          stampLog(text, result, result.meetingDraft);
+          return result;
+        }
+      }
       if (/change_datetime|date\s*&\s*time|datum/i.test(lower)) {
         draft = {
           ...draft,
@@ -2728,7 +2751,16 @@ export function runMeetingFlow(
         Boolean(extracted.blockForSelf) ||
         extracted.durationMinutes != null ||
         Boolean(extracted.partOfDay);
-      if (extracted.title) {
+      if (
+        extracted.title &&
+        !/\b(called|titled|call it|title:?|titel:?|namens?|heißt|heisst)\b/i.test(lower) &&
+        !extracted.date &&
+        !extracted.start &&
+        extracted.durationMinutes == null
+      ) {
+        // Answer to "What's the meeting about?" is the title as typed, not a "for …" fragment.
+        draft.title = text.trim().slice(0, 120);
+      } else if (extracted.title) {
         // already merged
       } else if (hasSide && !text.trim()) {
         const result = withAskPrefix(askSubject(draft, ctx, langDe), ack);

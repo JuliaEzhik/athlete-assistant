@@ -12,7 +12,7 @@ import type { ConflictRescheduleSave } from "./EventRow.tsx";
 const DISMISS_PX = 110;
 
 function formatClock(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, {
+  return new Date(iso).toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
   });

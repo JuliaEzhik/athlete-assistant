@@ -67,6 +67,11 @@ export function AppShell() {
   }
 
   const activeTab: TabId | null = screen === "settings" ? null : screen;
+  const signedInFirstName =
+    chief.demoProfile?.firstName?.trim() ||
+    chief.user?.displayName?.trim().split(/\s+/)[0] ||
+    chief.user?.email?.trim().split("@")[0] ||
+    "Athlete";
 
   return (
     <div className={`chief-app${screen === "assistant" ? " is-assistant-screen" : ""}`}>
@@ -93,7 +98,7 @@ export function AppShell() {
             title="Settings"
             onClick={() => setScreen("settings")}
           >
-            <span aria-hidden="true">A</span>
+            <span aria-hidden="true">{signedInFirstName.charAt(0).toUpperCase()}</span>
           </button>
         </div>
       </header>

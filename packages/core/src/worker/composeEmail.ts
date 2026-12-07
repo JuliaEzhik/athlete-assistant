@@ -213,8 +213,25 @@ export function isComposeCancel(text: string): boolean {
   );
 }
 
-/** Clear, non-compose intents — do not steal into pending compose. */
-export function isOtherDomainIntent(text: string): boolean {
+/** Recipient known, content not yet given — the next message is the email content. */
+export function isAwaitingComposeContent(draft?: ComposeDraft | null): boolean {
+  return Boolean(draft && (draft.to || draft.recipientHint) && !draft.intent && !draft.body);
+}
+
+/** Compose still asking who and/or what (no body yet) — the next reply fills it. */
+export function isOpenComposeAsk(draft?: ComposeDraft | null): boolean {
+  return Boolean(draft && !draft.body);
+}
+
+/**
+ * Clear, non-compose intents — do not steal into pending compose.
+ * `awaitingContent`: we just asked "what should it say?", so a plain question
+ * is the email content, not a new request.
+ */
+export function isOtherDomainIntent(
+  text: string,
+  opts?: { awaitingContent?: boolean },
+): boolean {
   const t = text.trim().toLowerCase();
   if (!t) return false;
   if (
@@ -283,7 +300,7 @@ export function isOtherDomainIntent(text: string): boolean {
   ) {
     return true;
   }
-  if (/\?/.test(t) && t.split(/\s+/).length >= 3) return true;
+  if (!opts?.awaitingContent && /\?/.test(t) && t.split(/\s+/).length >= 3) return true;
   if (/\b(write a draft reply|reply to this|antworte auf diese)\b/i.test(t)) return true;
   return false;
 }
@@ -296,7 +313,9 @@ export function shouldContinueCompose(
   // Bare “Write an email” never continues a finished/open draft — start fresh.
   if (isBareComposePrompt(text)) return false;
   if (wantsReuseLastEmail(text)) return false;
-  if (isOtherDomainIntent(text)) return false;
+  if (isOtherDomainIntent(text, { awaitingContent: isOpenComposeAsk(draft) })) {
+    return false;
+  }
   if (isComposeCancel(text)) return true;
   // New compose phrasing always starts a new draft (never edit a stale/sent body).
   if (wantsComposeEmail(text)) return false;
@@ -737,6 +756,21 @@ export function parseComposeSlots(
   const aboutMatch = t.match(
     /\b(?:email|mail|e-mail|message|ping|schreib(?:e)?)\s+(?:to\s+)?(?:my\s+|mein(?:en|e|em)?\s+)?([a-zäöü][\wäöüß.\-]{1,40})\s+(?:about|wegen|zu)\s+(.+)$/i,
   );
+
+  // "Markus — are we still on for Friday?" / "my manager: …" — known person, then the content.
+  const lead = t.match(
+    /^(?:to\s+)?((?:my\s+manager)|[A-Za-zÄÖÜäöü][\wäöüß.\-]{1,30}(?:\s+[A-Za-zÄÖÜäöü][\wäöüß.\-]{1,30})?)\s*[—–:,-]\s*(.{3,})$/i,
+  );
+  if (lead) {
+    const hint = cleanRecipientHint(lead[1]);
+    const known =
+      hint &&
+      (hint === "my manager" ||
+        (ctx ? findComposeRecipients(hint, ctx).length > 0 : findPeople(DEMO_PEOPLE, hint, 1).length > 0));
+    if (known) {
+      return { recipientHint: hint, intent: lead[2]!.replace(/[?.!]+$/, "").trim() };
+    }
+  }
 
   const candidates = collectRecipientCandidates(t, ctx);
   let recipientHint = candidates[0];
@@ -1340,7 +1374,7 @@ export function runComposeEmail(
     });
     const draft: ComposeDraft = {
       ...prev,
-      subject: built.subject,
+      subject: prev.subject || built.subject,
       body: built.body,
     };
     const card = composeCard(draft, true, langDe);
@@ -1361,10 +1395,28 @@ export function runComposeEmail(
   const openPrev = freshStart ? undefined : prev;
 
   // Slots from this utterance (+ router to/intent only); never router body/subject.
-  const utteranceHint = bare ? undefined : parsed.recipientHint || args?.to;
-  const utteranceIntent = bare ? undefined : parsed.intent || args?.intent;
-  const utteranceCandidates = findComposeRecipients(utteranceHint, ctx);
-  const utteranceResolved = utteranceCandidates[0] ?? null;
+  let utteranceHint = bare ? undefined : parsed.recipientHint || args?.to;
+  let utteranceIntent = bare ? undefined : parsed.intent || args?.intent;
+  let utteranceCandidates = findComposeRecipients(utteranceHint, ctx);
+  let utteranceResolved: ComposeRecipientHit | null = utteranceCandidates[0] ?? null;
+
+  // Answer to "What should the email to X say?" — the whole reply is the content.
+  const answersContentAsk =
+    !freshStart &&
+    isAwaitingComposeContent(openPrev) &&
+    !utteranceIntent?.trim() &&
+    !isComposeCancel(userText) &&
+    (!utteranceResolved ||
+      utteranceResolved.email.toLowerCase() === openPrev?.to?.toLowerCase());
+  if (answersContentAsk) {
+    const content = userText.trim().replace(/[.!]+$/, "").trim();
+    if (content.length >= 3) {
+      utteranceIntent = content.replace(/\?+$/, "").trim();
+      utteranceHint = undefined;
+      utteranceCandidates = [];
+      utteranceResolved = null;
+    }
+  }
 
   const hadPendingAsk = Boolean(openPrev) && !openPrev?.body;
   const utteranceGaveNothing = !utteranceResolved && !utteranceIntent?.trim() && !utteranceHint;

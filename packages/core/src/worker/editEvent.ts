@@ -265,17 +265,22 @@ function createEventCard(input: {
   durationMinutes: number;
   attendees?: string[];
 }): ActionCard {
+  const attendees = (input.attendees ?? []).filter((s) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(s.trim()),
+  );
   return {
     type: "create_event",
     title: input.title,
-    summary: `${input.durationMinutes} min · ${formatTimeInTz(input.start)}–${formatTimeInTz(input.end)}`,
+    summary: `${input.durationMinutes} min · ${formatTimeInTz(input.start)}–${formatTimeInTz(input.end)} · Google Calendar`,
     payload: {
       title: input.title,
       start: input.start,
       end: input.end,
+      timeZone: "Europe/Berlin",
       durationMinutes: input.durationMinutes,
+      provider: "google",
       calendar: "google",
-      attendees: input.attendees ?? [],
+      attendees,
     },
     status: "proposed",
     sources: [],

@@ -28,10 +28,11 @@ import {
   type UnifiedCalendarEvent,
 } from "@chief/core";
 import {
+  addDoc,
   collection,
   doc,
   onSnapshot,
-  setDoc,
+  updateDoc,
   type Firestore,
 } from "firebase/firestore";
 import {
@@ -68,6 +69,7 @@ export interface MockDataApi extends MockDataset {
   uid: string;
   live: boolean;
   moveBucket: (messageId: string, to: MessageBucket) => CorrectionDoc | null;
+  markMessageRead: (messageId: string) => void;
   runTeacherPass: (force?: boolean) => TeacherState;
   recordFeedback: (input: {
     agent: AgentMemoryAgent;
@@ -99,10 +101,11 @@ function messageFromFirestore(id: string, data: Record<string, unknown>): Normal
     accountId: String(data.accountId ?? ""),
     sourceMessageId: String(data.sourceMessageId ?? id),
     threadId: String(data.threadId ?? id),
-    from: String(data.from ?? ""),
+    from: String(data.from ?? "").trim() || "Unknown sender",
+    fromName: String(data.fromName ?? "").trim() || undefined,
     to: Array.isArray(data.to) ? data.to.map(String) : [],
     cc: Array.isArray(data.cc) ? data.cc.map(String) : [],
-    subject: String(data.subject ?? ""),
+    subject: String(data.subject ?? "").trim() || "(No subject)",
     receivedAt: String(data.receivedAt ?? new Date().toISOString()),
     snippet: String(data.snippet ?? data.summary ?? ""),
     hasAttachments: data.hasAttachments === true,
@@ -142,7 +145,15 @@ function inboxFromLiveMessages(
 ): MockInboxItem[] {
   const items: MockInboxItem[] = [];
   for (const { id, data } of messages) {
+    if (data.repliedAt) continue;
+    if (data.appReadAt) continue;
     const message = messageFromFirestore(id, data);
+    const previewText = String(data.preview ?? data.summary ?? "").trim();
+    const hasRealContent = [message.snippet, previewText].some(
+      (value) => value.trim() && !/^\(?no subject\)?[.!]?$/i.test(value.trim()),
+    );
+    // Ignore empty/incomplete sync artifacts; they are not useful inbox items.
+    if (message.subject.toLowerCase() === "(no subject)" && !hasRealContent) continue;
     if (message.labels.includes("SENT") || message.labels.includes("CATEGORY_PROMOTIONS")) {
       continue;
     }
@@ -150,8 +161,8 @@ function inboxFromLiveMessages(
     items.push({
       message,
       bucket,
-      summary: String(data.summary ?? message.snippet ?? "No summary"),
-      body: String(data.snippet ?? ""),
+      summary: previewText || message.snippet || "No summary",
+      body: String(data.preview ?? data.snippet ?? ""),
       tags: [] as string[],
       reasons: Array.isArray(data.reasons) ? data.reasons.map(String) : [],
       deadlines: Array.isArray(data.deadlines) ? data.deadlines.map(String) : [],
@@ -253,6 +264,22 @@ function buildLiveDataset(
   };
 }
 
+/** Firestore rejects explicit `undefined` field values. */
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as T;
+  }
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined) continue;
+      out[k] = stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export function LiveDataProvider({ children }: { children: ReactNode }) {
   const { uid, settings, services, authMode } = useChief();
   const { hasLiveAccounts } = useAccounts();
@@ -281,21 +308,35 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
     }
     const liveExec = async (action: ActionDoc, actionId: string) => {
       try {
-        await setDoc(
-          doc(db, `users/${uid}/actions/${actionId}`),
-          { ...action, status: "approved" },
-          { merge: true },
-        );
+        // Always stamp Google as the calendar target for Iselle creates.
+        const payload =
+          action.type === "create_event" || action.type === "update_event"
+            ? { ...action.payload, provider: "google", calendar: "google" }
+            : action.payload;
+        // Rules: client may only *create* actions as `proposed`. Skip the client
+        // write and pass the full doc to executeAction (Admin SDK persists it).
+        const approved = stripUndefinedDeep({
+          ...action,
+          payload,
+          status: "approved" as const,
+        });
         const res = await callExecuteAction(app, {
           actionId,
-          action: { ...action, status: "approved" },
+          action: approved,
         });
         return {
           ok: true as const,
           result: { ...(res.result ?? {}), simulated: false },
         };
       } catch (e) {
-        return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
+        const err = e as { message?: string; code?: string; details?: unknown };
+        const raw = err?.message ?? (e instanceof Error ? e.message : String(e));
+        // Firebase wraps HttpsError as "internal: <message>" or "FirebaseError: ..."
+        const cleaned = raw
+          .replace(/^FirebaseError:\s*/i, "")
+          .replace(/^(internal|failed-precondition|invalid-argument|permission-denied):\s*/i, "")
+          .trim();
+        return { ok: false as const, error: cleaned || raw };
       }
     };
 
@@ -355,10 +396,29 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const moveBucket = useCallback(
-    (messageId: string, to: MessageBucket) =>
-      store.moveBucket(messageId, to, { rememberDecisions: settings.rememberDecisions }),
-    [store, settings.rememberDecisions],
+    (messageId: string, to: MessageBucket) => {
+      const correction = store.moveBucket(messageId, to, {
+        rememberDecisions: settings.rememberDecisions,
+      });
+      if (live && db && uid && correction) {
+        const fallbackRow = liveMessages.find(({ data }) => data.sourceMessageId === messageId);
+        if (fallbackRow) {
+          void updateDoc(doc(db, `users/${uid}/messages/${fallbackRow.id}`), { bucket: to });
+          if (settings.rememberDecisions) {
+            void addDoc(collection(db, `users/${uid}/corrections`), correction);
+          }
+        }
+      }
+      return correction;
+    },
+    [store, settings.rememberDecisions, live, db, uid, liveMessages],
   );
+
+  const markMessageRead = useCallback((messageId: string) => {
+    if (!live || !db || !uid) return;
+    const row = liveMessages.find(({ data }) => data.sourceMessageId === messageId);
+    if (row) void updateDoc(doc(db, `users/${uid}/messages/${row.id}`), { appReadAt: new Date().toISOString() });
+  }, [live, db, uid, liveMessages]);
 
   const runTeacherPass = useCallback((force?: boolean) => store.runTeacherPass(force), [store]);
   const recordFeedback = useCallback(
@@ -428,6 +488,7 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       lessons: snap.lessons,
       topInbox,
       moveBucket,
+      markMessageRead,
       runTeacherPass,
       recordFeedback,
       recordLesson,
@@ -451,6 +512,7 @@ export function LiveDataProvider({ children }: { children: ReactNode }) {
       snap.lessons,
       topInbox,
       moveBucket,
+      markMessageRead,
       runTeacherPass,
       recordFeedback,
       recordLesson,

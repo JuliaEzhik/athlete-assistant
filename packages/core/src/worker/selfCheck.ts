@@ -53,9 +53,6 @@ export function selfCheckTriage(
     // Fall back to a grounded one-liner from the first corpus sentence
     cleanedSummary = "Unknown — needs review against the original email.";
   }
-  // Clamp to ~2 lines / 160 chars for UI cards
-  if (cleanedSummary.length > 160) cleanedSummary = `${cleanedSummary.slice(0, 157)}…`;
-
   // Deadlines must appear in source
   const deadlines = result.deadlines.filter((d) => corpus.includes(d.toLowerCase()) || corpus.includes(d));
 

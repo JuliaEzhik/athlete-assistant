@@ -54,6 +54,16 @@ export async function callSyncAccounts(
   };
 }
 
+export async function callFetchOriginalEmail(
+  app: FirebaseApp,
+  accountId: string,
+  messageId: string,
+): Promise<string> {
+  const callable = httpsCallable(getChiefFunctions(app), "fetchOriginalEmail");
+  const res = await callable({ accountId, messageId });
+  return String((res.data as { body?: string }).body ?? "");
+}
+
 export async function callExecuteAction(
   app: FirebaseApp,
   input: { actionId: string; action?: Record<string, unknown> },

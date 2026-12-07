@@ -56,6 +56,7 @@ import {
 } from "../context/lastResult.ts";
 import {
   fallbackWithSuggestions,
+  buildSelfHints,
   formatNextMeetingBrief,
   isGenericFallbackText,
   lastResultFromNextMeeting,
@@ -3150,7 +3151,11 @@ export function runToolHandler(
       if (named) {
         const be = toBriefEvent(named);
         const prepLang = detectReplyLang(userText) === "de" ? "de" : "en";
-        const emails = relatedEmailsForEvent(be, briefings, 3, prepLang);
+        const selfHints = buildSelfHints({
+          name: (ctx.profile ?? DEFAULT_ATHLETE_PROFILE).name,
+          emails: (ctx.profile ?? DEFAULT_ATHLETE_PROFILE).emails,
+        });
+        const emails = relatedEmailsForEvent(be, briefings, 3, prepLang, selfHints);
         const today = localDateInTz(now, prepTz);
         const eventDay = localDateInTz(new Date(named.start), prepTz);
         const text = formatNextMeetingBrief({
@@ -3165,6 +3170,7 @@ export function runToolHandler(
           now,
           tz: prepTz,
           askedTomorrow: /\b(tomorrow|morgen)\b/i.test(userText),
+          selfHints,
         });
         sources.push(named.sourceEventId, ...emails.map((e) => e.id));
         return {
@@ -3186,6 +3192,10 @@ export function runToolHandler(
         briefings,
         now,
         tz: prepTz,
+        selfHints: buildSelfHints({
+          name: (ctx.profile ?? DEFAULT_ATHLETE_PROFILE).name,
+          emails: (ctx.profile ?? DEFAULT_ATHLETE_PROFILE).emails,
+        }),
       });
       if (out.focusedEventId) sources.push(out.focusedEventId);
       if (out.lastResult?.emails) {

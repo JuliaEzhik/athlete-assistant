@@ -1,6 +1,8 @@
 import {
   DEFAULT_ATHLETE_PROFILE,
   DEMO_PEOPLE,
+  EMAIL_STARTER_PROMPTS,
+  STARTER_PROMPTS,
   extractCorrectionNote,
   isChatCorrectionUtterance,
   nextConversationState,
@@ -9,6 +11,7 @@ import {
 } from "@chief/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useAccounts } from "../state/AccountsProvider.tsx";
 import { useChat, type ChatTurn } from "../state/ChatProvider.tsx";
 import { useChief } from "../state/ChiefProvider.tsx";
 import { useIntentLlm } from "../state/IntentLlmContext.tsx";
@@ -26,72 +29,8 @@ function AssistantMessageBody({ text }: { text: string }) {
   return <AssistantMarkdown text={text} />;
 }
 
-const STARTERS: Array<{ label: string; hint: string; prompt: string }> = [
-  {
-    label: "What’s urgent today?",
-    hint: "Briefing from calendar + inbox",
-    prompt: "What's urgent today?",
-  },
-  {
-    label: "Any conflicts?",
-    hint: "Overlaps across Google + Microsoft",
-    prompt: "What calendar conflicts do I have?",
-  },
-  {
-    label: "Write an email",
-    hint: "Compose a new email",
-    prompt: "Write an email",
-  },
-  {
-    label: "Set a meeting",
-    hint: "Pick who and when",
-    prompt: "Set a meeting",
-  },
-  {
-    label: "Track a reply",
-    hint: "Watch a sponsor thread",
-    prompt: "Track reply on the sponsor email",
-  },
-  {
-    label: "Next meeting brief",
-    hint: "Who, open points, goal",
-    prompt: "Brief me for my next meeting",
-  },
-];
-
-/** Only shown when Iselle was opened from an email topic (new chat). */
-const EMAIL_STARTERS: Array<{ label: string; hint: string; prompt: string }> = [
-  {
-    label: "Write a draft reply",
-    hint: "Mail agent · Approve before send",
-    prompt: "Write a draft reply to this email",
-  },
-  {
-    label: "Remind me later",
-    hint: "Answer tomorrow afternoon",
-    prompt: "Set a reminder to answer this email tomorrow afternoon",
-  },
-  {
-    label: "Custom reminder",
-    hint: "You pick the time",
-    prompt: "Set a custom reminder for this email — ask me when",
-  },
-  {
-    label: "What’s this about?",
-    hint: "Read the original thread",
-    prompt: "What was the original email about?",
-  },
-  {
-    label: "Brief my manager",
-    hint: "Short handoff summary",
-    prompt: "Summarize this email for my manager in a few bullets",
-  },
-  {
-    label: "Track their reply",
-    hint: "Watch the thread",
-    prompt: "Track reply on this email thread",
-  },
-];
+const STARTERS = STARTER_PROMPTS;
+const EMAIL_STARTERS = EMAIL_STARTER_PROMPTS;
 
 function senderLabel(from: string): string {
   const local = from.split("@")[0] ?? from;
@@ -146,6 +85,7 @@ export function AssistantChat({
 }) {
   const data = useMockData();
   const chief = useChief();
+  const accountsApi = useAccounts();
   const chat = useChat();
   const intentLlm = useIntentLlm();
   const turns = chat.active.turns;
@@ -432,6 +372,7 @@ export function AssistantChat({
           profile: {
             ...DEFAULT_ATHLETE_PROFILE,
             name: displayName || DEFAULT_ATHLETE_PROFILE.name,
+            emails: accountsApi.accounts.map((a) => a.email).filter(Boolean),
           },
           agentMemory: data.agentMemory,
           people: DEMO_PEOPLE,
@@ -555,7 +496,7 @@ export function AssistantChat({
                     >
                       <strong>{s.title || "New chat"}</strong>
                       <span>
-                        {new Date(s.updatedAt).toLocaleString(undefined, {
+                        {new Date(s.updatedAt).toLocaleString("en-GB", {
                           month: "short",
                           day: "numeric",
                           hour: "2-digit",
@@ -673,7 +614,7 @@ export function AssistantChat({
             {askEmail ? (
               <>
                 Hi — I&apos;m Iselle. You opened{" "}
-                <strong>{askEmail.subject}</strong> from {senderLabel(askEmail.from)}. What do you
+                <strong>{askEmail.subject}</strong> from {askEmail.fromName || senderLabel(askEmail.from)}. What do you
                 want to do? Pick a suggestion below, or tell me in your own words.
               </>
             ) : (
@@ -712,16 +653,6 @@ export function AssistantChat({
                   ))}
                 </div>
               )}
-            {t.content.sources && t.content.sources.length > 0 && (
-              <p className="action-card-sources">
-                Sources:{" "}
-                {t.content.sources.map((s) => (
-                  <a key={s} href={`#msg-${s}`}>
-                    {s}
-                  </a>
-                ))}
-              </p>
-            )}
             {chief.settings.showRoutingTrace && t.routeTrace && t.routeTrace.length > 0 && (
               <div className="routing-trace">
                 <strong>
@@ -824,6 +755,12 @@ export function AssistantChat({
                   data.approvalGate.transition(actionId, "approved", "Approve");
                   const { result: execResult } = await data.approvalGate.execute(actionId);
                   const next = data.approvalGate.get(actionId)!;
+                  const cardStatus =
+                    next.status === "executed"
+                      ? "executed"
+                      : next.status === "failed"
+                        ? "failed"
+                        : "approved";
                   setTurns((prev) =>
                     prev.map((turn) =>
                       turn.id !== t.id
@@ -832,7 +769,10 @@ export function AssistantChat({
                             ...turn,
                             actions: {
                               ...turn.actions,
-                              [actionId]: { card: { ...card, status: "approved" }, doc: next },
+                              [actionId]: {
+                                card: { ...card, status: cardStatus },
+                                doc: next,
+                              },
                             },
                           },
                     ),

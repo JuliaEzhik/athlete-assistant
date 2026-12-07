@@ -63,7 +63,7 @@ export class GoogleMailAdapter implements MailAdapter {
     return { draftId: raw.id };
   }
 
-  async send(_account: Account, input: SendMailInput): Promise<SendMailResult> {
+  async send(account: Account, input: SendMailInput): Promise<SendMailResult> {
     if (input.draftId) {
       const sent = await this.api.request<{ id: string; threadId: string }>({
         method: "POST",
@@ -77,6 +77,8 @@ export class GoogleMailAdapter implements MailAdapter {
       path: `${GMAIL}/messages/send`,
       body: {
         raw: encodeRawMime({
+          from: account.email,
+          fromName: input.fromName,
           to: input.to ?? [],
           cc: input.cc,
           subject: input.subject ?? "",
@@ -109,7 +111,9 @@ export class GoogleMailAdapter implements MailAdapter {
     for (const id of addedIds) {
       const msg = await this.api.request<GmailMessageResource>({
         path: `${GMAIL}/messages/${encodeURIComponent(id)}`,
-        query: { format: "metadata", metadataHeaders: "From,To,Cc,Subject" },
+        // Full format reliably includes headers even when metadataHeaders is
+        // ignored by an intermediary. The body is used only in memory here.
+        query: { format: "full" },
       });
       messages.push(parseNormalizedMessage(mapGmailMessage(account.id, msg)));
     }
@@ -132,7 +136,7 @@ export class GoogleMailAdapter implements MailAdapter {
     for (const ref of list.messages ?? []) {
       const msg = await this.api.request<GmailMessageResource>({
         path: `${GMAIL}/messages/${encodeURIComponent(ref.id)}`,
-        query: { format: "metadata", metadataHeaders: "From,To,Cc,Subject" },
+        query: { format: "full" },
       });
       messages.push(parseNormalizedMessage(mapGmailMessage(account.id, msg)));
     }
@@ -147,6 +151,8 @@ export class GoogleMailAdapter implements MailAdapter {
 }
 
 function encodeRawMime(input: {
+  from?: string;
+  fromName?: string;
   to: string[];
   cc?: string[];
   subject: string;
@@ -155,6 +161,7 @@ function encodeRawMime(input: {
   inReplyTo?: string;
 }): string {
   const lines = [
+    ...(input.from ? [`From: ${input.fromName ? `=?UTF-8?B?${Buffer.from(input.fromName, "utf8").toString("base64")}?= <${input.from}>` : input.from}`] : []),
     `To: ${input.to.join(", ")}`,
     ...(input.cc?.length ? [`Cc: ${input.cc.join(", ")}`] : []),
     `Subject: ${input.subject}`,

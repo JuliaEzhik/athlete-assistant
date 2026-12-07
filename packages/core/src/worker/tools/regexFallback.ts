@@ -669,7 +669,7 @@ export function parseReminderSlots(
   // Strip lead-ins (remind / ping me / nudge / denk dran / erinnere)
   text = text
     .replace(
-      /^(?:please\s+)?(?:remind\s+me(?:\s+to)?|set\s+a\s+reminder(?:\s+for)?(?:\s*:)?|ping\s+me(?:\s+to)?|nudge\s+me(?:\s+to)?|don'?t\s+let\s+me\s+forget(?:\s+to)?)\s*/i,
+      /^(?:please\s+)?(?:remind\s+me(?:\s+to\b)?|set\s+a\s+reminder(?:\s+for\b)?(?:\s*:)?|ping\s+me(?:\s+to\b)?|nudge\s+me(?:\s+to\b)?|don'?t\s+let\s+me\s+forget(?:\s+to\b)?)\s*/i,
       "",
     )
     .replace(

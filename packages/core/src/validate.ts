@@ -105,6 +105,7 @@ export function parseNormalizedMessage(input: unknown): NormalizedMessage {
     sourceMessageId: requireString(o, "sourceMessageId"),
     threadId: requireString(o, "threadId"),
     from: requireString(o, "from"),
+    fromName: isString(o.fromName) ? o.fromName : undefined,
     to: requireStringArray(o, "to"),
     cc: requireStringArray(o, "cc"),
     subject: requireString(o, "subject"),

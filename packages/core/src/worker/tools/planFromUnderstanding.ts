@@ -502,6 +502,8 @@ export function planFromUnderstanding(
   if (confidence < CONF_ACT && u.intent !== "smalltalk") {
     // Mid band: still emit the best-guess tool when slots look usable,
     // or the intent needs no slots (next meeting / conflicts / …).
+    // compose_email and book_meeting run guided flows that ask for the
+    // missing recipient / day themselves.
     const slotlessOk = new Set<UnderstandIntent>([
       "next_meeting",
       "conflicts",
@@ -511,6 +513,8 @@ export function planFromUnderstanding(
       "recap",
       "free_time",
       "availability_check",
+      "compose_email",
+      "book_meeting",
     ]);
     const hasSignal =
       slotlessOk.has(u.intent) ||

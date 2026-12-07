@@ -169,7 +169,16 @@ export class ApprovalGate {
   }
 
   /** Turn a draft reply into a send_email proposal. */
-  proposeSendDraft(draft: DraftDoc, opts?: { to: string; subject: string; id?: string }): StoredAction {
+  proposeSendDraft(
+    draft: DraftDoc,
+    opts?: {
+      to: string;
+      subject: string;
+      provider?: "google" | "microsoft";
+      accountId?: string;
+      id?: string;
+    },
+  ): StoredAction {
     const card: ActionCard = {
       type: "send_email",
       title: "Send reply",
@@ -177,6 +186,8 @@ export class ApprovalGate {
       payload: {
         to: opts?.to,
         subject: opts?.subject ?? "",
+        provider: opts?.provider,
+        accountId: opts?.accountId,
         body: draft.body,
         threadId: draft.threadId,
         messageId: draft.messageId,
@@ -253,6 +264,8 @@ export class ApprovalGate {
       ...doc,
       status: result.ok ? "executed" : "failed",
       executedAt: result.ok ? at : undefined,
+      lastError: result.ok ? undefined : result.error,
+      result: result.ok ? result.result : doc.result,
       auditLog: [
         ...doc.auditLog,
         {

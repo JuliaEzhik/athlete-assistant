@@ -1,5 +1,6 @@
 import type { ActionCard, ActionDoc } from "@chief/core";
 import { useState } from "react";
+import { decodeEmailText } from "../lib/emailText.ts";
 
 const AGENT_BADGE: Record<NonNullable<ActionCard["viaAgent"]>, string> = {
   scheduler: "Iselle → Scheduler",
@@ -25,9 +26,11 @@ export function ActionCardView({
 }) {
   const isEmail = card.type === "send_email";
   const [editing, setEditing] = useState(false);
-  const [body, setBody] = useState(String(card.payload.body ?? card.summary));
+  const [executing, setExecuting] = useState(false);
+  const [connectionError, setConnectionError] = useState("");
+  const [body, setBody] = useState(decodeEmailText(card.payload.body ?? card.summary));
   const [to, setTo] = useState(String(card.payload.to ?? ""));
-  const [subject, setSubject] = useState(String(card.payload.subject ?? ""));
+  const [subject, setSubject] = useState(decodeEmailText(card.payload.subject));
   const status = action?.status ?? card.status;
   const locked = status === "executed" || status === "rejected" || status === "failed";
   const via =
@@ -98,13 +101,13 @@ export function ActionCardView({
             <p className="action-card-meta">
               {to ? <><strong>To:</strong> {to}</> : null}
               {to && subject ? <br /> : null}
-              {subject ? <><strong>Subject:</strong> {subject}</> : null}
+              {subject ? <><strong>Subject:</strong> {decodeEmailText(subject)}</> : null}
             </p>
           )}
-          <p className="action-card-summary">{String(card.payload.body ?? card.summary)}</p>
+          <p className="action-card-summary">{decodeEmailText(card.payload.body ?? card.summary)}</p>
         </div>
       )}
-      {card.sources && card.sources.length > 0 && (
+      {!isEmail && card.sources && card.sources.length > 0 && (
         <p className="action-card-sources">
           Sources:{" "}
           {card.sources.map((s) => (
@@ -119,12 +122,31 @@ export function ActionCardView({
           <button
             type="button"
             className="action-btn action-btn--approve"
+            disabled={executing}
             onClick={async () => {
-              if (editing && onEdit) commitEdit();
-              await onApprove();
+              if (executing) return;
+              if (
+                (card.type === "send_email" || card.type === "create_event" || card.type === "update_event") &&
+                typeof navigator !== "undefined" &&
+                navigator.onLine === false
+              ) {
+                setConnectionError("No internet connection. Reconnect and try again.");
+                return;
+              }
+              setConnectionError("");
+              setExecuting(true);
+              try {
+                if (editing && onEdit) commitEdit();
+                await onApprove();
+              } finally {
+                setExecuting(false);
+              }
             }}
           >
-            {card.type === "create_event" || card.type === "create_task" || card.type === "create_reminder"
+            {executing && <span className="action-spinner" aria-hidden="true" />}
+            {executing
+              ? isEmail ? "Sending…" : "Approving…"
+              : card.type === "create_event" || card.type === "create_task" || card.type === "create_reminder"
               ? "Approve"
               : "Approve & send"}
           </button>
@@ -145,7 +167,32 @@ export function ActionCardView({
           </button>
         </div>
       )}
-      {status === "executed" && <p className="action-card-done">Sent (simulated) — gate passed.</p>}
+      {connectionError && (
+        <p className="action-card-done" data-tone="error" role="alert">
+          {connectionError}
+        </p>
+      )}
+      {status === "executed" && (
+        <p className="action-card-done">
+          {card.type === "create_event"
+            ? action?.result && (action.result as { simulated?: boolean }).simulated === false
+              ? "Added to Google Calendar."
+              : "Added to calendar (demo)."
+            : card.type === "send_email"
+              ? action?.result && (action.result as { simulated?: boolean }).simulated === false
+                ? "Sent."
+                : "Sent (simulated) — gate passed."
+              : "Done."}
+        </p>
+      )}
+      {status === "failed" && (
+        <p className="action-card-done" data-tone="error">
+          Failed
+          {typeof action?.lastError === "string" && action.lastError
+            ? `: ${action.lastError}`
+            : " — nothing changed. Try again or reconnect Google."}
+        </p>
+      )}
       {status === "rejected" && <p className="action-card-done">Rejected — nothing sent.</p>}
     </div>
   );

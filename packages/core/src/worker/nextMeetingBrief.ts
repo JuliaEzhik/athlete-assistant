@@ -48,6 +48,33 @@ const DEFAULT_SELF_HINTS = [
 const SOLO_TITLE =
   /\b(training|rest|focus|recovery|protected rest|race sim|training block|ruhe|regeneration|fokus)\b/i;
 
+/** Merge demo defaults with the signed-in athlete name / mailbox addresses. */
+export function buildSelfHints(input?: {
+  name?: string;
+  emails?: string[];
+  extra?: string[];
+}): string[] {
+  const hints = [...DEFAULT_SELF_HINTS, ...(input?.extra ?? [])];
+  const name = input?.name?.trim();
+  if (name) {
+    hints.push(name);
+    for (const part of name.toLowerCase().split(/\s+/)) {
+      if (part.length > 1) hints.push(part);
+    }
+  }
+  for (const email of input?.emails ?? []) {
+    const e = email.trim().toLowerCase();
+    if (!e) continue;
+    hints.push(e);
+    const local = e.split("@")[0];
+    if (local) {
+      hints.push(local);
+      hints.push(local.replace(/[._]+/g, " "));
+    }
+  }
+  return [...new Set(hints.map((h) => h.toLowerCase()).filter(Boolean))];
+}
+
 export type BriefEvent = {
   sourceEventId: string;
   title: string;
@@ -212,17 +239,35 @@ function isSelfIdentity(raw: string, selfHints: string[]): boolean {
   });
 }
 
+/** External guests only — organizer/self identities removed. */
+export function externalAttendees(
+  event: BriefEvent,
+  selfHints: string[] = DEFAULT_SELF_HINTS,
+): string[] {
+  return [...(event.attendees ?? []), event.organizer].filter(
+    (x): x is string => Boolean(x) && !isSelfIdentity(x, selfHints),
+  );
+}
+
+/** True when the calendar hold has no external guests (self-booked slot). */
+export function isSelfBookedSlot(
+  event: BriefEvent,
+  selfHints: string[] = DEFAULT_SELF_HINTS,
+): boolean {
+  const people = [...(event.attendees ?? []), event.organizer].filter(
+    (x): x is string => Boolean(x),
+  );
+  if (people.length === 0) return true;
+  return externalAttendees(event, selfHints).length === 0;
+}
+
 /** Training/rest/focus blocks that only involve the athlete (no external guests). */
 export function isSelfOnlyBlock(
   event: BriefEvent,
   selfHints: string[] = DEFAULT_SELF_HINTS,
 ): boolean {
   if (!SOLO_TITLE.test(event.title)) return false;
-  const people = [...(event.attendees ?? []), event.organizer].filter(
-    (x): x is string => Boolean(x),
-  );
-  if (people.length === 0) return true;
-  return people.every((p) => isSelfIdentity(p, selfHints));
+  return isSelfBookedSlot(event, selfHints);
 }
 
 /** Role / shared mailboxes — never treat the local-part as a person name. */
@@ -288,12 +333,12 @@ export function formatAttendees(
       ? "Training (solo)"
       : "Solo";
   }
-  const names = [...(event.attendees ?? []), event.organizer]
-    .filter((x): x is string => Boolean(x))
-    .filter((x) => !isSelfIdentity(x, selfHints))
-    .map((x) => attendeeLabel(x, lang));
-  const uniq = [...new Set(names)];
-  return uniq.join(", ");
+  const external = externalAttendees(event, selfHints);
+  if (external.length === 0) {
+    return lang === "de" ? "Ich" : "Me";
+  }
+  const names = external.map((x) => attendeeLabel(x, lang));
+  return [...new Set(names)].join(", ");
 }
 
 function formatAttendeesMit(
@@ -301,14 +346,23 @@ function formatAttendeesMit(
   selfHints: string[] = DEFAULT_SELF_HINTS,
   lang: "de" | "en" = "en",
 ): string {
-  if (isSelfOnlyBlock(event, selfHints)) {
-    return formatAttendees(event, selfHints, lang);
+  if (isSelfOnlyBlock(event, selfHints) || isSelfBookedSlot(event, selfHints)) {
+    return "";
   }
-  const names = [...(event.attendees ?? []), event.organizer]
-    .filter((x): x is string => Boolean(x))
-    .filter((x) => !isSelfIdentity(x, selfHints))
-    .map((x) => attendeeLabelMit(x, lang));
+  const names = externalAttendees(event, selfHints).map((x) => attendeeLabelMit(x, lang));
   return [...new Set(names)].join(", ");
+}
+
+/** 2–3 sentences from a stored email preview/summary for the About section. */
+export function aboutBlurbFromEmail(summary: string | undefined, maxSentences = 3): string | undefined {
+  const text = (summary ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return undefined;
+  const parts = text
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 12);
+  if (parts.length === 0) return text.slice(0, 280);
+  return parts.slice(0, maxSentences).join(" ").slice(0, 420);
 }
 
 /** Event description/notes only. Undefined when empty — never inferred from mail. */
@@ -406,6 +460,13 @@ function titleMatchKeywords(title: string): string[] {
       out.add("federation");
       out.add("verbandsinfo");
     }
+    if (/physio|medical|keller|therapie|therapy|check/.test(b)) {
+      out.add("physio");
+      out.add("medical");
+      out.add("therapie");
+      out.add("check-up");
+      out.add("checkup");
+    }
   }
   return [...out];
 }
@@ -450,9 +511,11 @@ export function relatedEmailsForEvent(
   briefings: StoredEmailBriefing[],
   limit = 3,
   lang: "de" | "en" = "en",
+  selfHints: string[] = DEFAULT_SELF_HINTS,
 ): RelatedEmail[] {
+  // Never match “related mail” by the athlete’s own address — that floods the list.
   const keys = [...(event.attendees ?? []), event.organizer]
-    .filter((x): x is string => Boolean(x))
+    .filter((x): x is string => Boolean(x) && !isSelfIdentity(x, selfHints))
     .map((e) => e.toLowerCase());
   const keywords = titleMatchKeywords(event.title);
   const orgishKeys = keys.some((k) => isRoleMailbox(k));
@@ -632,9 +695,12 @@ export function formatNextMeetingBrief(input: {
   tz?: string;
   /** User asked specifically for tomorrow's first meeting. */
   askedTomorrow?: boolean;
+  /** Athlete identities so self-booked slots don't list "with Me". */
+  selfHints?: string[];
 }): string {
   const tz = input.tz ?? DEFAULT_TZ;
   const de = input.lang === "de";
+  const selfHints = input.selfHints?.length ? input.selfHints : DEFAULT_SELF_HINTS;
   if (input.resolution.kind === "none") {
     return de
       ? `Du hast in den nächsten ${input.resolution.horizonDays} Tagen keine Meetings.`
@@ -645,20 +711,22 @@ export function formatNextMeetingBrief(input: {
   const day = dayLabel(dayIso, de, input.now, tz);
   const time = formatTimeInTz(event.start, tz);
   const end = formatTimeInTz(event.end, tz);
-  const solo = isSelfOnlyBlock(event);
-  const who = formatAttendees(event, DEFAULT_SELF_HINTS, input.lang);
-  const whoMit = formatAttendeesMit(event, DEFAULT_SELF_HINTS, input.lang);
+  const solo = isSelfOnlyBlock(event, selfHints);
+  const selfBooked = isSelfBookedSlot(event, selfHints);
+  const who = formatAttendees(event, selfHints, input.lang);
+  const whoMit = formatAttendeesMit(event, selfHints, input.lang);
   const notes = eventDescription(event);
-  // Lead "about …" only when the calendar description has notes. Never invent
-  // a topic from a related email; if no description, the title in the lead is enough.
-  // Self-only blocks: label Training (solo); never "with Ava".
+  const emailAbout = aboutBlurbFromEmail(
+    input.emails.find((e) => e.summary?.trim())?.summary,
+  );
+  // Lead "about …" only from calendar notes. Self-booked / solo: never "with <self>".
   const whoBit = whoMit
-    ? solo
+    ? de
+      ? ` mit ${whoMit}`
+      : ` with ${whoMit}`
+    : solo
       ? ` (${who})`
-      : de
-        ? ` mit ${whoMit}`
-        : ` with ${whoMit}`
-    : "";
+      : "";
   const aboutBit = notes ? (de ? `, es geht um ${notes}` : `, about ${notes}`) : "";
   const askedTomorrow = Boolean(input.askedTomorrow);
   const eventIsTomorrow = Boolean(input.resolution.nextDayIsTomorrow);
@@ -708,11 +776,12 @@ export function formatNextMeetingBrief(input: {
   lines.push("");
   if (notes) {
     lines.push(`- ${notes}`);
+  } else if (emailAbout) {
+    // Prefer 2–3 sentences from the related stored email preview/summary.
+    lines.push(`- ${emailAbout}`);
   } else if (input.emails.length === 0) {
     lines.push(`- ${de ? NO_EVENT_NOTES_DE : NO_EVENT_NOTES_EN}`);
   } else {
-    // Description empty, but a stored briefing exists: title only — do not
-    // invent a topic from the email, and do not claim "no notes" when briefings exist.
     lines.push(`- ${event.title}`);
   }
   if (event.location) {
@@ -736,7 +805,11 @@ export function formatNextMeetingBrief(input: {
         lines.push(`- ${e.subject}`);
         continue;
       }
-      const fromLabel = attendeeLabel(e.from, input.lang);
+      const fromLabel = isSelfIdentity(e.from, selfHints)
+        ? de
+          ? "Ich"
+          : "Me"
+        : attendeeLabel(e.from, input.lang);
       const brief = e.summary?.trim();
       lines.push(
         brief
@@ -778,6 +851,7 @@ export function runNextMeetingBrief(input: {
   messages?: BriefMessage[];
   now: Date;
   tz?: string;
+  selfHints?: string[];
 }): {
   text: string;
   lastResult?: NextMeetingLastResult;
@@ -786,12 +860,13 @@ export function runNextMeetingBrief(input: {
 } {
   const tz = input.tz ?? DEFAULT_TZ;
   const lang = detectBriefLang(input.userText);
+  const selfHints = input.selfHints?.length ? input.selfHints : DEFAULT_SELF_HINTS;
   const askedTomorrow = /\b(tomorrow|morgen)\b/i.test(input.userText);
-  const resolution = resolveNextMeeting(input.events, input.now, tz, 7);
+  const resolution = resolveNextMeeting(input.events, input.now, tz, 7, { selfHints });
   const stored = input.briefings ?? briefingsFromMessages(input.messages ?? []);
   const emails =
     resolution.kind === "found"
-      ? relatedEmailsForEvent(resolution.event, stored, 3, lang)
+      ? relatedEmailsForEvent(resolution.event, stored, 3, lang, selfHints)
       : [];
   const text = formatNextMeetingBrief({
     resolution,
@@ -800,6 +875,7 @@ export function runNextMeetingBrief(input: {
     now: input.now,
     tz,
     askedTomorrow,
+    selfHints,
   });
   if (resolution.kind === "none") {
     return { text, toolUsed: "prep_next_meeting" };

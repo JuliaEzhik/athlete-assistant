@@ -113,7 +113,7 @@ export function MeetingIntakeCard({
               setSkipAttendees(false);
               setAttendees(e.target.value);
             }}
-            placeholder="emails or names, comma-separated"
+            placeholder="Me — or emails/names, comma-separated"
           />
         ) : (
           <button type="button" className="msg-move" onClick={() => setSkipAttendees(false)}>

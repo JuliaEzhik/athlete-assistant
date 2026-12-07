@@ -51,6 +51,7 @@ export interface SendMailInput {
   subject?: string;
   body?: string;
   threadId?: string;
+  fromName?: string;
 }
 
 export interface SendMailResult {

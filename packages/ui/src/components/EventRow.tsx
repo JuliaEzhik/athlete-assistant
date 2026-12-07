@@ -16,14 +16,14 @@ export type ConflictRescheduleSave = {
 };
 
 function formatClock(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, {
+  return new Date(iso).toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
 function formatDayLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
+  return new Date(iso).toLocaleDateString("en-GB", {
     weekday: "short",
     month: "short",
     day: "numeric",

@@ -53,6 +53,8 @@ export interface NormalizedMessage {
   sourceMessageId: string;
   threadId: string;
   from: string;
+  /** Optional provider-supplied sender display name; keep `from` as the address for replies. */
+  fromName?: string;
   to: string[];
   cc: string[];
   subject: string;

@@ -5,6 +5,7 @@ export type AskEmailContext = {
   messageId: string;
   subject: string;
   from: string;
+  fromName?: string;
   to?: string;
   summary?: string;
   bodyPreview?: string;

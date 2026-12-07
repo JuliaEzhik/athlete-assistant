@@ -14,6 +14,7 @@ setGlobalOptions({ region: "europe-west3", maxInstances: 10 });
 export { startOAuth, oauthCallback, disconnectAccount, setAccountPaused } from "./oauthHandlers.ts";
 export { syncAccounts } from "./syncAccounts.ts";
 export { executeAction } from "./executeAction.ts";
+export { fetchOriginalEmail } from "./fetchOriginalEmail.ts";
 
 /** Health check */
 export const health = onRequest({ cors: true }, (_req, res) => {

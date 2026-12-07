@@ -43,7 +43,7 @@ function daysInMonthGrid(month: Date): Date[] {
 }
 
 function formatRangeLabel(from: string, to: string): string {
-  const fmt = new Intl.DateTimeFormat(undefined, {
+  const fmt = new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -86,7 +86,7 @@ export function DateRangeCalendar({
   const previewStart =
     picking === "end" && hoverDay && hoverDay < fromDate ? hoverDay : fromDate;
 
-  const monthLabel = new Intl.DateTimeFormat(undefined, {
+  const monthLabel = new Intl.DateTimeFormat("en-GB", {
     month: "long",
     year: "numeric",
   }).format(viewMonth);

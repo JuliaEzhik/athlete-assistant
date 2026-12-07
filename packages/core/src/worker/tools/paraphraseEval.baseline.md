@@ -1,6 +1,6 @@
 # Paraphrase eval baseline (phase a)
 
-Generated: 2026-12-06T17:26:42.314Z
+Generated: 2026-12-07T15:00:10.524Z
 Anchor now (Berlin): 2026-12-03 Thu 12:00 — tomorrow=2026-12-04, Sat 5th=2026-12-05, next Friday=2026-12-04
 Runner: `runAssistantTurnSync` (regex / deterministic routes; no live Gemini)
 

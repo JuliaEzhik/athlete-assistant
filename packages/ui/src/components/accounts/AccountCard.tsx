@@ -39,7 +39,7 @@ export function AccountCard({
       <p className="account-meta">
         Last sync:{" "}
         {account.lastSyncAt
-          ? new Date(account.lastSyncAt).toLocaleString(undefined, {
+          ? new Date(account.lastSyncAt).toLocaleString("en-GB", {
               month: "short",
               day: "numeric",
               hour: "2-digit",

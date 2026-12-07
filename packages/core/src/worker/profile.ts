@@ -16,6 +16,8 @@ export interface AthleteProfile {
   tone: string;
   /** Assistant persona name (default Iselle). */
   assistantName?: string;
+  /** Connected mailbox addresses (self — omit from “with …” guest lists). */
+  emails?: string[];
 }
 
 export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {

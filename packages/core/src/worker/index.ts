@@ -220,6 +220,12 @@ export {
   findPeople,
 } from "./demoPeople.ts";
 export {
+  STARTER_PROMPTS,
+  EMAIL_STARTER_PROMPTS,
+  matchStarterPrompt,
+  type StarterPrompt,
+} from "./starterPrompts.ts";
+export {
   emptyStyleProfile,
   getStyleProfile,
   absorbEditIntoStyleProfile,

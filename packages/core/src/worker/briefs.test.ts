@@ -11,8 +11,11 @@ import {
 import { buildMeetingBrief } from "./meetingBrief.ts";
 import { triageMessageSync } from "./hybrid.ts";
 import {
+  aboutBlurbFromEmail,
+  buildSelfHints,
   formatAttendees,
   formatNextMeetingBrief,
+  isSelfBookedSlot,
   resolveNextMeeting,
   runNextMeetingBrief,
   type BriefEvent,
@@ -452,6 +455,83 @@ describe("briefing polish (§5)", () => {
     expect(urgent.scheduleSummary).not.toBe(left.scheduleSummary);
     expect(leftDe.scheduleSummary).toMatch(/Morgen:/i);
     expect(leftDe.scheduleSummary).not.toMatch(/Früher:/i);
+  });
+
+  it("self-booked physio slot omits with-clause and uses Me + email About", () => {
+    const start = zonedLocalToUtc(2026, 12, 7, 11, 0, DEFAULT_TZ).toISOString();
+    const end = zonedLocalToUtc(2026, 12, 7, 11, 30, DEFAULT_TZ).toISOString();
+    const event: BriefEvent = {
+      sourceEventId: "physio_self",
+      title: "Physio check-up mit Dr. Keller",
+      start,
+      end,
+      attendees: ["juliazhuravleva.iselle@outlook.de"],
+      organizer: "juliazhuravleva.iselle@outlook.de",
+    };
+    const selfHints = buildSelfHints({
+      name: "Julia Zhuravleva",
+      emails: ["juliazhuravleva.iselle@outlook.de", "iselle.test.julia@gmail.com"],
+    });
+    expect(isSelfBookedSlot(event, selfHints)).toBe(true);
+    expect(formatAttendees(event, selfHints)).toBe("Me");
+
+    const mailSummary =
+      "Please arrive 10 minutes early for your physio check-up with Dr. Keller. Bring your training log. We will review load and mobility.";
+    const text = formatNextMeetingBrief({
+      resolution: {
+        kind: "found",
+        event,
+        noneLeftToday: false,
+        nextDayIsTomorrow: false,
+      },
+      emails: [
+        {
+          id: "m1",
+          from: "reception@physio-keller.example",
+          subject: "Physio check-up confirmation",
+          receivedAt: "2026-12-06T10:00:00.000Z",
+          summary: mailSummary,
+        },
+      ],
+      lang: "en",
+      now: LIVE_NOW,
+      selfHints,
+    });
+
+    expect(text).toMatch(/Next up:.*Physio check-up/i);
+    expect(text).not.toMatch(/with Julia/i);
+    expect(text).not.toMatch(/with Juliazhuravleva/i);
+    expect(text).toMatch(/\*\*Who\*\*[\s\S]*?- Me\b/);
+    expect(text).toContain(aboutBlurbFromEmail(mailSummary)!);
+    expect(text).not.toMatch(/No notes saved/i);
+  });
+
+  it("empty attendees is a self slot with no with-clause", () => {
+    const event: BriefEvent = {
+      sourceEventId: "hold",
+      title: "Blocked for errands",
+      start: zonedLocalToUtc(2026, 12, 7, 14, 0, DEFAULT_TZ).toISOString(),
+      end: zonedLocalToUtc(2026, 12, 7, 15, 0, DEFAULT_TZ).toISOString(),
+      attendees: [],
+    };
+    const selfHints = buildSelfHints({
+      emails: ["juliazhuravleva.iselle@outlook.de"],
+    });
+    expect(isSelfBookedSlot(event, selfHints)).toBe(true);
+    const text = formatNextMeetingBrief({
+      resolution: {
+        kind: "found",
+        event,
+        noneLeftToday: false,
+        nextDayIsTomorrow: false,
+      },
+      emails: [],
+      lang: "en",
+      now: LIVE_NOW,
+      selfHints,
+    });
+    expect(text).not.toMatch(/\bwith\b/i);
+    expect(text).toMatch(/\*\*Who\*\*[\s\S]*?- Me\b/);
   });
 
   // §9 — next-meeting brief noise

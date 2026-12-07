@@ -88,7 +88,7 @@ function formatHour(h: number): string {
 }
 
 function formatClock(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, {
+  return new Date(iso).toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
   });

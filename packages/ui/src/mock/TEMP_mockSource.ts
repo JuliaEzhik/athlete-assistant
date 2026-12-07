@@ -66,11 +66,13 @@ export interface MockDataset {
 }
 
 function summaryFromBody(body: string, snippet: string): string {
-  const line = body
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l && !/^hi\b|^hello\b|^liebe\b|^hallo\b|^dear\b/i.test(l));
-  if (line && line.length > 20) return line.length > 140 ? `${line.slice(0, 137)}…` : line;
+  const parts = (body || snippet || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 12 && !/^(hi|hello|liebe|hallo|dear)\b/i.test(s));
+  if (parts.length) return parts.slice(0, 3).join(" ").slice(0, 420);
   return snippet || "No summary";
 }
 

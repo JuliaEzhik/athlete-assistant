@@ -16,7 +16,7 @@ const NOW = new Date("2026-12-05T19:00:00.000Z");
 
 describe("chip swap + conflicts (#compose / compact / local)", () => {
   it("Write an email chip; Slot+invite and What's on today gone from STARTERS", () => {
-    const chatSrc = readFileSync(join(UI_ROOT, "components/AssistantChat.tsx"), "utf8");
+    const chatSrc = readFileSync(join(HERE, "starterPrompts.ts"), "utf8");
     expect(chatSrc).not.toMatch(/Slot \+ invite/);
     expect(chatSrc).not.toMatch(/Find a free slot tomorrow afternoon and draft an invite/);
     expect(chatSrc).not.toMatch(/What's on today\?/);

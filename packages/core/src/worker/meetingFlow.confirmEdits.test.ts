@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { IntentLlm } from "./tools/intentRouter.ts";
 import { runAssistantTurn, runAssistantTurnSync } from "./assistant.ts";
 import { nextConversationState } from "./conversationState.ts";
@@ -94,6 +94,39 @@ describe("parseDurationMinutes table (#1)", () => {
 });
 
 describe("confirm-step in-place edits (#9–18)", () => {
+  it("keeps Sibell's plan and proposes the revised time only after confirmation", async () => {
+    const draft: MeetingDraft = {
+      ...SUMMARY_DRAFT,
+      date: "2026-12-11",
+      start: "09:30",
+      title: "call with Sibell",
+      agenda: "partner training",
+      attendees: [{ name: "Sibell", email: "sibell@example.com" }],
+      blockForSelf: false,
+    };
+    const focus = { meetingDraft: draft };
+    const prompt = "make a duration for 1 hour";
+    const sync = runAssistantTurnSync(prompt, ctx(), { focus });
+    expect(sync.meetingDraft?.durationMinutes).toBe(60);
+    const route = vi.fn<IntentLlm["route"]>().mockResolvedValue({
+      kind: "tool_calls",
+      calls: [{ name: "ask_clarification", args: { question: "A meeting or an email?" } }],
+    });
+    const out = await runAssistantTurn(prompt, ctx(), { focus, intentLlm: { route } });
+    expect(route).not.toHaveBeenCalled();
+    expect(out.meetingDraft).toMatchObject({ ...draft, durationMinutes: 60 });
+    expect(out.message.text).toContain("09:30–10:30");
+    expect(out.actionCards).toEqual([]);
+    const confirmed = await runAssistantTurn("confirm", ctx(), {
+      focus: nextConversationState(focus, out),
+    });
+    expect(confirmed.actionCards[0]).toMatchObject({
+      type: "create_event",
+      status: "proposed",
+      payload: { durationMinutes: 60, start: "2026-12-11T08:30:00.000Z", end: "2026-12-11T09:30:00.000Z" },
+    });
+  });
+
   it("#9 exact transcript: i need duration 1 hour keeps 11:00", () => {
     const out = runAssistantTurnSync("i need duration 1 hour", ctx(), {
       focus: { meetingDraft: SUMMARY_DRAFT },

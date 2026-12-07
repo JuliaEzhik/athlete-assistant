@@ -197,6 +197,8 @@ export {
   type UnifyCalendarInput,
 } from "./calendarView.ts";
 
+export { emailBodyToText, looksLikeHtml } from "./emailText.ts";
+
 export {
   ASSISTANT_NAME,
   DEFAULT_ATHLETE_PROFILE,
@@ -274,6 +276,10 @@ export {
   extractCorrectionNote,
   DEMO_PEOPLE,
   findPeople,
+  STARTER_PROMPTS,
+  EMAIL_STARTER_PROMPTS,
+  matchStarterPrompt,
+  type StarterPrompt,
   emptyStyleProfile,
   getStyleProfile,
   absorbEditIntoStyleProfile,

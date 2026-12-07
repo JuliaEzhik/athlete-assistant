@@ -5,19 +5,19 @@ function formatRange(start: string, end: string, allDay: boolean): string {
   const s = new Date(start);
   const e = new Date(end);
   if (allDay) {
-    return s.toLocaleDateString(undefined, {
+    return s.toLocaleDateString("en-GB", {
       weekday: "long",
       month: "short",
       day: "numeric",
     });
   }
-  return `${s.toLocaleString(undefined, {
+  return `${s.toLocaleString("en-GB", {
     weekday: "short",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  })} – ${e.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  })} – ${e.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 export function EventBottomSheet({

@@ -27,7 +27,7 @@ function fromLocalInputs(date: string, time: string): Date | null {
 }
 
 function formatReminderLabel(d: Date): string {
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-GB", {
     weekday: "short",
     month: "short",
     day: "numeric",

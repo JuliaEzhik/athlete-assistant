@@ -93,6 +93,7 @@ import {
   wantsTrackReply,
 } from "./trackReply.ts";
 import {
+  isOpenComposeAsk,
   isBareComposePrompt,
   isComposeCancel,
   isOtherDomainIntent,
@@ -106,6 +107,8 @@ import { isToolName, toGeminiFunctionDeclarations, type ToolName } from "./tools
 import { validateToolArgs } from "./tools/zodSchemas.ts";
 import { appendAgentLog } from "./agentLogs.ts";
 import { isUnderstandV2Enabled } from "./understandV2.ts";
+import { freshFocusForStarter, matchStarterPrompt } from "./starterPrompts.ts";
+import { hasPinnedEmail, runEmailStarter, runReminderChip } from "./emailStarters.ts";
 import {
   planFromUnderstanding,
   planToToolCall,
@@ -331,6 +334,32 @@ function tryUnderstandV2FastPath(
     isMeetingFlowCancel(text) ||
     isV2CommandOrFiller(text);
 
+  // Open meeting draft: any reply that isn't a clear topic switch is a step answer or edit.
+  const openMeeting = focus?.meetingDraft as MeetingDraft | null | undefined;
+  if (
+    openMeeting &&
+    (openMeeting.status === "collecting" || openMeeting.status === "summary") &&
+    !isV2CommandOrFiller(text) &&
+    shouldContinueMeetingFlow(text, openMeeting)
+  ) {
+    const hit = tryMeetingFlowRoute(text, ctx, opts, turnCtx, turnCtxMs, [
+      { agent: "iselle", tool: "meeting_flow_continue", ok: true, latencyMs: 0 },
+    ]);
+    if (hit) return hit;
+  }
+
+  // "Who should it go to / what should it say?" — any length of reply fills the draft.
+  if (
+    isOpenComposeAsk(focus?.composeDraft) &&
+    !isV2CommandOrFiller(text) &&
+    shouldContinueCompose(text, focus?.composeDraft)
+  ) {
+    const hit = tryComposeEmailRoute(text, ctx, opts, turnCtx, turnCtxMs, [
+      { agent: "iselle", tool: "compose_content", ok: true, latencyMs: 0 },
+    ]);
+    if (hit) return hit;
+  }
+
   if (!allowContinue) return null;
 
   // Confirm/cancel / short answer while meeting draft open
@@ -462,6 +491,59 @@ function runUnderstandV2Offline(
     runRetry: runSpecialistWithRetrySync,
   });
   return attachParkAndChip(result, park);
+}
+
+/**
+ * Suggestion chips skip Gemini and open-state shortcuts: a chip is always a
+ * fresh request with a known meaning, so route it offline with a clean focus.
+ */
+function tryStarterPromptRoute(
+  text: string,
+  ctx: AssistantContext,
+  opts: OrchestrateOptions | Omit<OrchestrateOptions, "intentLlm"> | undefined,
+): OrchestratorResult | null {
+  const reminderChip = runReminderChip(text, ctx);
+  if (reminderChip) {
+    const { turnCtx, buildMs } = makeTurnContext(text, ctx, opts);
+    return finalizeTurn(
+      {
+        ...reminderChip,
+        viaAgent: "scheduler",
+        routeSource: "orchestrator",
+        routeTrace: [{ agent: "iselle", tool: "reminder_chip", ok: true, latencyMs: 0 }],
+      },
+      turnCtx,
+      buildMs,
+      opts?.uid,
+    );
+  }
+  const kind = matchStarterPrompt(text);
+  if (!kind) return null;
+  if (kind === "email" && !hasPinnedEmail(ctx, opts?.focus)) return null;
+  const focus = freshFocusForStarter(opts?.focus, kind);
+  const starterOpts = { ...opts, focus };
+  const starterCtx: AssistantContext = { ...ctx, focus };
+  const { turnCtx, buildMs } = makeTurnContext(text, starterCtx, starterOpts);
+  const trace: AgentTraceStep[] = [
+    { agent: "iselle", tool: "starter_chip", ok: true, latencyMs: 0, note: kind },
+  ];
+  if (kind === "email") {
+    const direct = runEmailStarter(text, starterCtx);
+    if (direct) {
+      return finalizeTurn(
+        {
+          ...direct,
+          viaAgent: direct.toolUsed === "set_reminder" ? "scheduler" : "mail",
+          routeSource: "orchestrator",
+          routeTrace: trace,
+        },
+        turnCtx,
+        buildMs,
+        opts?.uid,
+      );
+    }
+  }
+  return runUnderstandV2Offline(text, starterCtx, starterOpts, turnCtx, buildMs, trace);
 }
 
 const MEETING_REROUTE_FROM = new Set<ToolName>([
@@ -1831,7 +1913,12 @@ function tryComposeEmailRoute(
   const draft = opts?.focus?.composeDraft;
   const openMeeting = opts?.focus?.meetingDraft as MeetingDraft | null | undefined;
   // Pending compose must not swallow conflicts / briefing / meetings / track.
-  if (draft && !wantsComposeEmail(text) && !wantsReuseLastEmail(text) && isOtherDomainIntent(text)) {
+  if (
+    draft &&
+    !wantsComposeEmail(text) &&
+    !wantsReuseLastEmail(text) &&
+    isOtherDomainIntent(text, { awaitingContent: isOpenComposeAsk(draft) })
+  ) {
     return null;
   }
   const cont = shouldContinueCompose(text, draft);
@@ -2272,6 +2359,8 @@ export function orchestrateAssistantTurnSync(
   opts?: Omit<OrchestrateOptions, "intentLlm">,
 ): OrchestratorResult {
   const text = userText.trim();
+  const starter = tryStarterPromptRoute(text, ctx, opts);
+  if (starter) return starter;
   const { turnCtx, buildMs: turnCtxMs } = makeTurnContext(text, ctx, opts);
   const ctxFocused: AssistantContext = opts?.focus ? { ...ctx, focus: opts.focus } : ctx;
 
@@ -2484,6 +2573,8 @@ export async function orchestrateAssistantTurn(
   opts?: OrchestrateOptions,
 ): Promise<OrchestratorResult> {
   const text = userText.trim();
+  const starter = tryStarterPromptRoute(text, ctx, opts);
+  if (starter) return starter;
   const { turnCtx, buildMs: turnCtxMs } = makeTurnContext(text, ctx, opts);
 
   // Merge focus into ctx so handlers see clarifyCount / pending.

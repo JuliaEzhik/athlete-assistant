@@ -6,6 +6,19 @@ import { getFirestore } from "firebase-admin/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { resolveAccessToken } from "./oauthTokens.ts";
 
+/** LLM drafts can occasionally return HTML entities even though mail bodies are plain text. */
+function normalizeEmailText(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&#(?:39|x0*27);/gi, "’")
+    .replace(/&apos;|&rsquo;/gi, "’")
+    .replace(/&ldquo;|&rdquo;/gi, '"')
+    .replace(/&lsquo;/gi, "‘")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"');
+}
+
 async function loadPreferredAccount(
   uid: string,
   prefer: "google" | "microsoft" | "any",
@@ -52,7 +65,14 @@ export const executeAction = onCall({ region: "europe-west3", cors: true }, asyn
 
   // Treat proposed + this call as approve+execute when client sends approve:true
   const type = String(doc.type ?? "");
-  const payload = (doc.payload ?? {}) as Record<string, unknown>;
+  // The client sends the exact approved proposal. Prefer that payload for mail
+  // actions so an older persisted action/session snapshot cannot replace the
+  // draft the athlete just reviewed.
+  const requestPayload =
+    type === "send_email" && payloadAction?.type === "send_email"
+      ? (payloadAction.payload as Record<string, unknown> | undefined)
+      : undefined;
+  const payload = (requestPayload ?? doc.payload ?? {}) as Record<string, unknown>;
   const at = new Date().toISOString();
 
   try {
@@ -86,22 +106,29 @@ export const executeAction = onCall({ region: "europe-west3", cors: true }, asyn
         draftId: payload.draftId ? String(payload.draftId) : undefined,
         to,
         cc: Array.isArray(payload.cc) ? payload.cc.map(String) : undefined,
-        subject: String(payload.subject ?? ""),
-        body: String(payload.body ?? ""),
+        subject: normalizeEmailText(payload.subject),
+        body: normalizeEmailText(payload.body),
         threadId: payload.threadId ? String(payload.threadId) : undefined,
+        fromName: normalizeEmailText(payload.fromName),
       });
+      // Remove a replied-to source message from the Chief inbox after a real
+      // provider send succeeds. Keep the provider's original message untouched.
+      const sourceMessageId = String(payload.messageId ?? "");
+      if (sourceMessageId) {
+        const sourceDocId = `${acc.id}_${sourceMessageId}`.replace(/[/\\]/g, "_").slice(0, 700);
+        await db.doc(`users/${uid}/messages/${sourceDocId}`).set(
+          { repliedAt: at },
+          { merge: true },
+        );
+      }
       result = { ...sent, simulated: false, accountId: acc.id, provider };
     } else if (type === "create_event" || type === "update_event") {
-      if (payload.provider === "microsoft" && payload.writable === false) {
-        throw new Error("Microsoft federation calendar is read-only — create a reminder instead");
-      }
-      const acc = await loadPreferredAccount(
-        uid,
-        "google",
-        payload.accountId ? String(payload.accountId) : undefined,
-      );
+      // Iselle calendar writes always go to the connected Gmail calendar — never Outlook.
+      const acc = await loadPreferredAccount(uid, "google");
       if (!acc?.data.secretRef || acc.data.provider !== "google") {
-        throw new Error("Google calendar account required for create/update event");
+        throw new Error(
+          "Connect your Gmail calendar (Google account) first — Iselle only creates meetings there",
+        );
       }
       const getToken = async () => resolveAccessToken(String(acc.data.secretRef));
       const { calendar } = createGoogleAdapters(getToken);
@@ -111,22 +138,68 @@ export const executeAction = onCall({ region: "europe-west3", cors: true }, asyn
         provider: "google",
         email: String(acc.data.email ?? ""),
       };
+      const emailAttendees = (
+        Array.isArray(payload.attendees) ? payload.attendees.map(String) : []
+      ).filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(s.trim()));
       if (type === "create_event") {
+        const title = String(payload.title ?? "Untitled");
+        const start = String(payload.start ?? "");
+        const end = String(payload.end ?? "");
+        if (!start || !end || Number.isNaN(new Date(start).getTime()) || Number.isNaN(new Date(end).getTime())) {
+          throw new Error("Meeting needs a valid start and end time");
+        }
+        const timeZone = String(payload.timeZone ?? "Europe/Berlin");
+        const iCalUID = String(payload.iCalUID ?? `chief-${Date.now()}@chief.local`);
+        const isAllDay = payload.isAllDay === true;
+        const location = payload.location ? String(payload.location) : undefined;
+        const description = payload.description ? String(payload.description) : undefined;
         const created = await cal.createEvent(adapterAccount, {
-          iCalUID: String(payload.iCalUID ?? `chief-${Date.now()}@chief.local`),
-          title: String(payload.title ?? "Untitled"),
-          start: String(payload.start ?? ""),
-          end: String(payload.end ?? ""),
-          timeZone: String(payload.timeZone ?? "Europe/Berlin"),
-          isAllDay: payload.isAllDay === true,
-          location: payload.location ? String(payload.location) : undefined,
-          description: payload.description ? String(payload.description) : undefined,
-          attendees: Array.isArray(payload.attendees) ? payload.attendees.map(String) : [],
+          iCalUID,
+          title,
+          start,
+          end,
+          timeZone,
+          isAllDay,
+          location,
+          description,
+          attendees: emailAttendees,
           status: "confirmed",
           sequence: 0,
           lastModified: at,
         });
-        result = { eventId: created.id, iCalUID: created.iCalUID, simulated: false, accountId: acc.id };
+        // Mirror into Firestore so Today/Calendar update without waiting for sync.
+        const eventPayload: Record<string, unknown> = {
+          source: "google",
+          accountId: acc.id,
+          sourceEventId: created.id,
+          iCalUID: created.iCalUID || iCalUID,
+          title,
+          start,
+          end,
+          timeZone,
+          isAllDay,
+          location,
+          description,
+          attendees: emailAttendees,
+          status: "confirmed",
+          sequence: 0,
+          lastModified: at,
+          isOnline: false,
+          attendeePersonIds: [],
+        };
+        for (const key of Object.keys(eventPayload)) {
+          if (eventPayload[key] === undefined) delete eventPayload[key];
+        }
+        const eventDocId = `${acc.id}_${created.id}`.replace(/[/\\]/g, "_").slice(0, 700);
+        await db.doc(`users/${uid}/events/${eventDocId}`).set(eventPayload, { merge: true });
+        result = {
+          eventId: created.id,
+          iCalUID: created.iCalUID,
+          simulated: false,
+          accountId: acc.id,
+          provider: "google",
+          calendar: "google",
+        };
       } else {
         const eventId = String(payload.eventId ?? "");
         if (!eventId) throw new Error("update_event requires eventId");
@@ -142,6 +215,7 @@ export const executeAction = onCall({ region: "europe-west3", cors: true }, asyn
           end: payload.end,
           simulated: false,
           accountId: acc.id,
+          provider: "google",
           updatedAt: at,
         };
       }
