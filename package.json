@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Phone-first AI Chief of Staff for a professional athlete: one calendar, inbox triage, meeting briefs — propose, she decides.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "workspaces": [
     "packages/*",
